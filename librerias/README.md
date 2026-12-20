@@ -634,8 +634,9 @@ Imágenes simples sin dependencias, con `collect vision`. Devuelve un
 handle `imagen`: se lee con propiedades (`ancho`, `alto`, `canales`,
 `ruta`) y métodos, y se convierte a tensor para alimentar un modelo.
 
-Formatos soportados: **BMP** sin comprimir (24/32 bits) y **PPM/PGM**
-(P6/P5 binario y P3/P2 texto). PNG y JPG todavía **no** están soportados:
+Formatos soportados: **BMP** sin comprimir (24/32 bits), **PPM/PGM**
+(P6/P5 binario y P3/P2 texto) y **PNG** de 8 bits sin entrelazar
+(tipos 0/2/3/4/6, con inflate propio). JPG todavía **no** está soportado:
 dan error claro en vez de fallar feo. Al guardar, la extensión de la ruta
 decide el formato (`.bmp`, `.ppm`, `.pgm`).
 
@@ -644,7 +645,7 @@ decide el formato (`.bmp`, `.ppm`, `.pgm`).
 | `vision.load(ruta)` | `imagen` | Carga un BMP o PPM/PGM |
 | `vision.create(ancho, alto)` | `imagen` | Imagen negra RGB nueva |
 | `vision.from_tensor(t, ancho, alto[, canales])` | `imagen` | Arma una imagen desde un tensor de bytes 0..255 |
-| `vision.save(img, ruta)` | `bool` | Guarda según la extensión |
+| `vision.save(img, ruta)` | `bool` | Guarda según la extensión (`.bmp`, `.ppm`, `.pgm`, `.png`) |
 | `vision.describe(img)` | `stringt` | Frase simple: tamaño, brillo, color predominante y bordes |
 | `vision.stats(img)` | `Model` | `ancho`, `alto`, `canales`, `brillo` (0..1), `brillo_texto`, `color_dominante`, `rojo`, `verde`, `azul`, `es_oscura`, `bordes`, `ruta` |
 | `vision.tensor(img)` | tensor | Píxeles 0..255, forma `[alto, ancho, canales]` |
