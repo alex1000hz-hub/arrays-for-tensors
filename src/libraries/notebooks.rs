@@ -16,6 +16,11 @@ use crate::value::Value;
 /// `run.math` manda la fórmula de la nota al engine Python de MathNote
 /// (SymPy/NumPy/JAX) y nunca devuelve un resultado inventado: si el
 /// engine no está, falla con error claro.
+///
+/// Además del JSON `TENSORLANG-NOTE` de siempre (`"write"`/`"append"`),
+/// se lee el formato plano dividido (`.note` solo con la fórmula y
+/// `.resh` hermano solo con el resultado) y se escribe con los modos
+/// `"write_split"`, `"write_note"` y `"write_resh"`.
 pub fn bindings() -> Vec<(String, Value)> {
     vec![
         (
@@ -754,7 +759,31 @@ fn parse_note_cell(node: &NoteJson) -> Result<NoteCell, String> {
     Ok(cell)
 }
 
+/// Ruta del `.resh` hermano de una nota: misma ruta con la extensión
+/// cambiada (`prueba.note` -> `prueba.resh`).
+fn resh_path_for(path: &str) -> std::path::PathBuf {
+    Path::new(path).with_extension("resh")
+}
+
 fn parse_note_document(text: &str) -> Result<NoteDocument, String> {
+    // Formato plano dividido: un `.note` que no empieza con `{` es
+    // solo la fórmula en texto (y su resultado, si existe, va en el
+    // `.resh` hermano, que se lee en `read_note_document`).
+    if !text.trim_start().starts_with('{') {
+        return Ok(NoteDocument {
+            title: String::new(),
+            created: String::new(),
+            cells: vec![NoteCell {
+                formula: text.trim_end().to_string(),
+                strokes: String::new(),
+                result: String::new(),
+                procedure: String::new(),
+                numeric: String::new(),
+                engine: String::new(),
+                result_tensor_json: None,
+            }],
+        });
+    }
     let root = parse_note_json(text)
         .map_err(|_| "El archivo no es una nota .note válida (JSON inválido)".to_string())?;
     if !matches!(root, NoteJson::Obj(_)) {
@@ -892,7 +921,19 @@ fn document_to_value(document: &NoteDocument) -> Result<Value, String> {
 fn read_note_document(path: &str) -> Result<NoteDocument, String> {
     let text = std::fs::read_to_string(path)
         .map_err(|e| format!("No se pudo leer la nota '{}': {}", path, e))?;
-    parse_note_document(&text)
+    let mut document = parse_note_document(&text)?;
+    // En el formato plano dividido el resultado vive en el `.resh`
+    // hermano; en el JSON viejo no se mira ningún archivo extra.
+    if !text.trim_start().starts_with('{') {
+        if let Ok(resh_text) = std::fs::read_to_string(resh_path_for(path)) {
+            if let Some(cell) = document.cells.first_mut() {
+                if cell.result.is_empty() {
+                    cell.result = resh_text.trim_end().to_string();
+                }
+            }
+        }
+    }
+    Ok(document)
 }
 
 fn cell_from_model(note: &Value) -> (String, NoteCell) {
@@ -936,6 +977,22 @@ fn call_file(args: &[Value]) -> Result<Value, String> {
             let document = read_note_document(&path)?;
             document_to_value(&document)
         }
+        "write_split" | "split" | "write_note" | "write_resh" => {
+            // Formato plano dividido: el `.note` guarda solo la fórmula
+            // y el `.resh` hermano solo el resultado plano. Así, guardar
+            // `1+1` deja el .note en `1+1` y el .resh en `2`.
+            let mode_name = mode.to_ascii_lowercase();
+            if args.len() != 3 {
+                return Err(format!(
+                    "notebooks.file(path, \"{}\", nota) espera 3 argumentos",
+                    mode_name
+                ));
+            }
+            let (_title, cell) = cell_from_model(&args[2]);
+            let write_note = mode_name != "write_resh";
+            let write_resh = mode_name != "write_note";
+            write_plain_split(&path, &cell, write_note, write_resh)
+        }
         "write" | "append" => {
             let mode_name = mode.to_ascii_lowercase();
             if args.len() != 3 {
@@ -953,7 +1010,9 @@ fn call_file(args: &[Value]) -> Result<Value, String> {
                 }
             } else {
                 let mut document = match std::fs::read_to_string(&path) {
-                    Ok(text) => parse_note_document(&text)?,
+                    // read_note_document suma el .resh hermano si la
+                    // nota existente es plana (sin JSON).
+                    Ok(_) => read_note_document(&path)?,
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => NoteDocument {
                         title: title.clone(),
                         created: iso_now_utc(),
@@ -978,10 +1037,36 @@ fn call_file(args: &[Value]) -> Result<Value, String> {
             Ok(Value::Bool(true))
         }
         other => Err(format!(
-            "Modo no soportado en notebooks.file: '{}' (usá \"read\", \"write\" o \"append\")",
+            "Modo no soportado en notebooks.file: '{}' (usá \"read\", \"write\", \"append\", \"write_split\", \"write_note\" o \"write_resh\")",
             other
         )),
     }
+}
+
+/// Escribe el formato plano dividido: `.note` con solo la fórmula y
+/// `.resh` hermano con solo el resultado plano (sin procedimiento,
+/// trazos ni tensor: para eso sigue el JSON de `"write"`).
+fn write_plain_split(
+    path: &str,
+    cell: &NoteCell,
+    write_note: bool,
+    write_resh: bool,
+) -> Result<Value, String> {
+    if write_note {
+        std::fs::write(path, &cell.formula)
+            .map_err(|e| format!("No se pudo guardar la nota '{}': {}", path, e))?;
+    }
+    if write_resh {
+        let resh_path = resh_path_for(path);
+        std::fs::write(&resh_path, &cell.result).map_err(|e| {
+            format!(
+                "No se pudo guardar el resultado '{}': {}",
+                resh_path.display(),
+                e
+            )
+        })?;
+    }
+    Ok(Value::Bool(true))
 }
 
 fn build_note_json(document: &NoteDocument) -> String {

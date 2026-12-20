@@ -896,6 +896,8 @@ celdas) y las ejecuta desde AFT, con `collect notebooks`:
 | `notebooks.file(ruta, "read")` | Modelo con `title`, `formula`, `strokes`, `result`, `procedure`, `numeric`, `engine`, `result_tensor`, `created` y `celdas` (los campos de la primera celda en la raíz; `celdas` es la `List` de todas) |
 | `run.math(nota)` | Modelo con `result`, `procedure` (numerado), `numeric`, `engine`, `formula`, `result_tensor`, `result_number` |
 | `notebooks.file(ruta, "write", nota)` | `true` al guardar la nota en disco (tiene una celda) |
+| `notebooks.file(ruta, "write_split", nota)` | `true` al guardar el formato plano dividido: el `.note` solo con la formula y el `.resh` hermano solo con el resultado plano (`1+1` → `.note` en `1+1`, `.resh` en `2`) |
+| `notebooks.file(ruta, "write_note", nota)` / `"write_resh"` | `true` al guardar solo el `.note` plano (formula) o solo el `.resh` hermano (resultado) |
 | `notebooks.file(ruta, "append", nota)` | `true` al agregar una celda al final; crea la nota si no existe y conserva `title`/`created` |
 | `notebooks.count(ruta)` | `number` con la cantidad de celdas de la nota |
 | `notebooks.cell(ruta, indice)` | Modelo de la celda con `title`, `created`, `indice` (0-based; negativos desde el final), `total` y los campos de la celda |
@@ -909,6 +911,14 @@ mantienen su `title` y `created` (solo se completa `title` si estaba
 vacío, y `created` si faltaba); si no existe se crea con el `title` de
 la nota entrante y la fecha actual. Un índice fuera de rango en
 `notebooks.cell` falla con error claro.
+
+El `.note` tambien puede ser **plano dividido**: un archivo de
+solo texto con la formula (sin JSON) y un `.resh` hermano con solo
+el resultado plano. Al leer un `.note` plano, `formula` es su
+contenido y `result` el del `.resh` si existe (`count`/`cell`
+valen 1/0, una celda); el JSON de siempre se sigue leyendo igual.
+En ese formato no viajan procedimiento, trazos ni tensor (para eso
+estan los modos JSON `"write"`/`"append"`).
 
 Compatibilidad con la GUI de MathNote, en los dos sentidos: al leer
 se acepta `format` `"TENSORLANG-NOTE"` (el que escribe la GUI) o

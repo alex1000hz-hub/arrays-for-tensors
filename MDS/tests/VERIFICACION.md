@@ -3,7 +3,7 @@
 > Estado: **verificada** (CPU; el backend CUDA espera prueba en GPU
 > real, ver la última ronda). Las rondas al final registran resultados
 > reales; la suite completa y `scripts/check.ps1` se ejecutaron por
-> última vez el 2026-12-20: **443 tests pasados, 0 fallidos,
+> última vez el 2026-12-20: **446 tests pasados, 0 fallidos,
 > 3 ignorados** en ambos modos de compilación (con y sin `--features
 > cuda`) y GUI **9/9 PASS** (`RESULTADO: OK`).
 
@@ -1587,6 +1587,32 @@ ejemplos permanentes quedaron en `examples/` y en
   `√9 + π`, `2x + 3 = 7`, `x² - 4 = 0`, `3(x+1)`, `sqrt(16) + 2^3`
   y la tensorial con `@`) vía `notebooks.eval`: todas resuelven
   igual que en el engine de MathNote.
+
+### Release 1.4.0: formato dividido .note (fórmula) + .resh (resultado) (2026-12-20)
+
+- A pedido del usuario: `.note` solo con la fórmula en texto plano
+  y `.resh` hermano solo con el resultado plano (ejemplo:
+  `1+1` en el `.note`, `2` en el `.resh`), en TensorLang y en la
+  GUI de MathNote. Sin procedimiento, trazos ni tensor en ese
+  formato (eso sigue en el JSON de `"write"`/`"append"`).
+- TensorLang: lectura plana en `read_note_document` (detección por
+  primer carácter no-`{`; el `.resh` hermano completa `result`;
+  una celda) compatible con `file`/`count`/`cell`/`run.math`, y
+  modos nuevos `"write_split"`, `"write_note"`, `"write_resh"` en
+  `notebooks.file`. `"append"` sobre un plano conserva el `.resh`
+  al pasarlo a JSON. Tests nuevos:
+  `notebooks_write_split_escribe_note_y_resh_planos` (contenido
+  exacto en disco), `notebooks_write_note_y_write_resh_por_separado`
+  y `notebooks_lee_plano_con_resh_y_ejecuta`.
+- MathNote: `note_save_split()` + detección plana en `note_load`
+  (JSON viejo intacto), guardado de la GUI por el formato dividido
+  (sin trazos). Harness `tests/note_roundtrip.c` extendido con el
+  contenido exacto `1+1`/`2` y la recarga plana.
+- Verificación en cruz en los dos sentidos con el loader C real
+  compilado con MSYS2 (un par escrito por TensorLang se carga en
+  `note_load` con fórmula/resultado intactos; el harness de
+  MathNote escribe el par y `note_load` lo relee), y `gui\smoke.ps1`
+  de MathNote 12/12 PASS sin warnings de compilación.
 
 
 

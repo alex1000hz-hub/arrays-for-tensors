@@ -748,7 +748,12 @@ Todas se importan con `collect` (proxy lazy) y su detalle está en
   notas (incluidas las viejas con la salida formateada en `result`,
   que separa en `result`/`procedure`/`numeric`/`engine`, y el
   formato `"mathnote"` con arreglos) y escribe `TENSORLANG-NOTE`
-  que la GUI abre (usa la primera celda).
+  que la GUI abre (usa la primera celda). Ademas soporta el
+  formato plano dividido: `notebooks.file(ruta, "write_split",
+  nota)` guarda el `.note` solo con la formula (`1+1`) y el
+  `.resh` hermano solo con el resultado (`2`) —o `"write_note"` /
+  `"write_resh"` por separado— y al leer un `.note` plano devuelve
+  esa formula y el resultado del `.resh`.
   `run.math` usa `MATHNOTE_ENGINE`, elige Python con `MATHNOTE_PYTHON`
   (o `AFT_PYTHON`) y respeta `MATHNOTE_TIMEOUT` en segundos (defecto
   60; `0` lo desactiva); si vence, mata el proceso y da error.
@@ -897,7 +902,7 @@ timeout configurable y matan el proceso ante entradas inválidas o
 vencimiento. El lenguaje incluye métodos integrados de texto y listas
 (`upper`, `split`, `push`, `sort`, `join`, `insert`, `remove`, `flatten`,
 ...) y `for x in lista`, además de `for ... step/paso` y `assert`.
-La suite actual tiene 443 tests pasados, 0 fallidos y 3 ignorados (los
+La suite actual tiene 446 tests pasados, 0 fallidos y 3 ignorados (los
 que requieren red). La fase siguiente es GPU y más piezas de IA; ver
 [docs/ROADMAP_IA.md](docs/ROADMAP_IA.md),
 [docs/VISION.md](docs/VISION.md) y [BASE.md](BASE.md).

@@ -11,7 +11,7 @@
 
 [Setup]
 AppName=TensorLang
-AppVersion=1.3.1
+AppVersion=1.4.0
 AppPublisher=TensorLang
 DefaultDirName={pf}\TensorLang
 DefaultGroupName=TensorLang

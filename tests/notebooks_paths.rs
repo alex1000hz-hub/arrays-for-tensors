@@ -602,3 +602,103 @@ write(nb.result)
     );
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn notebooks_write_split_escribe_note_y_resh_planos() {
+    // El ejemplo tal cual: la fórmula `1+1` va al .note y el
+    // resultado `2` al .resh, ambos en texto plano.
+    let root = unique_dir("split");
+    let sub = root.join("sub");
+    fs::create_dir_all(&sub).expect("crear subcarpeta");
+    let note_path = sub.join("suma.note");
+    let resh_path = sub.join("suma.resh");
+    let note_str = note_path.to_string_lossy().replace('\\', "/");
+    let code = format!(
+        r#"collect notebooks
+model {{
+    title := "suma"
+    formula := "1+1"
+    result := "2"
+    procedure := "1. sumar"
+}}
+write(notebooks.file("{note_str}", "write_split", model))
+let nb = notebooks.file("{note_str}", "read")
+write(nb.formula)
+write(nb.result)
+write(nb.procedure == "")
+write(notebooks.count("{note_str}"))
+<end>
+"#
+    );
+    let output = run_program_file(&sub, &code);
+    let stdout = assert_success(&output);
+    assert_eq!(stdout, "true\n1+1\n2\ntrue\n1\n", "stdout: {:?}", stdout);
+    assert_eq!(fs::read_to_string(&note_path).unwrap(), "1+1");
+    assert_eq!(fs::read_to_string(&resh_path).unwrap(), "2");
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn notebooks_write_note_y_write_resh_por_separado() {
+    let root = unique_dir("split_por_partes");
+    let sub = root.join("sub");
+    fs::create_dir_all(&sub).expect("crear subcarpeta");
+    let note_path = sub.join("ecuacion.note");
+    let resh_path = sub.join("ecuacion.resh");
+    let note_str = note_path.to_string_lossy().replace('\\', "/");
+    let code = format!(
+        r#"collect notebooks
+model {{
+    formula := "2x + 3 = 7"
+    result := "x = 2"
+}}
+write(notebooks.file("{note_str}", "write_note", model))
+write(notebooks.file("{note_str}", "write_resh", model))
+let nb = notebooks.file("{note_str}", "read")
+write(nb.formula)
+write(nb.result)
+<end>
+"#
+    );
+    let output = run_program_file(&sub, &code);
+    let stdout = assert_success(&output);
+    assert_eq!(
+        stdout, "true\ntrue\n2x + 3 = 7\nx = 2\n",
+        "stdout: {:?}",
+        stdout
+    );
+    assert!(note_path.exists() && resh_path.exists());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn notebooks_lee_plano_con_resh_y_ejecuta() {
+    // Archivos planos escritos a mano (o por MathNote): el .note es
+    // solo la fórmula y el .resh solo el resultado anterior.
+    let root = unique_dir("plano");
+    let sub = root.join("sub");
+    fs::create_dir_all(&sub).expect("crear subcarpeta");
+    fs::write(sub.join("plana.note"), "x^2 - 4 = 0\n").expect("escribir plana.note");
+    fs::write(sub.join("plana.resh"), "resultado viejo\n").expect("escribir plana.resh");
+    let code = concat!(
+        "collect paths\n",
+        "collect notebooks\n",
+        "let archivo = relative.path(__here__) + \"plana.note\"\n",
+        "write(notebooks.count(archivo))\n",
+        "let c0 = notebooks.cell(archivo, 0)\n",
+        "write(c0.formula)\n",
+        "write(c0.result)\n",
+        "let nb = notebooks.file(archivo, \"read\")\n",
+        "let r = run.math(nb)\n",
+        "write(r.result)\n",
+        "<end>\n",
+    );
+    let output = run_program_file(&sub, code);
+    let stdout = assert_success(&output);
+    assert_eq!(
+        stdout, "1\nx^2 - 4 = 0\nresultado viejo\nx = -2, x = 2\n",
+        "stdout: {:?}",
+        stdout
+    );
+    let _ = fs::remove_dir_all(&root);
+}

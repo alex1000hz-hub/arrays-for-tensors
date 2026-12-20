@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.4.0 — 2026-12-20
+
+- **Formato plano dividido `.note` + `.resh`** (en TensorLang y en
+  la GUI de MathNote): el `.note` guarda **solo la fórmula** en
+  texto plano y el `.resh` hermano **solo el resultado plano**.
+  Ejemplo: guardar `1+1` deja el `.note` en `1+1` y el `.resh`
+  en `2`. Sin procedimiento, trazos ni tensor en este formato
+  (para eso sigue el JSON `TENSORLANG-NOTE` de `"write"`/`"append"`).
+  - `notebooks`: se lee el plano igual que el JSON en
+    `file(...,"read")`/`count`/`cell`/`run.math` (el resultado
+    viene del `.resh` hermano si existe), y se escribe con los
+    modos nuevos `"write_split"`, `"write_note"` y `"write_resh"`.
+    Un `"append"` sobre un `.note` plano lo pasa a JSON conservando
+    el resultado del `.resh`.
+  - MathNote: guardar escribe el par `.note`/`.resh` planos y
+    abrir detecta el formato por el primer carácter (plano vs
+    JSON), así las notas viejas siguen abriendo igual. Verificado
+    en cruz: lo que escribe un programa lo lee el otro.
+
 ## 1.3.1 — 2026-12-20
 
 - **Compatibilidad `.note` MathNote ↔ TensorLang, en los dos
