@@ -1614,5 +1614,29 @@ ejemplos permanentes quedaron en `examples/` y en
   MathNote escribe el par y `note_load` lo relee), y `gui\smoke.ps1`
   de MathNote 12/12 PASS sin warnings de compilación.
 
+#### Fix posterior a 1.4.0 (sin release nuevo): la GUI perdía toda la salida
+
+- Reportado por el usuario probando la 1.4.0: al ejecutar un
+  programa, Salida quedaba solo con el banner («Terminado.» sin
+  texto; los errores tampoco se veían). Reproducido con click real
+  en una copia de la GUI con otro app-id (para no interferir con la
+  ventana abierta del usuario): el CLI termina con código 0 y
+  produce salida, pero la GUI no la muestra.
+- Causa raíz aislada con harnesses: la GUI se compila con
+  `-mwindows` (sin consola) y así GLib pierde el stdout/stderr del
+  hijo (exit 0, pipe con EOF inmediato sin bytes; con consola sí
+  llega, y con `AllocConsole()` oculta al inicio también). La
+  lectura async con dos pipes además perdía los datos en
+  GtkApplication aunque en un GMainLoop pelado funcionaba.
+- Arreglo en `gui/main.c`: lectores bloqueantes en hilos dedicados
+  por pipe (la UI recibe los trozos por idle) + `AllocConsole()`
+  oculta al inicio cuando no había consola (con consola de terminal
+  existente no se toca). Verificado en la copia de prueba con
+  clicks reales: el caso bueno muestra `formula:`/`resultado:` y
+  el caso error muestra el mensaje completo de stderr + código 1.
+  El `.exe` en uso no se pudo reemplazar con la ventana abierta
+  (Windows lo bloquea): el arreglo compilado quedó como
+  `gui/tensorlang-gui-fixed.exe` para reemplazar al cerrarla.
+
 
 

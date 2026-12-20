@@ -239,47 +239,107 @@ static void apply_syntax_highlight(App *app)
 
 /* ---------------- ejecucion del CLI ---------------- */
 
+/*
+ * Lectura de pipes con hilos dedicados (lectura bloqueante), no con
+ * g_input_stream_read_async: con dos pipes async a la vez, GLib en
+ * Windows perdía la salida de los programas rápidos (terminaban con
+ * código 0 pero Salida quedaba vacía; reproducido en la GUI real).
+ * Cada hilo lee su pipe hasta EOF y vuelca los trozos a la UI por
+ * idle, en orden de llegada de ese mismo hilo.
+ */
 typedef struct {
     App *app;
-    GInputStream *stream;
-    char chunk[4096];
-} ReadRequest;
+    GInputStream *stream; /* ref propia del hilo */
+} StreamThreadData;
+
+typedef struct {
+    App *app;
+    char *text;
+    gssize len;
+} OutputChunk;
 
 static void on_process_wait(GObject *source, GAsyncResult *result,
                             gpointer user_data);
 
-static void read_more(ReadRequest *req);
-
-static void on_read(GObject *source, GAsyncResult *result, gpointer data)
+static gboolean append_chunk_idle(gpointer user_data)
 {
-    (void)source;
-    ReadRequest *req = (ReadRequest *)data;
-    App *app = req->app;
-    GError *error = NULL;
-    gssize n = g_input_stream_read_finish(req->stream, result, &error);
+    OutputChunk *chunk = (OutputChunk *)user_data;
 
-    if (n > 0) {
-        append_output(app, req->chunk, n);
-        read_more(req);
-        return;
-    }
-    if (error != NULL) {
-        append_output(app, error->message, -1);
-        append_output(app, "\n", 1);
-        g_error_free(error);
-    }
+    append_output(chunk->app, chunk->text, chunk->len);
+    g_free(chunk->text);
+    g_free(chunk);
+    return G_SOURCE_REMOVE;
+}
+
+static gboolean stream_done_idle(gpointer user_data)
+{
+    App *app = (App *)user_data;
+
     /* EOF en este stream: esperar a que terminen stdout y stderr */
     if (app->open_streams > 0)
         app->open_streams--;
     if (app->open_streams == 0 && app->process != NULL)
         g_subprocess_wait_async(app->process, NULL, on_process_wait, app);
-    g_free(req);
+    return G_SOURCE_REMOVE;
 }
 
-static void read_more(ReadRequest *req)
+static void queue_output_chunk(App *app, const char *text, gssize len)
 {
-    g_input_stream_read_async(req->stream, req->chunk, sizeof(req->chunk),
-                              G_PRIORITY_DEFAULT, NULL, on_read, req);
+    OutputChunk *chunk = g_new0(OutputChunk, 1);
+
+    chunk->app = app;
+    chunk->len = len;
+    chunk->text = g_memdup2(text, (gsize)len);
+    g_idle_add(append_chunk_idle, chunk);
+}
+
+static gpointer stream_read_thread(gpointer user_data)
+{
+    StreamThreadData *data = (StreamThreadData *)user_data;
+    char buffer[4096];
+
+    for (;;)
+    {
+        GError *error = NULL;
+        gssize n = g_input_stream_read(data->stream, buffer,
+                                       sizeof(buffer), NULL, &error);
+
+        if (n > 0)
+        {
+            queue_output_chunk(data->app, buffer, n);
+            continue;
+        }
+        if (error != NULL)
+        {
+            queue_output_chunk(data->app, error->message,
+                               (gssize)strlen(error->message));
+            queue_output_chunk(data->app, "\n", 1);
+            g_error_free(error);
+        }
+        break;
+    }
+    g_idle_add(stream_done_idle, data->app);
+    g_object_unref(data->stream);
+    g_free(data);
+    return NULL;
+}
+
+static void start_stream_thread(App *app, GInputStream *stream,
+                                const char *name)
+{
+    StreamThreadData *data = g_new0(StreamThreadData, 1);
+    GThread *thread;
+
+    data->app = app;
+    data->stream = g_object_ref(stream);
+    thread = g_thread_new(name, stream_read_thread, data);
+    if (thread == NULL)
+    {
+        /* Sin hilo: marcar el stream como terminado para no colgar. */
+        g_object_unref(data->stream);
+        g_free(data);
+        g_idle_add(stream_done_idle, app);
+    }
 }
 
 static void cleanup_run(App *app)
@@ -422,18 +482,10 @@ static gboolean spawn_cli(App *app, const char *target_path, const char *cwd,
     if (app->open_streams == 0) {
         g_subprocess_wait_async(app->process, NULL, on_process_wait, app);
     } else {
-        if (out_stream != NULL) {
-            ReadRequest *req = g_new0(ReadRequest, 1);
-            req->app = app;
-            req->stream = out_stream;
-            read_more(req);
-        }
-        if (err_stream != NULL) {
-            ReadRequest *req = g_new0(ReadRequest, 1);
-            req->app = app;
-            req->stream = err_stream;
-            read_more(req);
-        }
+        if (out_stream != NULL)
+            start_stream_thread(app, out_stream, "tl-stdout");
+        if (err_stream != NULL)
+            start_stream_thread(app, err_stream, "tl-stderr");
     }
     return TRUE;
 }
@@ -1322,6 +1374,14 @@ int main(int argc, char **argv)
             g_free(pkg_dir);
         }
     }
+    /* La GUI se compila sin consola (-mwindows), pero el subproceso
+     * del CLI necesita que este proceso tenga una: sin consola,
+     * GLib pierde el stdout/stderr del hijo en Windows (el programa
+     * corre y termina con código 0, pero Salida queda vacía). Se
+     * aloca una consola oculta solo si no había ninguna (lanzada
+     * desde una terminal se respeta la suya, visible). */
+    if (GetConsoleWindow() == NULL && AllocConsole())
+        ShowWindow(GetConsoleWindow(), SW_HIDE);
 #endif
 
     GtkApplication *application = gtk_application_new(
