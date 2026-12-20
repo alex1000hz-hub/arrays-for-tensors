@@ -1,6 +1,7 @@
 pub mod bpe;
 pub mod computer;
 pub mod constructors;
+pub mod cuda;
 pub mod datos;
 pub mod geometry;
 pub mod hiperbolic;
@@ -25,6 +26,7 @@ use crate::value::Value;
 pub fn import(name: &str) -> Result<Vec<(String, Value)>, String> {
     match name {
         "computer" => Ok(computer::bindings()),
+        "cuda" => Ok(cuda::bindings()),
         "bpe" => Ok(bpe::bindings()),
         "tokenizer" => Ok(tokenizer::bindings()),
         "transformer" => Ok(transformer::bindings()),
@@ -43,7 +45,7 @@ pub fn import(name: &str) -> Result<Vec<(String, Value)>, String> {
         "hiperbolic" | "hiperbolica" => Ok(hiperbolic::bindings()),
         "metrics" | "metricas" => Ok(metrics::bindings()),
         _ => Err(format!(
-            "Librería no encontrada: '{}'. Librerías disponibles: computer, bpe, tokenizer, transformer, paths, processing, notebooks, python, time, hugging_face, data/datos, constructors/constructores, vision, geometry, hiperbolic, metrics",
+            "Librería no encontrada: '{}'. Librerías disponibles: computer, cuda, bpe, tokenizer, transformer, paths, processing, notebooks, python, time, hugging_face, data/datos, constructors/constructores, vision, geometry, hiperbolic, metrics",
             name
         )),
     }
@@ -54,6 +56,8 @@ pub fn import(name: &str) -> Result<Vec<(String, Value)>, String> {
 pub fn resolve_member(path: &str, member: &str) -> Result<Value, String> {
     if path == "computer" || path.starts_with("computer.") {
         computer::resolve_member(path, member)
+    } else if path == "cuda" || path.starts_with("cuda.") {
+        cuda::resolve_member(path, member)
     } else if path == "bpe" || path.starts_with("bpe.") {
         bpe::resolve_member(path, member)
     } else if path == "tokenizer" || path.starts_with("tokenizer.") {
@@ -104,6 +108,8 @@ pub fn resolve_member(path: &str, member: &str) -> Result<Value, String> {
 pub fn call(id: &str, args: &[Value]) -> Result<Value, String> {
     if id.starts_with("computer.") {
         computer::call(id, args)
+    } else if id.starts_with("cuda.") {
+        cuda::call(id, args)
     } else if id.starts_with("bpe.") {
         bpe::call(id, args)
     } else if id.starts_with("tokenizer.") {

@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.2.0 — 2026-12-20
+
+- **Soporte CUDA opcional** (`--features cuda`, `cudarc` con
+  `dynamic-loading` + NVRTC): kernels de matmul tiled, elementwise y
+  reducciones compilados en runtime, sin toolkit para compilar.
+  Despacho automático desde `Tensor::matmul`/`elementwise`/`reduce`
+  por tamaño, con **fallback total a CPU** (sin GPU/driver igual
+  corre todo, y los errores como división por cero siguen siendo
+  errores claros). Precisión f64 por defecto;
+  `TENSORLANG_CUDA_F32=1` activa kernels f32 aproximados (más
+  rápidos en T4/GeForce). El binario por defecto sigue sin
+  dependencias.
+- Librería `cuda` (`collect cuda`): `available()`, `enabled()`,
+  `enable()`/`disable()` en runtime, `compiled()`, `name()`,
+  `precision()` e `info()` (con alias en español).
+- Ejemplo `examples/cuda.tlang` (CPU vs GPU en vivo) e instrucciones
+  para Google Colab (T4) en el README. Ojo: en la máquina de
+  desarrollo no hay GPU, así que la verificación en hardware real
+  queda para la corrida en Colab del usuario.
+
 ## 1.1.0 — 2026-12-19
 
 - `stringt` indexable: `"hola"[1]` → `"o"`, slices `"hola"[1:3]`,

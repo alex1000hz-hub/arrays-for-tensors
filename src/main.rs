@@ -1,5 +1,6 @@
 mod ast;
 mod bpe;
+mod cuda;
 mod files;
 #[cfg(test)]
 mod fuzz_tests;
@@ -20,6 +21,9 @@ fn main() {
         1 => interactive(),
         2 if matches!(args[1].as_str(), "-h" | "--help" | "help") => {
             print!("{}", usage());
+        }
+        2 if matches!(args[1].as_str(), "--version" | "-V") => {
+            println!("TensorLang {}", env!("CARGO_PKG_VERSION"));
         }
         2 => {
             if let Err(e) = run_file(&args[1]) {
@@ -48,6 +52,7 @@ Uso:\n\
                                   linea por linea y terminalo con <end>\n\
   tensorlang <archivo.tlang>      Ejecuta un archivo (debe terminar en <end>)\n\
   tensorlang /run <archivo.tlang>  Igual que pasar el archivo directo\n\
+  tensorlang --version            Muestra la version\n\
   tensorlang --help               Muestra esta ayuda\n"
 }
 

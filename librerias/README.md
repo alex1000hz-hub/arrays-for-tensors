@@ -5,7 +5,7 @@ perezoso (lazy)**: `collect` no carga la librería entera, solo registra
 un proxy con los nombres. Recién cuando el código accede a un miembro
 se resuelve esa parte, y la función se ejecuta recién al llamarla.
 Lo que no se usa nunca se carga. Esto vale para las
-librerías actuales —`computer`, `time`, `bpe` (con `tokenizer` como alias),
+librerías actuales —`computer`, `cuda`, `time`, `bpe` (con `tokenizer` como alias),
 `transformer`, `paths`, `processing`, `notebooks`, `python`, `hugging_face`,
 `data`/`datos`, `constructors` (con `constructores` como alias), `vision`,
 `geometry`, `hiperbolic` (alias `hiperbolica`) y `metrics`
@@ -105,6 +105,59 @@ write(fin > inicio)          // true
 
 La implementación nativa vive en `src/libraries/time.rs` y se registra en
 `src/libraries/mod.rs`. Tests: `tests/time.rs`.
+
+## `cuda`
+
+Estado del backend CUDA **opcional** (feature `cuda` de Cargo; sin la
+feature, todo responde `false`/`""` y el cálculo sigue en CPU):
+
+| Función | Devuelve | Qué hace |
+|---|---|---|
+| `cuda.available()` / `cuda.disponible()` | `bool` | Hay una GPU NVIDIA usable con el driver cargado |
+| `cuda.enabled()` / `cuda.activo()` | `bool` | La GPU se usaría ahora (env + runtime, sin contar fallos) |
+| `cuda.enable()` / `cuda.activar()` | `bool` | Activa la GPU en runtime; devuelve el nuevo estado |
+| `cuda.disable()` / `cuda.desactivar()` | `bool` | Desactiva la GPU en runtime; devuelve el nuevo estado |
+| `cuda.compiled()` / `cuda.compilado()` | `bool` | El binario se compiló con `--features cuda` |
+| `cuda.name()` / `cuda.nombre()` | `stringt` | Nombre del dispositivo (ej. `"Tesla T4"`) o `""` |
+| `cuda.precision()` | `stringt` | `"f64"` por defecto; `"f32"` con `TENSORLANG_CUDA_F32=1` |
+| `cuda.info()` / `cuda.informacion()` | `stringt` | Resumen multilínea, con el último error si lo hubo |
+
+```tlang
+collect cuda
+collect time
+
+write(cuda.info())
+when cuda.available() {
+    let a = randn(512, 512)
+    let b = randn(512, 512)
+    cuda.disable()
+    let t0 = time.time()
+    let cpu = a @ b
+    let t_cpu = time.time() - t0
+    cuda.enable()
+    let t1 = time.time()
+    let gpu = a @ b
+    write("cpu (s):", t_cpu, "| gpu (s):", time.time() - t1)
+    write("diferencia:", (cpu - gpu).abs().sum())
+}
+<end>
+```
+
+Cómo funciona: **ningún programa necesita llamar a `cuda`** para
+acelerar. `Tensor::matmul`, `Tensor::elementwise` y `Tensor::reduce`
+despachan a kernels NVRTC (`cudarc`, `dynamic-loading`: el toolkit no
+hace falta para compilar) solo cuando el trabajo supera los umbrales
+y la GPU está activa; cualquier fallo (sin dispositivo, sin driver,
+error de kernel) cae a CPU en silencio, salvo `TENSORLANG_CUDA_DEBUG=1`
+que además lo imprime. La precisión es f64 salvo
+`TENSORLANG_CUDA_F32=1`, que usa kernels f32 (más rápidos en
+T4/GeForce, aproximados). Umbrales configurables con
+`TENSORLANG_CUDA_MIN_MATMUL` (def. `262144`), `TENSORLANG_CUDA_MIN_ELEM`
+y `TENSORLANG_CUDA_MIN_REDUCE` (def. `65536`); `TENSORLANG_CUDA=0`
+apaga todo desde el entorno. Ejemplo completo:
+[`examples/cuda.tlang`](../examples/cuda.tlang). La implementación
+vive en `src/cuda.rs` (backend) y `src/libraries/cuda.rs` (esta API);
+tests en `tests/cuda.rs`.
 
 ## `bpe` (y alias `tokenizer`)
 

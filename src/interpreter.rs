@@ -2672,6 +2672,57 @@ impl<'a> Interpreter<'a> {
                 }
             };
         }
+        if let Value::Str(text) = &receiver_value {
+            if args.len() > 1 {
+                return Err(format!(
+                    "Un stringt solo admite un índice o un slice, pero se pasaron {}",
+                    args.len()
+                ));
+            }
+            if args.is_empty() {
+                return Ok(Value::Str(text.clone()));
+            }
+            let chars: Vec<char> = text.chars().collect();
+            let len = chars.len() as i64;
+            return match &args[0] {
+                IndexArg::Single(index_expr) => {
+                    let value = self.eval_expr(index_expr)?;
+                    let raw = value_to_int(&value, "el índice del texto")?;
+                    let normalized = if raw < 0 {
+                        raw.saturating_add(len)
+                    } else {
+                        raw
+                    };
+                    if normalized < 0 || normalized >= len {
+                        return Err(format!(
+                            "Índice {} fuera de rango para un stringt de {} carácter(es)",
+                            raw, len
+                        ));
+                    }
+                    Ok(Value::Str(chars[normalized as usize].to_string()))
+                }
+                IndexArg::Slice(start_expr, end_expr) => {
+                    let start = match start_expr {
+                        Some(expr) => {
+                            let value = self.eval_expr(expr)?;
+                            normalize_slice_bound(value_to_int(&value, "el inicio del slice")?, len)
+                        }
+                        None => 0,
+                    };
+                    let end = match end_expr {
+                        Some(expr) => {
+                            let value = self.eval_expr(expr)?;
+                            normalize_slice_bound(value_to_int(&value, "el fin del slice")?, len)
+                        }
+                        None => len as usize,
+                    };
+                    let start = start.min(end);
+                    let result: String = chars[start..end].iter().collect();
+                    check_text_limit("El slice de texto", &result)?;
+                    Ok(Value::Str(result))
+                }
+            };
+        }
         let (tensor, parent) = match &receiver_value {
             Value::Tensor(tensor) => (tensor.clone(), None),
             Value::Var(handle) => (

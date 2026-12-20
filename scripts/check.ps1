@@ -41,6 +41,12 @@ if ($clippyVersion -match 'clippy') {
     Write-Host "WARN: clippy no esta instalado; se omite clippy"
 }
 
+# Backend CUDA opcional: debe compilar con y sin la feature, y caer a
+# CPU sin GPU (no compilar aca no significa que haya GPU: solo check).
+Write-Step "cargo check --features cuda"
+cargo check --features cuda
+if ($LASTEXITCODE -ne 0) { $failed = $true }
+
 # cargo test
 Write-Step "cargo test"
 cargo test --manifest-path (Join-Path $root 'Cargo.toml')

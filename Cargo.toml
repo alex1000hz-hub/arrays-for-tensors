@@ -1,8 +1,26 @@
 [package]
 name = "tensorlang"
-version = "1.1.0"
+version = "1.2.0"
 edition = "2021"
 
 [[bin]]
 name = "tensorlang"
 path = "src/main.rs"
+
+# CUDA es opcional y opt-in: por defecto TensorLang sigue sin
+# dependencias y 100% CPU. Con `--features cuda` se carga la GPU en
+# tiempo de ejecución (dynamic-loading: no hace falta el toolkit de
+# CUDA para compilar, solo el driver y una GPU NVIDIA al correr).
+[features]
+default = []
+cuda = ["dep:cudarc"]
+
+[dependencies]
+cudarc = { version = "0.19", optional = true, default-features = false, features = [
+    "std",
+    "driver",
+    "nvrtc",
+    "dynamic-loading",
+    "cuda-version-from-build-system",
+    "fallback-latest",
+] }

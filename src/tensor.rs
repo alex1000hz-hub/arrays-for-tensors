@@ -121,6 +121,31 @@ fn unravel(mut flat: usize, shape: &[usize]) -> Vec<usize> {
     index
 }
 
+/// Modo de broadcasting acelerable por GPU, si aplica (ver `cuda::ElemMode`).
+fn elem_mode(a: &Tensor, b: &Tensor) -> Option<(crate::cuda::ElemMode, usize)> {
+    use crate::cuda::ElemMode;
+    if a.shape == b.shape {
+        return Some((ElemMode::Same, 0));
+    }
+    if a.data.len() == 1 {
+        return Some((ElemMode::LeftScalar, 0));
+    }
+    if b.data.len() == 1 {
+        return Some((ElemMode::RightScalar, 0));
+    }
+    if let Some(&last) = a.shape.last() {
+        if last > 0 && b.data.len() == last {
+            return Some((ElemMode::RightRow, last));
+        }
+    }
+    if let Some(&last) = b.shape.last() {
+        if last > 0 && a.data.len() == last {
+            return Some((ElemMode::LeftRow, last));
+        }
+    }
+    None
+}
+
 fn flat_index(index: &[usize], strides: &[usize]) -> usize {
     index.iter().zip(strides.iter()).map(|(i, s)| i * s).sum()
 }
@@ -319,6 +344,16 @@ impl Tensor {
                 shape: out_shape,
             });
         }
+        if let Some((mode, cols)) = elem_mode(self, other) {
+            if let Some(data) =
+                crate::cuda::try_elementwise(&self.data, &other.data, n, cols, mode, op)
+            {
+                return Ok(Tensor {
+                    data,
+                    shape: out_shape,
+                });
+            }
+        }
         if self.shape == other.shape {
             let mut data = Vec::with_capacity(n);
             for (&left, &right) in self.data.iter().zip(other.data.iter()) {
@@ -404,6 +439,11 @@ impl Tensor {
                     other.shape[0]
                 ));
             }
+            if let Some(data) =
+                crate::cuda::try_matmul(&self.data, &other.data, &[(0, 0, 0)], 1, self.shape[0], 1)
+            {
+                return Ok(Tensor::scalar(data[0]));
+            }
             let dot: f64 = self
                 .data
                 .iter()
@@ -482,15 +522,37 @@ impl Tensor {
         check_shape_limit("matmul", &out_shape)?;
         let total = product(&out_shape);
         let mut data = vec![0.0; total];
-        for bflat in 0..batches {
-            let a_off = batch_offset(a_batch, bflat, rows * inner);
-            let b_off = batch_offset(b_batch, bflat, inner * cols);
-            let o_off = bflat * rows * cols;
-            for i in 0..rows {
-                for k in 0..inner {
-                    let a = self.data[a_off + i * inner + k];
-                    for j in 0..cols {
-                        data[o_off + i * cols + j] += a * other.data[b_off + k * cols + j];
+        let gpu_data = if crate::cuda::enabled() {
+            let work = (batches as u128) * (rows as u128) * (inner as u128) * (cols as u128);
+            if work >= crate::cuda::config().min_matmul as u128 {
+                let mut offsets: Vec<(usize, usize, usize)> = Vec::with_capacity(batches);
+                for bflat in 0..batches {
+                    offsets.push((
+                        batch_offset(a_batch, bflat, rows * inner),
+                        batch_offset(b_batch, bflat, inner * cols),
+                        bflat * rows * cols,
+                    ));
+                }
+                crate::cuda::try_matmul(&self.data, &other.data, &offsets, rows, inner, cols)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if let Some(gpu) = gpu_data {
+            data = gpu;
+        } else {
+            for bflat in 0..batches {
+                let a_off = batch_offset(a_batch, bflat, rows * inner);
+                let b_off = batch_offset(b_batch, bflat, inner * cols);
+                let o_off = bflat * rows * cols;
+                for i in 0..rows {
+                    for k in 0..inner {
+                        let a = self.data[a_off + i * inner + k];
+                        for j in 0..cols {
+                            data[o_off + i * cols + j] += a * other.data[b_off + k * cols + j];
+                        }
                     }
                 }
             }
@@ -684,6 +746,9 @@ impl Tensor {
                 if self.data.is_empty() {
                     return Err("Reducción sobre un tensor vacío".to_string());
                 }
+                if let Some(value) = crate::cuda::try_reduce_all(&self.data, kind) {
+                    return Ok(Tensor::scalar(value));
+                }
                 let value = reduce_values(&self.data, kind)?;
                 Ok(Tensor::scalar(value))
             }
@@ -705,6 +770,12 @@ impl Tensor {
                 let outer: usize = self.shape[..axis].iter().product();
                 let block = n * inner;
                 let n_out = product(&out_shape);
+                if let Some(gpu) = crate::cuda::try_reduce_axis(&self.data, outer, n, inner, kind) {
+                    return Ok(Tensor {
+                        data: gpu,
+                        shape: out_shape,
+                    });
+                }
                 let mut data = Vec::with_capacity(n_out);
                 for o in 0..outer {
                     let base = o * block;

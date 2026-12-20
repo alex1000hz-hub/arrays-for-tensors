@@ -655,9 +655,9 @@ Todas se importan con `collect` (proxy lazy) y su detalle está en
   unidad, `C:foo` es relativa (solo `C:/...` es absoluta) y
   `with_extension` no toca carpetas terminadas en `/`.
 - `vision`: imágenes simples, sin dependencias: `load(ruta)` (BMP sin
-  comprimir y PPM/PGM; PNG/JPG todavía no), `create(ancho, alto)`,
+  comprimir, PPM/PGM y PNG 8 bits; JPG todavía no), `create(ancho, alto)`,
   `from_tensor(t, ancho, alto[, canales])`, `save(img, ruta)` (según la
-  extensión `.bmp`/`.ppm`/`.pgm`), `describe(img)` (frase con tamaño,
+  extensión `.bmp`/`.ppm`/`.pgm`/`.png`), `describe(img)` (frase con tamaño,
   brillo, color predominante y bordes), `stats(img)`,
   `tensor(img)`/`tensor_norm(img)` (forma `[alto, ancho, canales]`, en
   0..255 o normalizado 0..1 para un modelo) e `histogram(img)`; métodos
@@ -708,6 +708,12 @@ Todas se importan con `collect` (proxy lazy) y su detalle está en
   distribución de tokens) y tareas (MAE, precision/recall/F1, matriz de
   confusión, F1 por palabras). Alias de `collect`: `metricas`. Ejemplo:
   [`examples/metrics.tlang`](examples/metrics.tlang).
+- `cuda` (opcional, requiere `--features cuda`): estado del backend
+  GPU — `available()`/`disponible()`, `enabled()`/`activo()`,
+  `enable()`/`activar()`, `disable()`/`desactivar()`, `compiled()`,
+  `name()`/`nombre()`, `precision()` e `info()`; sin la feature todo
+  responde `false`/`""` y el cálculo sigue en CPU. Ver la sección
+  «CUDA» más abajo.
 - `time`: reloj y esperas al estilo de Python: `time.time()` devuelve
   los segundos Unix (desde 1970) como `decimal`, y `time.sleep(segundos)`
   duerme aceptando enteros o decimales (p. ej. `0.5`).
@@ -758,6 +764,74 @@ Todas se importan con `collect` (proxy lazy) y su detalle está en
 - `constructors`/`constructores`: configuraciones de `training`,
   `model`, `data`, `optimizer`, `tokenizer` y `chat` con defaults,
   sobrescritura parcial, validación y `describe(cfg)`.
+
+## CUDA (opcional, GPU NVIDIA)
+
+Por defecto TensorLang es **100 % CPU y sin dependencias**: el
+instalador y el `cargo install` normales no incluyen nada de CUDA.
+Con la feature `cuda`, las operaciones grandes salen aceleradas en
+GPU sin cambiar ningún programa:
+
+- El driver y NVRTC se cargan **en tiempo de ejecución**
+  (`dynamic-loading` vía `cudarc`): para compilar **no** hace falta
+  el toolkit de CUDA, solo Rust. Al correr alcanza con una GPU
+  NVIDIA con su driver instalado.
+- Los kernels (matmul tiled, elementwise y reducciones) se compilan
+  en el momento con NVRTC y se despachan desde `@`, `+`, `-`, `*`,
+  `/`, `**`, `sum`/`mean`/`min`/`max` solo cuando el tamaño supera
+  los umbrales (por defecto: 262 144 MACs en matmul, 65 536 elementos
+  en el resto). Lo chico y el broadcasting general siguen en CPU.
+- **Fallback total a CPU**: sin GPU, sin driver, o ante cualquier
+  error en el medio, la operación se calcula en CPU con el error
+  correcto (p. ej. una división por cero grande sigue dando error,
+  nunca `inf` silencioso). La GPU es opt-in también en runtime.
+- Precisión **f64** por defecto (la misma semántica de siempre).
+  Con `TENSORLANG_CUDA_F32=1` los kernels corren en f32 —mucho más
+  rápido en una T4/GeForce, donde el f64 es lento— pero con error de
+  redondeo de f32; conviene para entrenar, no para cálculo exacto.
+
+```bash
+cargo build --release --features cuda
+./target/release/tensorlang examples/cuda.tlang   # CPU vs GPU 512x512
+```
+
+Variables de entorno: `TENSORLANG_CUDA=0` apaga la GPU;
+`TENSORLANG_CUDA_F32=1` activa f32; `TENSORLANG_CUDA_DEBUG=1`
+imprime cada fallback en stderr; `TENSORLANG_CUDA_MIN_MATMUL`,
+`TENSORLANG_CUDA_MIN_ELEM` y `TENSORLANG_CUDA_MIN_REDUCE` ajustan
+los umbrales. Desde el lenguaje, `collect cuda` expone
+`available()`, `enabled()`, `enable()`, `disable()`, `name()`,
+`precision()` e `info()` (con alias en español), útil para comparar
+CPU/GPU en el mismo programa. Detalle en
+[`librerias/README.md`](librerias/README.md#cuda) y en
+`src/cuda.rs`.
+
+### Probarlo en Google Colab (T4)
+
+Con el runtime en **GPU T4**, una celda alcanza:
+
+````text
+%%bash
+nvidia-smi
+source $HOME/.cargo/env 2>/dev/null || curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+source $HOME/.cargo/env
+git clone https://github.com/alex1000hz-hub/arrays-for-tensors.git tensorlang-cuda
+cd tensorlang-cuda
+cargo build --release --features cuda
+./target/release/tensorlang examples/cuda.tlang
+````
+
+Y la versión rápida en f32, en otra celda:
+
+````text
+%%bash
+cd tensorlang-cuda
+TENSORLANG_CUDA_F32=1 ./target/release/tensorlang examples/cuda.tlang
+````
+
+Si `cuda.info()` reporta un error, copiar esa línea al reportar el
+problema: dice si falta el binario compilado con la feature o el
+driver (`libcuda`/`libnvrtc`).
 
 ## Ejemplo completo
 

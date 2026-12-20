@@ -1,0 +1,64 @@
+// CUDA (opcional): compara CPU vs GPU en un matmul grande de verdad.
+// Uso:
+//   tensorlang examples/cuda.tlang
+// Para que haya GPU, el binario tiene que estar compilado con la
+// feature y tiene que haber una GPU NVIDIA con driver:
+//   cargo build --release --features cuda
+//   ./target/release/tensorlang examples/cuda.tlang
+// Sin GPU (o sin la feature) imprime la explicación y termina bien:
+// ningún programa deja de correr por no tener CUDA.
+
+collect cuda
+collect time
+
+write(cuda.info())
+
+when cuda.available() {
+    write("dispositivo:", cuda.name())
+    write("precision:", cuda.precision())
+
+    let n = 512
+    let a = randn(n, n)
+    let b = randn(n, n)
+
+    // Calentamiento: la primera vez la GPU compila kernels (JIT PTX).
+    let warm = a @ b
+
+    cuda.disable()
+    let t0 = time.time()
+    let c_cpu = a @ b
+    let t_cpu = time.time() - t0
+
+    cuda.enable()
+    let t1 = time.time()
+    let c_gpu = a @ b
+    let t_gpu = time.time() - t1
+
+    write("matmul 512x512 en CPU (s):", t_cpu)
+    write("matmul 512x512 en GPU (s):", t_gpu)
+    write("diferencia total:", (c_cpu - c_gpu).abs().sum())
+
+    let x = randn(1024, 1024)
+    let y = randn(1024, 1024)
+    cuda.disable()
+    let t2 = time.time()
+    let p_cpu = x * y + x
+    let s_cpu = p_cpu.sum()
+    let t_cpu2 = time.time() - t2
+
+    cuda.enable()
+    let t3 = time.time()
+    let p_gpu = x * y + x
+    let s_gpu = p_gpu.sum()
+    let t_gpu2 = time.time() - t3
+
+    write("elementwise+suma 1024x1024 en CPU (s):", t_cpu2)
+    write("elementwise+suma 1024x1024 en GPU (s):", t_gpu2)
+    write("diferencia de sumas:", s_cpu - s_gpu)
+} didnt {
+    write("sin GPU usable: revisa que el binario tenga --features cuda")
+    write("y que el driver NVIDIA este instalado (nvidia-smi).")
+    write("El resto de TensorLang sigue funcionando en CPU.")
+}
+
+<end>

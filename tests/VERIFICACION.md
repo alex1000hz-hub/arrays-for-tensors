@@ -1,9 +1,11 @@
 # TensorLang - Verificación
 
-> Estado: **verificada**. Las rondas al final registran resultados reales;
-> la suite completa y `scripts/check.ps1` se ejecutaron por última vez el
-> 2026-12-19: **417 tests pasados, 0 fallidos, 3 ignorados** y GUI
-> **9/9 PASS** (`RESULTADO: OK`).
+> Estado: **verificada** (CPU; el backend CUDA espera prueba en GPU
+> real, ver la última ronda). Las rondas al final registran resultados
+> reales; la suite completa y `scripts/check.ps1` se ejecutaron por
+> última vez el 2026-12-20: **433 tests pasados, 0 fallidos,
+> 3 ignorados** en ambos modos de compilación (con y sin `--features
+> cuda`) y GUI **9/9 PASS** (`RESULTADO: OK`).
 
 ## Cómo se verifica
 
@@ -1458,6 +1460,52 @@ ejemplos permanentes quedaron en `examples/` y en
 - `README.md`: sección **Seguridad y límites** al principio (binarios
   solo desde el Release y sin firma, un `.tlang` ejecuta con tus
   permisos y sin sandbox, límites duros anti-cuelgues, alcance actual).
+
+### Release 1.2.0: CUDA opcional con fallback a CPU (2026-12-20)
+
+- Feature `cuda` de Cargo con `cudarc 0.19` (`dynamic-loading`,
+  `cuda-version-from-build-system` + `fallback-latest`): el driver y
+  NVRTC se cargan en runtime y los kernels se compilan con NVRTC
+  para la arquitectura detectada, así **no hace falta el toolkit de
+  CUDA para compilar**. El build por defecto sigue sin dependencias
+  (el `Cargo.lock` suma `cudarc`/`libloading`/`cfg-if`/`windows-link`
+  solo como resolución opcional).
+- `src/cuda.rs`: backend con kernels `tl_matmul` (tiled 16×16),
+  `tl_elementwise` (mismo shape, escalar y vector-fila) y
+  `tl_reduce_axis`/`tl_reduce_all` en f64 por defecto, con variante
+  f32 bajo `TENSORLANG_CUDA_F32=1`. Umbrales por tamaño
+  (`TENSORLANG_CUDA_MIN_MATMUL`/`_ELEM`/`_REDUCE`), apagado por
+  `TENSORLANG_CUDA=0`, diagnóstico con `TENSORLANG_CUDA_DEBUG=1`.
+  Despacho desde `Tensor::elementwise`, `Tensor::matmul` (dot y
+  batched) y `Tensor::reduce` en `src/tensor.rs`: ante cualquier
+  condición no soportada o error, el cálculo sigue en CPU.
+- Hallazgo de los tests: `cudarc` con `dynamic-loading` **entra en
+  panic** si no encuentra `libcuda` (no devuelve `Err`). Defensa:
+  hook de panic que silencia solo ese mensaje + `catch_unwind`
+  alrededor de la inicialización y de cada operación (`run_op`);
+  tras 3 fallos el backend se auto-desactiva hasta un
+  `cuda.enable()` explícito.
+- Librería `cuda` (`collect cuda`, `src/libraries/cuda.rs`):
+  `available`, `enabled`, `enable`/`disable` en runtime,
+  `compiled`, `name`, `precision`, `info` (alias en español).
+  `examples/cuda.tlang` compara CPU vs GPU en vivo y sin GPU explica
+  cómo compilarlo en vez de fallar.
+- Docs: sección CUDA (build + Google Colab T4) en `README.md`,
+  sección en `librerias/README.md`, nota en `ARQUITECTURA.md`,
+  entrada en `CHANGELOG.md`; `scripts/check.ps1` suma
+  `cargo check --features cuda` y el CI suma clippy + tests con la
+  feature (en runners sin GPU debe caer a CPU).
+- Verificación local (esta máquina no tiene GPU ni `nvidia-smi`):
+  `cargo fmt --check` limpio, `clippy -D warnings` limpio con y sin
+  `--features cuda`, suite **433 pasados, 0 fallidos, 3 ignorados**
+  en ambos modos, `examples/cuda.tlang` termina bien reportando
+  «sin GPU usable» (con y sin feature) y `modelo_mini.tlang` sigue
+  verde. +16 tests (7 unitarios de `src/cuda.rs`, 3 de la librería,
+  6 de integración en `tests/cuda.rs`).
+- **Pendiente de hardware real**: ningún kernel corrió todavía en
+  una GPU. La prueba es del usuario en Google Colab (runtime T4)
+  con los pasos del README; si algo falla, `cuda.info()` trae el
+  error resumido para reportar.
 
 
 

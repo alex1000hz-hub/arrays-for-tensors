@@ -4,9 +4,10 @@
 //! hasta llamar a una función. Las imágenes viven en un registro global
 //! y el lenguaje las referencia con `Value::Image(id)`.
 //!
-//! Formatos: BMP (24/32 bits sin comprimir) y PPM/PGM (P6/P5 binario y
-//! P3/P2 texto). Otros formatos (PNG, JPG) dan error claro: todavía no
-//! están soportados. Al guardar, la extensión manda: `.bmp`, `.ppm`, `.pgm`.
+//! Formatos: BMP (24/32 bits sin comprimir), PPM/PGM (P6/P5 binario y
+//! P3/P2 texto) y PNG 8 bits sin entrelazar (tipos de color 0/2/3/4/6,
+//! con inflate propio). JPG todavía no está soportado. Al guardar, la
+//! extensión manda: `.bmp`, `.ppm`, `.pgm`, `.png`.
 //!
 //! API pública:
 //!
@@ -527,8 +528,551 @@ fn parse_bmp(bytes: &[u8]) -> Result<Img, String> {
     })
 }
 
+// ---------------------------------------------------------------------------
+// PNG (8 bits, sin entrelazar) e inflate propio (zlib/DEFLATE)
+// ---------------------------------------------------------------------------
+
+struct BitReader<'a> {
+    data: &'a [u8],
+    bit_pos: usize,
+}
+
+impl<'a> BitReader<'a> {
+    fn bits(&mut self, n: u32) -> Result<u32, String> {
+        let mut value: u32 = 0;
+        for i in 0..n {
+            let byte_idx = self.bit_pos / 8;
+            if byte_idx >= self.data.len() {
+                return Err("DEFLATE truncado".to_string());
+            }
+            let bit = (self.data[byte_idx] >> (self.bit_pos % 8)) & 1;
+            value |= (bit as u32) << i;
+            self.bit_pos += 1;
+        }
+        Ok(value)
+    }
+
+    fn align_byte(&mut self) {
+        self.bit_pos = self.bit_pos.div_ceil(8) * 8;
+    }
+
+    fn byte(&mut self) -> Result<u8, String> {
+        self.align_byte();
+        let idx = self.bit_pos / 8;
+        if idx >= self.data.len() {
+            return Err("DEFLATE truncado".to_string());
+        }
+        self.bit_pos += 8;
+        Ok(self.data[idx])
+    }
+}
+
+struct Huffman {
+    counts: [u16; 16],
+    symbols: Vec<u16>,
+}
+
+impl Huffman {
+    fn new(lengths: &[u8]) -> Result<Huffman, String> {
+        let mut counts = [0u16; 16];
+        for &len in lengths {
+            if len > 15 {
+                return Err("DEFLATE: longitud de código Huffman inválida".to_string());
+            }
+            counts[len as usize] += 1;
+        }
+        counts[0] = 0;
+        let mut left: i32 = 1;
+        for &count in counts.iter().skip(1) {
+            left <<= 1;
+            left -= count as i32;
+            if left < 0 {
+                return Err("DEFLATE: tabla de Huffman sobre-suscrita".to_string());
+            }
+        }
+        let mut offsets = [0u16; 17];
+        for len in 1..=15 {
+            offsets[len + 1] = offsets[len] + counts[len];
+        }
+        let mut symbols = vec![0u16; lengths.iter().filter(|&&l| l > 0).count()];
+        for (symbol, &len) in lengths.iter().enumerate() {
+            if len > 0 {
+                symbols[offsets[len as usize] as usize] = symbol as u16;
+                offsets[len as usize] += 1;
+            }
+        }
+        Ok(Huffman { counts, symbols })
+    }
+
+    fn decode(&self, reader: &mut BitReader) -> Result<u16, String> {
+        let mut code: i32 = 0;
+        let mut first: i32 = 0;
+        let mut index: i32 = 0;
+        for len in 1..=15 {
+            code |= reader.bits(1)? as i32;
+            let count = self.counts[len] as i32;
+            if code - first < count {
+                return Ok(self.symbols[(index + (code - first)) as usize]);
+            }
+            index += count;
+            first = (first + count) << 1;
+            code <<= 1;
+        }
+        Err("DEFLATE: código Huffman inválido".to_string())
+    }
+}
+
+const LENGTH_BASE: [usize; 29] = [
+    3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131,
+    163, 195, 227, 258,
+];
+const LENGTH_EXTRA: [u32; 29] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0,
+];
+const DIST_BASE: [usize; 30] = [
+    1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537,
+    2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577,
+];
+const DIST_EXTRA: [u32; 30] = [
+    0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13,
+    13,
+];
+
+fn inflate_block(
+    reader: &mut BitReader,
+    lit: &Huffman,
+    dist: &Huffman,
+    out: &mut Vec<u8>,
+) -> Result<(), String> {
+    loop {
+        let symbol = lit.decode(reader)?;
+        match symbol {
+            0..=255 => out.push(symbol as u8),
+            256 => break,
+            257..=285 => {
+                let idx = (symbol - 257) as usize;
+                let length = LENGTH_BASE[idx] + reader.bits(LENGTH_EXTRA[idx])? as usize;
+                let dist_symbol = dist.decode(reader)? as usize;
+                if dist_symbol > 29 {
+                    return Err("DEFLATE: distancia inválida".to_string());
+                }
+                let distance =
+                    DIST_BASE[dist_symbol] + reader.bits(DIST_EXTRA[dist_symbol])? as usize;
+                if distance > out.len() {
+                    return Err("DEFLATE: distancia fuera del historial".to_string());
+                }
+                let start = out.len() - distance;
+                for i in 0..length {
+                    let byte = out[start + i];
+                    out.push(byte);
+                }
+            }
+            _ => return Err("DEFLATE: símbolo de longitud inválido".to_string()),
+        }
+    }
+    Ok(())
+}
+
+fn inflate_zlib(data: &[u8]) -> Result<Vec<u8>, String> {
+    if data.len() < 2 {
+        return Err("zlib truncado".to_string());
+    }
+    if data[0] & 0x0F != 8 {
+        return Err("zlib: método de compresión no soportado".to_string());
+    }
+    if data[1] & 0x20 != 0 {
+        return Err("zlib con diccionario no soportado".to_string());
+    }
+    let mut reader = BitReader { data, bit_pos: 16 };
+    let mut out: Vec<u8> = Vec::new();
+    loop {
+        let bfinal = reader.bits(1)?;
+        let btype = reader.bits(2)?;
+        match btype {
+            0 => {
+                reader.align_byte();
+                let len_lo = reader.byte()? as usize;
+                let len_hi = reader.byte()? as usize;
+                let len = len_lo | (len_hi << 8);
+                let nlen = (reader.byte()? as usize) | ((reader.byte()? as usize) << 8);
+                if len != (!nlen & 0xFFFF) {
+                    return Err("DEFLATE: bloque almacenado corrupto".to_string());
+                }
+                for _ in 0..len {
+                    out.push(reader.byte()?);
+                }
+            }
+            1 | 2 => {
+                let (lit, dist) = if btype == 1 {
+                    let mut lit_lengths = [0u8; 288];
+                    for (i, len) in lit_lengths.iter_mut().enumerate() {
+                        *len = match i {
+                            0..=143 => 8,
+                            144..=255 => 9,
+                            256..=279 => 7,
+                            _ => 8,
+                        };
+                    }
+                    (Huffman::new(&lit_lengths)?, Huffman::new(&[5u8; 32])?)
+                } else {
+                    let hlit = reader.bits(5)? as usize + 257;
+                    let hdist = reader.bits(5)? as usize + 1;
+                    let hclen = reader.bits(4)? as usize + 4;
+                    const ORDER: [usize; 19] = [
+                        16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
+                    ];
+                    let mut clen = [0u8; 19];
+                    for &idx in ORDER.iter().take(hclen) {
+                        clen[idx] = reader.bits(3)? as u8;
+                    }
+                    let clen_code = Huffman::new(&clen)?;
+                    let total = hlit + hdist;
+                    let mut lengths = vec![0u8; total];
+                    let mut i = 0usize;
+                    while i < total {
+                        let symbol = clen_code.decode(&mut reader)?;
+                        match symbol {
+                            0..=15 => {
+                                lengths[i] = symbol as u8;
+                                i += 1;
+                            }
+                            16 => {
+                                if i == 0 {
+                                    return Err("DEFLATE: repetición sin valor previo".to_string());
+                                }
+                                let prev = lengths[i - 1];
+                                let rep = 3 + reader.bits(2)? as usize;
+                                if i + rep > total {
+                                    return Err("DEFLATE: repetición fuera de la tabla".to_string());
+                                }
+                                for _ in 0..rep {
+                                    lengths[i] = prev;
+                                    i += 1;
+                                }
+                            }
+                            17 => {
+                                let rep = 3 + reader.bits(3)? as usize;
+                                if i + rep > total {
+                                    return Err("DEFLATE: repetición fuera de la tabla".to_string());
+                                }
+                                i += rep;
+                            }
+                            18 => {
+                                let rep = 11 + reader.bits(7)? as usize;
+                                if i + rep > total {
+                                    return Err("DEFLATE: repetición fuera de la tabla".to_string());
+                                }
+                                i += rep;
+                            }
+                            _ => return Err("DEFLATE: símbolo inválido en la cabecera".to_string()),
+                        }
+                    }
+                    (
+                        Huffman::new(&lengths[..hlit])?,
+                        Huffman::new(&lengths[hlit..])?,
+                    )
+                };
+                inflate_block(&mut reader, &lit, &dist, &mut out)?;
+            }
+            _ => return Err("DEFLATE: tipo de bloque reservado".to_string()),
+        }
+        if bfinal == 1 {
+            break;
+        }
+    }
+    Ok(out)
+}
+
+fn paeth(a: u8, b: u8, c: u8) -> u8 {
+    let (a, b, c) = (a as i32, b as i32, c as i32);
+    let p = a + b - c;
+    let pa = (p - a).abs();
+    let pb = (p - b).abs();
+    let pc = (p - c).abs();
+    if pa <= pb && pa <= pc {
+        a as u8
+    } else if pb <= pc {
+        b as u8
+    } else {
+        c as u8
+    }
+}
+
+fn be32(bytes: &[u8]) -> u32 {
+    u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
+}
+
+fn parse_png(bytes: &[u8]) -> Result<Img, String> {
+    if bytes.len() < 8 || &bytes[0..8] != b"\x89PNG\r\n\x1a\n" {
+        return Err("no es un PNG válido (firma incorrecta)".to_string());
+    }
+    let mut pos = 8usize;
+    let mut have_ihdr = false;
+    let (mut width, mut height) = (0usize, 0usize);
+    let (mut bit_depth, mut color_type, mut interlace) = (0u8, 0u8, 0u8);
+    let mut palette: Vec<[u8; 3]> = Vec::new();
+    let mut idat: Vec<u8> = Vec::new();
+    while pos + 8 <= bytes.len() {
+        let len = be32(&bytes[pos..pos + 4]) as usize;
+        let ctype = &bytes[pos + 4..pos + 8];
+        let start = pos + 8;
+        let end = start + len;
+        if end + 4 > bytes.len() {
+            return Err("chunk PNG truncado".to_string());
+        }
+        let data = &bytes[start..end];
+        match ctype {
+            b"IHDR" => {
+                if len != 13 {
+                    return Err("IHDR de PNG inválido".to_string());
+                }
+                width = be32(&data[0..4]) as usize;
+                height = be32(&data[4..8]) as usize;
+                bit_depth = data[8];
+                color_type = data[9];
+                if data[10] != 0 || data[11] != 0 {
+                    return Err("PNG con método de compresión/filtro no estándar".to_string());
+                }
+                interlace = data[12];
+                have_ihdr = true;
+            }
+            b"PLTE" => {
+                if !len.is_multiple_of(3) {
+                    return Err("PLTE de PNG inválida".to_string());
+                }
+                palette = data
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .map(|rgb| [rgb[0], rgb[1], rgb[2]])
+                    .collect();
+            }
+            b"IDAT" => idat.extend_from_slice(data),
+            b"IEND" => break,
+            _ => {}
+        }
+        pos = end + 4;
+    }
+    if !have_ihdr {
+        return Err("PNG sin IHDR".to_string());
+    }
+    if interlace != 0 {
+        return Err("PNG entrelazado (Adam7) todavía no soportado".to_string());
+    }
+    let file_channels: usize = match color_type {
+        0 => 1,
+        2 => 3,
+        3 => 1,
+        4 => 2,
+        6 => 4,
+        other => return Err(format!("PNG: tipo de color {} no soportado", other)),
+    };
+    check_dimensions(width, height, "visión")?;
+    let packed = bit_depth < 8 && (color_type == 0 || color_type == 3);
+    if bit_depth != 8 && !packed {
+        return Err(format!(
+            "PNG: profundidad de bits {} no soportada (usá 8 bits)",
+            bit_depth
+        ));
+    }
+    let row_bytes = if bit_depth == 8 {
+        width * file_channels
+    } else {
+        (width * bit_depth as usize).div_ceil(8)
+    };
+    let bpp = if bit_depth == 8 { file_channels } else { 1 };
+    let raw = inflate_zlib(&idat)?;
+    let expected = (row_bytes + 1) * height;
+    if raw.len() < expected {
+        return Err(format!(
+            "PNG: datos de imagen incompletos (se esperaban {} bytes y hay {})",
+            expected,
+            raw.len()
+        ));
+    }
+    // Desfiltrar cada fila (None/Sub/Up/Average/Paeth).
+    let mut unfiltered = vec![0u8; row_bytes * height];
+    for y in 0..height {
+        let row_start = y * (row_bytes + 1);
+        let filter = raw[row_start];
+        for i in 0..row_bytes {
+            let left = if i >= bpp {
+                unfiltered[y * row_bytes + i - bpp]
+            } else {
+                0
+            };
+            let up = if y == 0 {
+                0
+            } else {
+                unfiltered[(y - 1) * row_bytes + i]
+            };
+            let up_left = if y == 0 || i < bpp {
+                0
+            } else {
+                unfiltered[(y - 1) * row_bytes + i - bpp]
+            };
+            let pred = match filter {
+                0 => 0,
+                1 => left,
+                2 => up,
+                3 => ((left as u16 + up as u16) / 2) as u8,
+                4 => paeth(left, up, up_left),
+                _ => return Err(format!("PNG: filtro de fila inválido ({})", filter)),
+            };
+            unfiltered[y * row_bytes + i] = raw[row_start + 1 + i].wrapping_add(pred);
+        }
+    }
+    if bit_depth != 8 {
+        let maxval = ((1u16 << bit_depth) - 1) as u32;
+        let mask = maxval;
+        let sample_at = |x: usize, y: usize| -> u32 {
+            let byte = unfiltered[y * row_bytes + (x * bit_depth as usize) / 8];
+            let shift = 8 - bit_depth as usize - (x * bit_depth as usize) % 8;
+            ((byte >> shift) as u32) & mask
+        };
+        if color_type == 0 {
+            let mut data = Vec::with_capacity(width * height);
+            for y in 0..height {
+                for x in 0..width {
+                    data.push((sample_at(x, y) * 255 / maxval) as u8);
+                }
+            }
+            return Ok(Img {
+                width,
+                height,
+                channels: 1,
+                data,
+                path: None,
+            });
+        }
+        let mut data = Vec::with_capacity(width * height * 3);
+        for y in 0..height {
+            for x in 0..width {
+                let index = sample_at(x, y) as usize;
+                let rgb = palette
+                    .get(index)
+                    .ok_or_else(|| "PNG: índice de paleta fuera de rango".to_string())?;
+                data.extend_from_slice(rgb);
+            }
+        }
+        return Ok(Img {
+            width,
+            height,
+            channels: 3,
+            data,
+            path: None,
+        });
+    }
+    let (channels, data) = match color_type {
+        0 => (1, unfiltered),
+        2 => (3, unfiltered),
+        3 => {
+            let mut out = Vec::with_capacity(width * height * 3);
+            for &index in &unfiltered {
+                let rgb = palette
+                    .get(index as usize)
+                    .ok_or_else(|| "PNG: índice de paleta fuera de rango".to_string())?;
+                out.extend_from_slice(rgb);
+            }
+            (3, out)
+        }
+        4 => {
+            let mut out = Vec::with_capacity(width * height);
+            for pixel in unfiltered.as_chunks::<2>().0 {
+                out.push(pixel[0]);
+            }
+            (1, out)
+        }
+        _ => {
+            let mut out = Vec::with_capacity(width * height * 3);
+            for pixel in unfiltered.as_chunks::<4>().0 {
+                out.extend_from_slice(&pixel[..3]);
+            }
+            (3, out)
+        }
+    };
+    Ok(Img {
+        width,
+        height,
+        channels,
+        data,
+        path: None,
+    })
+}
+
+fn crc32_png(data: &[u8]) -> u32 {
+    let mut crc: u32 = 0xFFFF_FFFF;
+    for &byte in data {
+        crc ^= byte as u32;
+        for _ in 0..8 {
+            if crc & 1 != 0 {
+                crc = (crc >> 1) ^ 0xEDB8_8320;
+            } else {
+                crc >>= 1;
+            }
+        }
+    }
+    !crc
+}
+
+fn adler32(data: &[u8]) -> u32 {
+    let (mut a, mut b): (u32, u32) = (1, 0);
+    for &byte in data {
+        a = (a + byte as u32) % 65521;
+        b = (b + a) % 65521;
+    }
+    (b << 16) | a
+}
+
+fn png_chunk(out: &mut Vec<u8>, ctype: &[u8; 4], data: &[u8]) {
+    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    out.extend_from_slice(ctype);
+    out.extend_from_slice(data);
+    let mut crc_data = Vec::with_capacity(4 + data.len());
+    crc_data.extend_from_slice(ctype);
+    crc_data.extend_from_slice(data);
+    out.extend_from_slice(&crc32_png(&crc_data).to_be_bytes());
+}
+
+fn encode_png(img: &Img) -> Vec<u8> {
+    let color_type: u8 = if img.channels == 1 { 0 } else { 2 };
+    let row_bytes = img.width * img.channels;
+    let mut raw: Vec<u8> = Vec::with_capacity((row_bytes + 1) * img.height);
+    for row in img.data.chunks_exact(row_bytes) {
+        raw.push(0);
+        raw.extend_from_slice(row);
+    }
+    // zlib con bloques almacenados (sin comprimir): valido y simple.
+    let mut zlib_stream: Vec<u8> = vec![0x78, 0x01];
+    if raw.is_empty() {
+        zlib_stream.extend_from_slice(&[1, 0, 0, 0xFF, 0xFF]);
+    } else {
+        let mut chunks = raw.chunks(65535).peekable();
+        while let Some(chunk) = chunks.next() {
+            let is_last = chunks.peek().is_none();
+            zlib_stream.push(if is_last { 1 } else { 0 });
+            let len = chunk.len() as u16;
+            zlib_stream.extend_from_slice(&len.to_le_bytes());
+            zlib_stream.extend_from_slice(&(!len).to_le_bytes());
+            zlib_stream.extend_from_slice(chunk);
+        }
+    }
+    zlib_stream.extend_from_slice(&adler32(&raw).to_be_bytes());
+    let mut out: Vec<u8> = b"\x89PNG\r\n\x1a\n".to_vec();
+    let mut ihdr: Vec<u8> = Vec::with_capacity(13);
+    ihdr.extend_from_slice(&(img.width as u32).to_be_bytes());
+    ihdr.extend_from_slice(&(img.height as u32).to_be_bytes());
+    ihdr.extend_from_slice(&[8, color_type, 0, 0, 0]);
+    png_chunk(&mut out, b"IHDR", &ihdr);
+    png_chunk(&mut out, b"IDAT", &zlib_stream);
+    png_chunk(&mut out, b"IEND", &[]);
+    out
+}
+
 fn decode(bytes: &[u8]) -> Result<Img, String> {
-    if bytes.starts_with(b"BM") {
+    if bytes.starts_with(b"\x89PNG") {
+        parse_png(bytes)
+    } else if bytes.starts_with(b"BM") {
         parse_bmp(bytes)
     } else if bytes.starts_with(b"P6")
         || bytes.starts_with(b"P5")
@@ -538,7 +1082,7 @@ fn decode(bytes: &[u8]) -> Result<Img, String> {
         parse_netpbm(bytes)
     } else {
         Err(
-            "formato de imagen no soportado (soportados: BMP sin comprimir y PPM/PGM; PNG y JPG todavía no)"
+            "formato de imagen no soportado (soportados: BMP sin comprimir, PPM/PGM y PNG 8 bits; JPG todavía no)"
                 .to_string(),
         )
     }
@@ -604,11 +1148,13 @@ fn encode_for_path(img: &Img, path: &str) -> Result<Vec<u8>, String> {
     let lower = path.to_ascii_lowercase();
     if lower.ends_with(".bmp") {
         Ok(encode_bmp(img))
+    } else if lower.ends_with(".png") {
+        Ok(encode_png(img))
     } else if lower.ends_with(".ppm") || lower.ends_with(".pgm") || lower.ends_with(".pnm") {
         Ok(encode_netpbm(img))
     } else {
         Err(format!(
-            "extensión no soportada en '{}' (usá .bmp, .ppm o .pgm)",
+            "extensión no soportada en '{}' (usá .bmp, .ppm, .pgm o .png)",
             path
         ))
     }
@@ -1469,7 +2015,7 @@ mod tests {
         assert_eq!(back.data, [77, 77, 77, 77, 77, 77]);
 
         assert!(parse_bmp(b"BM corto").is_err());
-        assert!(decode(b"\x89PNG\r\n").is_err()); // PNG todavía no
+        assert!(decode(b"\x89PNG\r\n").is_err()); // PNG truncado
     }
 
     #[test]
@@ -1542,6 +2088,52 @@ mod tests {
             }
             other => panic!("se esperaba tensor, se obtuvo {}", other.type_name()),
         }
+    }
+
+    const PNG_RGB_3X2: &[u8] = &[
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 3, 0, 0, 0, 2, 8, 2,
+        0, 0, 0, 18, 22, 241, 77, 0, 0, 0, 20, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 192, 0,
+        198, 140, 92, 34, 114, 16, 0, 0, 49, 51, 3, 239, 38, 196, 119, 32, 0, 0, 0, 0, 73, 69, 78,
+        68, 174, 66, 96, 130,
+    ];
+    const PNG_PAL_2X2: &[u8] = &[
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 2, 0, 0, 0, 2, 8, 3,
+        0, 0, 0, 69, 104, 253, 22, 0, 0, 0, 6, 80, 76, 84, 69, 200, 10, 20, 30, 40, 220, 9, 151,
+        67, 80, 0, 0, 0, 14, 73, 68, 65, 84, 120, 156, 99, 96, 96, 100, 98, 252, 15, 0, 1, 17, 1,
+        4, 124, 209, 118, 88, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+    ];
+
+    #[test]
+    fn png_rgb_y_paleta() {
+        let img = parse_png(PNG_RGB_3X2).unwrap();
+        assert_eq!((img.width, img.height, img.channels), (3, 2, 3));
+        assert_eq!(
+            img.data,
+            [255, 0, 0, 0, 255, 0, 0, 0, 255, 10, 20, 30, 40, 50, 60, 70, 80, 90]
+        );
+        let pal = parse_png(PNG_PAL_2X2).unwrap();
+        assert_eq!((pal.width, pal.height, pal.channels), (2, 2, 3));
+        assert_eq!(
+            pal.data,
+            [200, 10, 20, 30, 40, 220, 30, 40, 220, 200, 10, 20]
+        );
+        // Roundtrip por nuestro encoder (bloques almacenados).
+        let encoded = encode_png(&img);
+        let back = parse_png(&encoded).unwrap();
+        assert_eq!((back.width, back.height, back.channels), (3, 2, 3));
+        assert_eq!(back.data, img.data);
+    }
+
+    #[test]
+    fn png_errores() {
+        // Entrelazado (Adam7): byte de interlace en IHDR a 1 => error claro.
+        let mut interlaced = PNG_RGB_3X2.to_vec();
+        let pos = interlaced.windows(4).position(|w| w == b"IHDR").unwrap();
+        interlaced[pos + 16] = 1;
+        let err = parse_png(&interlaced).unwrap_err();
+        assert!(err.contains("entrelazado"), "{}", err);
+        // Truncado a la mitad.
+        assert!(parse_png(&PNG_RGB_3X2[..40]).is_err());
     }
 
     #[test]

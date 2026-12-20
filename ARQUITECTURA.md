@@ -143,8 +143,15 @@ var([[0.0]]) ──@──┐
 Cada `Var` guarda `id`, `data`, `grad`, la operación que la creó
 (`VarOp`) y sus padres. `backward()` recorre el grafo al revés
 acumulando gradientes nodo a nodo; el optimizador mueve los pesos y
-`zero_grad` limpia para la siguiente iteración. No hay GPU: todo es
-CPU/f64.
+`zero_grad` limpia para la siguiente iteración.
+
+Por defecto todo es CPU/f64. Con la feature `cuda` (opt-in), las
+operaciones grandes de `Tensor` se despachan al backend de
+`src/cuda.rs` —kernels NVRTC vía `cudarc` (`dynamic-loading`),
+precisión f64 (f32 solo con `TENSORLANG_CUDA_F32=1`)— y **cualquier**
+fallo (sin GPU/driver, umbral no alcanzado, error de kernel) vuelve
+a la ruta CPU de `tensor.rs` sin cambiar el resultado. El autograd
+no sabe nada de la GPU: opera sobre `Tensor` ya calculados.
 
 ### 5. Librerías con `collect` (proxy lazy)
 
@@ -189,6 +196,7 @@ src/parser.rs          tokens -> AST (+ lineas por sentencia)
 src/ast.rs             tipos del AST (Stmt, Expr)
 src/interpreter.rs     ejecucion: scopes, builtins, autograd, errores
 src/tensor.rs          tensores CPU f64 y operaciones
+src/cuda.rs            backend CUDA opcional (despacho + fallback CPU)
 src/transformer.rs     matematica de transformer (atencion, bloques)
 src/value.rs           enum Value y estado de variables diferenciables
 src/files.rs           open(): registro de archivos abiertos
