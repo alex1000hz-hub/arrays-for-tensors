@@ -3,6 +3,8 @@
 TensorLang es un lenguaje simple orientado a IA/tensores, implementado en Rust.
 Su sintaxis es más corta y directa que la de Python/PyTorch.
 
+![La GUI de TensorLang](docs/gui.png)
+
 Plan de estabilidad (fases ordenadas: límites de recursión, límites de
 bucles, fuzzing, auditoría de panics, script de verificación, tests de
 regresión): [`plan.md`](plan.md).
@@ -805,7 +807,7 @@ timeout configurable y matan el proceso ante entradas inválidas o
 vencimiento. El lenguaje incluye métodos integrados de texto y listas
 (`upper`, `split`, `push`, `sort`, `join`, `insert`, `remove`, `flatten`,
 ...) y `for x in lista`, además de `for ... step/paso` y `assert`.
-La suite actual tiene 412 tests pasados, 0 fallidos y 3 ignorados (los
+La suite actual tiene 417 tests pasados, 0 fallidos y 3 ignorados (los
 que requieren red). La fase siguiente es GPU y más piezas de IA; ver
 [docs/ROADMAP_IA.md](docs/ROADMAP_IA.md),
 [docs/VISION.md](docs/VISION.md) y [BASE.md](BASE.md).

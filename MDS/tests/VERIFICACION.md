@@ -2,7 +2,7 @@
 
 > Estado: **verificada**. Las rondas al final registran resultados reales;
 > la suite completa y `scripts/check.ps1` se ejecutaron por última vez el
-> 2026-12-19: **412 tests pasados, 0 fallidos, 3 ignorados** y GUI
+> 2026-12-19: **417 tests pasados, 0 fallidos, 3 ignorados** y GUI
 > **9/9 PASS** (`RESULTADO: OK`).
 
 ## Cómo se verifica
@@ -1413,6 +1413,51 @@ ejemplos permanentes quedaron en `examples/` y en
   `gui/smoke.ps1` en verde (9 PASS) tras recompilar.
 - Versión GUI 1.0.1 (`Cargo.toml` del CLI queda en 1.0.1 por el bump
   del workspace); tag `v1.0.1` sobre este commit.
+
+### Release 1.1.0: strings indexables, PNG, persistencia y CI (2026-12-19)
+
+- `stringt` indexable en el intérprete: `"hola"[1]` → `"o"`,
+  `"hola"[1:3]` → `"ol"`, negativos desde el final y clampeo de slices
+  como las listas, todo sobre caracteres (Unicode). Fuera de rango o
+  índices múltiples dan error limpio. Test: `string_index_y_slice`
+  en `tests/strings_lists.rs` (+1).
+- `tensorlang --version`/`-V` con la versión del paquete
+  (`CARGO_PKG_VERSION`) y línea en `--help`. Test `version_ok` en
+  `tests/cli.rs` (+1).
+- `vision`: decoder **PNG** propio (8 bits sin entrelazar; tipos de
+  color 0/2/3/4/6; **inflate DEFLATE/zlib implementado a mano**, sin
+  dependencias; filtros None/Sub/Up/Average/Paeth; paleta PLTE;
+  entrelazado y 16 bits dan error claro) y encoder PNG con bloques
+  almacenados. Unitarios +2 (`png_rgb_y_paleta` con fixtures zlib
+  reales generados con Python, `png_errores`) e integración +1
+  (`png_load_y_save_roundtrip`). Los tests atraparon un off-by-one en
+  la tabla de Huffman (`offsets[16]`) ya corregido.
+- Persistencia en el demo `chat_txt.tlang` (fuera del repo,
+  `E:\mini_ia`): si existen `corpus/atom_bpe.txt` y
+  `corpus/atom_params.json`, los carga y chatea sin reentrenar; si no,
+  entrena y los guarda. Verificado con copia temporal de 20 pasos:
+  corrida 1 entrena y guarda, corrida 2 carga ambos y responde.
+- CI: `.github/workflows/ci.yml` (Windows + Ubuntu: `cargo fmt --check`,
+  `clippy -D warnings`, `cargo test`) — la GUI no se compila en CI
+  (necesita el entorno MSYS2, solo local). Captura `docs/gui.png`
+  embebida al principio del README.
+- Versión **1.1.0** en `Cargo.toml`, GUI (`--version`) e instalador;
+  entrada en `CHANGELOG.md`. Suite: **417 pasados, 0 fallidos,
+  3 ignorados**; gates estrictos (`scripts/check.ps1`) en verde.
+
+### Higiene de repo para GitHub (2026-12-19, feedback de Reddit)
+
+- El repo público `arrays-for-tensors` dejó de versionar binarios: las
+  61 DLLs de GTK/MSYS2, los loaders y los dos exe salieron del historial
+  (reescritura a un único commit raíz sin binarios, force-push de `main`
+  y del tag `v1.0.1`). Los binarios quedan en disco junto al exe (la GUI
+  los resuelve relativos a su carpeta) y se distribuyen como asset del
+  Release `v1.0.1` (`TensorLang-1.0.1-windows.zip`), no en el árbol.
+- `.gitignore` unificado en ambos repos: `/*.exe`, `/*.dll`, `/lib/` y
+  `/share/` fuera del control de versiones.
+- `README.md`: sección **Seguridad y límites** al principio (binarios
+  solo desde el Release y sin firma, un `.tlang` ejecuta con tus
+  permisos y sin sandbox, límites duros anti-cuelgues, alcance actual).
 
 
 

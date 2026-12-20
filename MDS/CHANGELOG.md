@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.1.0 — 2026-12-19
+
+- `stringt` indexable: `"hola"[1]` → `"o"`, slices `"hola"[1:3]`,
+  índices negativos y clampeo como en listas (sobre caracteres).
+- `vision` lee y escribe **PNG** de 8 bits sin entrelazar (inflate
+  DEFLATE propio, filtros None/Sub/Up/Average/Paeth, paleta incluida);
+  encoder PNG con bloques almacenados. JPG sigue sin soporte.
+- `tensorlang --version` (y `-V`); `--help` actualizado.
+- CI en GitHub Actions (Windows + Ubuntu: fmt, clippy `-D warnings`
+  y tests) y captura de la GUI en el README.
+
 ## 1.0.0 — 2026-12-19
 
 Primera versión estable de TensorLang.
