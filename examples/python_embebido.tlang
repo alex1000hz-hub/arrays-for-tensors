@@ -1,0 +1,20 @@
+// Python embebido en AFT: el bloque python.exect ejecuta Python real
+// y muestra su salida, igual que un write de AFT.
+
+python.exect = (
+    Print("hola mundo")
+)
+
+// Con .save, las variables de Python vuelven a AFT y se pueden usar:
+python.exect.save = (
+    a = 5
+)
+write(a)
+
+// Las variables de AFT tambien entran al bloque Python:
+let x = 7
+python.exect = (
+    print(x + 1)
+)
+
+<end>

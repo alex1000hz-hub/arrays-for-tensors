@@ -1,0 +1,107 @@
+// Chat interactivo con el modelo entrenado por examples/entrena_chat.tlang.
+// Uso:
+//   tensorlang examples/habla_chat.tlang
+// Escribí una pregunta y Enter; "salir", una línea vacía o Ctrl+Z + Enter termina.
+// El modelo es diminuto: solo aprendió las respuestas del corpus de ejemplo,
+// así que preguntas fuera del corpus probablemente no tengan una buena respuesta.
+
+collect constructors
+collect paths
+collect transformer
+collect bpe
+collect time
+
+let aqui = paths.join(__here__)
+let dir_salida = paths.join(aqui, "salida_chat")
+let ruta_tok = paths.join(dir_salida, "chat_bpe.txt")
+let ruta_params = paths.join(dir_salida, "chat_params.json")
+assert(paths.exists(ruta_tok), "falta el tokenizer; ejecutá primero: tensorlang examples/entrena_chat.tlang")
+assert(paths.exists(ruta_params), "faltan los parámetros; ejecutá primero: tensorlang examples/entrena_chat.tlang")
+
+// --- Misma configuración usada al entrenar ---
+model {
+    block_size := 64
+}
+let train_cfg = constructors.training(model)
+
+model {
+    system_prompt := "Asistente de TensorLang."
+}
+let chat_cfg = constructors.chat(model)
+
+model {
+    name := "chat-mini"
+    vocab_size := 128
+    d_model := 16
+    n_layers := 1
+    n_heads := 4
+    dropout := 0.0
+    init_std := 0.02
+}
+let model_cfg = constructors.model(model)
+
+// --- Cargar tokenizer y parámetros guardados ---
+let tok = bpe.load(ruta_tok)
+assert(tok.vocab_size() == model_cfg.vocab_size, "el tokenizer guardado no coincide con la configuración del modelo")
+let vocab = tok.vocab_size()
+let d = model_cfg.d_model
+let heads = model_cfg.n_heads
+
+let wte = var(zeros(vocab, d))
+let wq = var(zeros(d, d))
+let wk = var(zeros(d, d))
+let wv = var(zeros(d, d))
+let wo = var(zeros(d, d))
+let w1 = var(zeros(4 * d, d))
+let w2 = var(zeros(d, 4 * d))
+let w_out = var(zeros(vocab, d))
+let params = [wte, wq, wk, wv, wo, w1, w2, w_out]
+load_params(ruta_params, params)
+let pos_emb = transformer.positional(train_cfg.block_size, d)
+
+let forward(ids, largo) {
+    let x = transformer.embed(wte, ids) + pos_emb[0:largo]
+    let h = transformer.block_multihead(x, wq, wk, wv, wo, w1, w2, heads, true)
+    return transformer.linear(h, w_out)
+}
+
+let generar(pregunta, max_nuevos) {
+    let prompt = chat_cfg.system_prompt + "\n\n" + chat_cfg.role_format.replace("{user}", pregunta).replace("{assistant}", "")
+    let ctx = ["x"].skip(1)
+    for id in tok.encode(prompt) {
+        ctx = ctx.push(id)
+    }
+    let respuesta = ""
+    let pasos = 0
+    while pasos < max_nuevos && ctx.len < train_cfg.block_size {
+        let logits = forward(ctx, ctx.len)
+        let siguiente = logits[ctx.len - 1].argmax()
+        ctx = ctx.push(siguiente)
+        respuesta = respuesta + tok.token(siguiente)
+        pasos = pasos + 1
+        when respuesta.contains("\n") {
+            break
+        }
+    }
+    return respuesta.split("\n")[0]
+}
+
+// --- Bucle interactivo con input ---
+write("Chat TensorLang (modelo de ejemplo entrenado con chat_corpus.txt)")
+write("Escribí 'salir' o dejá la línea vacía para terminar.")
+let pregunta = input("Tú: ").trim().lower()
+let activo = !pregunta.empty && pregunta != "salir"
+while activo {
+    let t0 = time.time()
+    let respuesta = generar(pregunta, 40)
+    let t1 = time.time()
+    write("Asistente:", respuesta)
+    write("(", t1 - t0, "s )")
+    write("")
+    pregunta = input("Tú: ").trim().lower()
+    activo = !pregunta.empty && pregunta != "salir"
+}
+write("Hasta luego.")
+write("")
+
+<end>

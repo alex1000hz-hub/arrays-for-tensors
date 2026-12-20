@@ -1,0 +1,21 @@
+collect transformer
+
+let emb = transformer.embedding(50, 16)
+let pos = transformer.positional(4, 16)
+let tokens = [1, 2, 3]
+let x = transformer.embed(emb, tokens) + pos[0:3]
+
+let wq = transformer.linear_layer(16, 16)
+let wk = transformer.linear_layer(16, 16)
+let wv = transformer.linear_layer(16, 16)
+let wo = transformer.linear_layer(16, 16)
+let w1 = transformer.linear_layer(16, 32)
+let w2 = transformer.linear_layer(32, 16)
+
+let y = transformer.block(x, wq, wk, wv, wo, w1, w2)
+
+write(y.shape)
+write(transformer.attention(x, x, x).shape)
+write(transformer.softmax([[1, 1], [0, 0]]).sum(1))
+
+<end>

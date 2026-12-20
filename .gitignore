@@ -1,0 +1,22 @@
+# Artefactos de compilacion
+/target/
+gui/.cache/
+gui/*.exe
+*.pdb
+
+# Binarios de release (van en el Release de GitHub, no en el repo):
+# exe sueltos en la raiz, DLLs de GTK/MSYS2 y loaders de pixbuf.
+# La GUI los busca junto a su exe; el instalador los trae de MSYS2 al compilar.
+/*.exe
+/*.dll
+/lib/
+
+# Iconos del tema (runtime de la GUI): se regeneran al empaquetar.
+/share/
+
+# Salidas generadas por ejemplos/instalador
+examples/datos_vision/
+examples/archivos_demo/
+examples/salida_chat/
+installer/Output/
+gui/probe_out/

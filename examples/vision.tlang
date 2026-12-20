@@ -1,0 +1,61 @@
+// Vision: cargar, dibujar, analizar y guardar imagenes simples.
+// Formatos: BMP sin comprimir y PPM/PGM. Sin collect de imagenes externas:
+// todo sale de la libreria `vision` y de tensores normales.
+
+collect vision
+collect paths
+
+let base = relative.path(__here__)
+let carpeta = paths.join(base, "vision_demo")
+paths.mkdir(carpeta)
+let ruta_bmp = paths.join(carpeta, "dibujo.bmp")
+let ruta_ppm = paths.join(carpeta, "dibujo.ppm")
+
+// Dibujo 16x12: cielo azul, pasto verde y un cuadrado amarillo (sol).
+let img = vision.create(16, 12)
+for y in 0..12 {
+    for x in 0..16 {
+        when y < 6 {
+            img.set_pixel(x, y, [40, 90, 200])
+        } didnt {
+            img.set_pixel(x, y, [40, 160, 60])
+        }
+        when x >= 12 && y >= 1 && y <= 3 {
+            img.set_pixel(x, y, [250, 240, 120])
+        }
+    }
+}
+
+write(img)
+write(img.describe())
+let s = img.stats()
+write(s.color_dominante, s.brillo_texto, s.es_oscura)
+write(img.pixel(0, 0), img.pixel(15, 11), img.pixel(13, 2))
+write(img.gray().pixel(13, 2))
+write(img.edges().pixel(13, 2))
+
+// Para un modelo: tensor normalizado 0..1 con forma [alto, ancho, canales].
+let t = img.tensor_norm()
+write(t.shape.numel)
+write(t[0, 0, 2])
+
+// Operaciones simples.
+write(img.resize(8, 6).ancho)
+write(img.crop(12, 1, 4, 3).pixel(0, 0))
+write(img.flip_h().pixel(0, 0))
+write(img.blur(1).pixel(8, 6))
+
+// Guardar y volver a leer.
+img.save(ruta_bmp)
+vision.save(img, ruta_ppm)
+let otra = vision.load(ruta_bmp)
+write(otra.pixel(0, 0), otra.pixel(15, 11))
+write(vision.describe(otra).contains("16x12"))
+
+// Limpieza: el ejemplo no deja archivos creados.
+paths.remove(ruta_bmp)
+paths.remove(ruta_ppm)
+paths.remove(carpeta)
+write("listo")
+
+<end>

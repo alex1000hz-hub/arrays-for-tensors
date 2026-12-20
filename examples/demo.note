@@ -1,0 +1,14 @@
+{
+  "format": "TENSORLANG-NOTE",
+  "version": 1,
+  "title": "demo",
+  "created": "2026-12-15T00:00:00Z",
+  "cells": [
+    {
+      "formula": "x^2 - 4 = 0",
+      "strokes": "[]",
+      "result": "",
+      "procedure": ""
+    }
+  ]
+}

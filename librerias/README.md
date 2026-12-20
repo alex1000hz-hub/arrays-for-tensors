@@ -1,0 +1,1173 @@
+# Librerías de TensorLang
+
+Las librerías se importan con `collect`. El import es **liviano y
+perezoso (lazy)**: `collect` no carga la librería entera, solo registra
+un proxy con los nombres. Recién cuando el código accede a un miembro
+se resuelve esa parte, y la función se ejecuta recién al llamarla.
+Lo que no se usa nunca se carga. Esto vale para las
+librerías actuales —`computer`, `time`, `bpe` (con `tokenizer` como alias),
+`transformer`, `paths`, `processing`, `notebooks`, `python`, `hugging_face`,
+`data`/`datos`, `constructors` (con `constructores` como alias), `vision`,
+`geometry`, `hiperbolic` (alias `hiperbolica`) y `metrics`
+(alias `metricas`)—: solo
+se carga lo que se usa.
+
+Un alias corto estilo Python también vale: `collect time alias tm`
+(o `collect time as tm`) registra además `tm`, así se usa
+`tm.sleep(...)` sin pisar el nombre canónico de la librería.
+
+```tlang
+collect computer
+
+write(computer.os())
+
+<end>
+```
+
+## `computer`
+
+Información del equipo donde corre AFT:
+
+| Función | Devuelve | Qué hace |
+|---|---|---|
+| `computer.os()` | `stringt` | Nombre del sistema operativo (`windows`, `linux`, `macos`, ...) |
+| `computer.arch()` | `stringt` | Arquitectura del CPU (`x86_64`, `aarch64`, ...) |
+| `computer.cores()` | `number` | Cantidad de CPUs lógicas disponibles |
+| `computer.hostname()` | `stringt` | Nombre del equipo (`""` si no se puede obtener) |
+| `computer.processor()` | `stringt` | Nombre/modelo del procesador (best-effort según SO) |
+| `computer.gpu.available()` | `bool` | `true` si se detecta un adaptador de pantalla/GPU |
+| `computer.gpu.name()` | `stringt` | Nombre de la primera GPU detectada (`""` si no hay) |
+| `computer.gpu.count()` | `number` | Cantidad de GPU detectadas |
+| `computer.cuda.available()` | `bool` | `true` si se detecta CUDA (`CUDA_PATH`, `nvcc` o `nvidia-smi`) |
+| `computer.cuda.version()` | `stringt` | Versión de CUDA detectada (`""` si no hay) |
+| `computer.env(nombre[, defecto])` | `stringt` | Lee la variable de entorno `nombre`; si no existe devuelve `defecto`, o falla si se omitió |
+| `computer.cwd()` | `stringt` | Carpeta actual de trabajo (con `/`) |
+| `computer.home()` | `stringt` | Carpeta personal del usuario (`""` si no se puede obtener) |
+| `computer.temp()` | `stringt` | Carpeta temporal del sistema (con `/`) |
+| `computer.user()` | `stringt` | Nombre del usuario actual (`""` si no se puede obtener) |
+| `computer.pid()` | `number` | PID del proceso actual |
+| `computer.info()` | `Model` | Resumen del equipo: `os`, `arch`, `cores`, `hostname`, `processor`, `user`, `home`, `cwd`, `temp`, `pid`, `gpu_available`, `gpu_name`, `gpu_count`, `cuda_available`, `cuda_version` |
+
+Tras el `collect`, también están las formas cortas `os()`, `arch()`,
+`cores()`, `hostname()`, `processor()`, `gpu.available()`,
+`gpu.name()`, `gpu.count()`, `cuda.available()`, `cuda.version()`,
+`env(...)`, `cwd()`, `home()`, `temp()`, `user()`, `pid()` e `info()`
+(son el mismo proxy, sin cargar nada extra).
+
+`env` valida que el nombre sea un `stringt` no vacío y que el defecto
+sea un `stringt`. `cwd()`, `home()` y `temp()` devuelven rutas con `/`
+y sin barra final salvo que sean la raíz. `info()` devuelve un `Model`
+sin campo `name`, así que `write(computer.info())` imprime todos sus
+campos.
+
+Las detecciones que lanzan procesos externos (`reg`, `lspci`,
+`system_profiler`, `nvcc`, `nvidia-smi`) se hacen una sola vez y se
+cachean; todas las funciones esperan 0 argumentos y validan la aridad.
+
+Ojo con la ortografía: es `processor`, no `prosessor`.
+
+Ejemplo completo: [`computer.tlang`](computer.tlang)
+
+```sh
+tensorlang librerias/computer.tlang
+# o, desde la raíz del proyecto, en modo desarrollo:
+cargo run -- librerias/computer.tlang
+```
+
+La implementación nativa vive en `src/libraries/computer.rs` y se
+registra en `src/libraries/mod.rs`. Los valores que devuelve el
+`collect` son proxies (`libreria` / `funcion`): imprimirlos no ejecuta
+nada, solo muestra su nombre/id.
+
+## `time`
+
+Reloj y esperas, al estilo de `time` de Python:
+
+| Función | Devuelve | Qué hace |
+|---|---|---|
+| `time.time()` | `decimal` | Segundos Unix desde 1970-01-01 (como `time.time()` de Python) |
+| `time.sleep(segundos)` | `nil` | Duerme ese tiempo; acepta `number` o `decimal` (p. ej. `0.5`) |
+
+`time.sleep` exige un valor finito, no negativo y como máximo
+`1000000` segundos. Devuelve `nil`, igual que `write`.
+
+```tlang
+collect time
+
+let inicio = time.time()
+write(inicio > 1700000000)   // true
+time.sleep(0.05)             // duerme 50 ms
+let fin = time.time()
+write(fin > inicio)          // true
+
+<end>
+```
+
+La implementación nativa vive en `src/libraries/time.rs` y se registra en
+`src/libraries/mod.rs`. Tests: `tests/time.rs`.
+
+## `bpe` (y alias `tokenizer`)
+
+Tokenizer BPE (byte pair encoding) implementado en Rust, importado con
+`collect bpe` y el mismo carácter lazy que `computer`: solo se crea o
+carga lo que se usa.
+
+| Función / método | Devuelve | Qué hace |
+|---|---|---|
+| `bpe.new()` | tokenizer | Crea un tokenizer BPE vacío |
+| `bpe.load(ruta)` | tokenizer | Carga un tokenizer guardado desde `ruta` |
+| `bpe.train(texto, vocab)` | tokenizer | Crea y entrena en un solo paso |
+| `bpe.train_file(ruta, vocab)` | tokenizer | Crea y entrena con el corpus de texto leído de `ruta` (falla si no se puede leer) |
+| `tok.train(texto, vocab)` | — | Entrena el BPE sobre `texto: stringt` hasta un vocabulario de tamaño `vocab: number` (`vocab >= 1`): caracteres iniciales y merges por frecuencia |
+| `tok.train_file(ruta, vocab)` | — | Igual que `train`, pero leyendo el corpus desde el archivo `ruta` |
+| `tok.encode(texto)` | tensor 1D | Convierte `texto` en ids (omite símbolos desconocidos) |
+| `tok.encode_strict(texto)` | tensor 1D | Igual, pero falla si algún símbolo no está en el vocabulario |
+| `tok.decode(ids)` | `stringt` | Convierte una secuencia de ids en texto (omite ids fuera de rango) |
+| `tok.decode_strict(ids)` | `stringt` | Igual, pero falla si un id no existe o es negativo |
+| `tok.vocab_size()` | `number` | Cantidad de tokens del vocabulario |
+| `tok.vocab` / `tok.tokens` | `List` | Tokens del vocabulario en orden de id (`tok.vocab[0]`, `tok.vocab[-1]`, `.len`) |
+| `tok.tokens()` | `List` | Igual que la propiedad `tok.tokens`: lista de tokens como `stringt` |
+| `tok.token_count(texto)` | `number` | Cantidad de ids que produce `encode(texto)` sin construir el tensor |
+| `tok.token(id)` | `stringt` | Texto del token con id `id` |
+| `tok.id(token)` | `number` | Id del token (`error` si no está en el vocabulario) |
+| `tok.contains(token)` | `bool` | `true` si el token está en el vocabulario |
+| `tok.merges()` | `number` | Cantidad de merges aprendidos |
+| `tok.merge_rules()` | `List` | Reglas de merge en orden: cada una es un `Model` con `orden`, `izquierda`, `derecha` y `resultado` |
+| `tok.save(ruta)` | — | Guarda el tokenizer en `ruta` |
+
+`tok.vocab_size`, `tok.merges`, `tok.vocab` y `tok.tokens` también
+funcionan como propiedades (sin paréntesis). Las `List` que devuelven
+`tok.vocab`, `tok.tokens`, `tok.merge_rules()` (y las de otras
+librerías, como `paths.list(...).archivos` o `nb.celdas`) se indexan
+con `[i]` (también índices negativos) y `[inicio:fin]` (fin exclusivo),
+y tienen propiedades `.len` (`.length`/`.size`) y `.vacia`/`.empty`.
+El formato de texto de `save`/`load` se conserva y el roundtrip preserva
+`encode`/`decode`. Al cargar, los contadores `vocab` y `merges` se
+validan contra la cantidad real de líneas antes de reservar memoria: un
+archivo corrupto o malicioso falla con `Formato BPE invalido...` en vez
+de intentar alocar gigabytes.
+
+```tlang
+collect bpe
+
+let tok = bpe.train("hola hola chau hola", 20)
+let ids = tok.encode("hola")
+write(tok.decode(ids))
+write(tok.vocab_size())
+write(tok.id("a"))
+write(tok.contains("zzz"))
+write(tok.token_count("hola"))
+let vocab = tok.vocab
+write(vocab.len == tok.vocab_size())
+let reglas = tok.merge_rules()
+write(reglas.len == tok.merges())
+let primera = reglas[0]
+write(primera.izquierda + primera.derecha == primera.resultado)
+
+<end>
+```
+
+`collect tokenizer` sigue funcionando como alias de compatibilidad:
+expone `tokenizer.bpe()`, `tokenizer.new()`, `tokenizer.load(ruta)`,
+`tokenizer.train(texto, vocab)`, `tokenizer.train_file(ruta, vocab)` y
+la forma corta `bpe()`. Los métodos del objeto tokenizer son exactamente
+los mismos.
+
+```tlang
+collect tokenizer
+
+let tok = tokenizer.bpe()
+tok.train("hola hola chau hola", 20)
+write(tok.decode(tok.encode("hola")))
+
+<end>
+```
+
+Las ids y el tamaño del vocabulario dependen del corpus de
+entrenamiento: no hay números exactos para afirmar sin saber el corpus.
+
+Ejemplo completo: [`bpe.tlang`](bpe.tlang)
+
+```sh
+tensorlang librerias/bpe.tlang
+```
+
+## `transformer`
+
+Bloques de transformer para forward/inferencia (y entrenables con
+autograd cuando los pesos son variables), importados con
+`collect transformer` y el mismo carácter lazy que `computer`: solo se
+carga lo que se usa. Todas las funciones devuelven un tensor.
+
+| Función | Devuelve | Qué hace |
+|---|---|---|
+| `transformer.embedding(vocab, d)` | tensor | Crea la tabla de embeddings (`vocab` × `d`) |
+| `transformer.positional(max_len, d)` | tensor | Crea la codificación posicional para hasta `max_len` posiciones, con dimensión `d` |
+| `transformer.embed(tabla, ids)` | tensor | Busca en `tabla` las filas de `ids` y devuelve sus vectores |
+| `transformer.linear_layer(in, out)` | tensor | Crea los pesos de una capa lineal de entrada `in` y salida `out` |
+| `transformer.linear(x, w)` | tensor | Aplica la capa lineal: `x` con pesos `w` |
+| `transformer.linear(x, w, b)` | tensor | Aplica la capa lineal: `x` con pesos `w` y bias `b` |
+| `transformer.softmax(x)` | tensor | Softmax por fila (en 2D, cada fila suma 1) |
+| `transformer.layernorm(x)` | tensor | Normalización por capas de `x` (con `eps` por defecto `1e-5`) |
+| `transformer.layernorm(x, eps)` | tensor | Igual, con `eps` positivo elegido por vos (validado) |
+| `transformer.gelu(x)` | tensor | Activación GELU |
+| `transformer.relu(x)` | tensor | Activación ReLU |
+| `transformer.attention(q, k, v)` | tensor | Atención entre consultas `q`, claves `k` y valores `v` |
+| `transformer.attention_causal(q, k, v)` | tensor | Atención causal: cada posición solo mira posiciones `<=` a la suya |
+| `transformer.multihead_attention(q, k, v, heads[, causal])` | tensor | Atención multi-cabeza 2D: `q`, `k`, `v` de forma `[seq, d_model]`, `heads >= 1` divide a `d_model`; `causal` bool opcional (por defecto `false`) |
+| `transformer.causal_mask(n)` | tensor | Máscara aditiva `n × n` (`0` en la diagonal y abajo, `-1e9` arriba) |
+| `transformer.block(x, wq, wk, wv, wo, w1, w2)` | tensor | Bloque transformer completo en forward: `x` con atención y feedforward |
+| `transformer.block_causal(x, wq, wk, wv, wo, w1, w2)` | tensor | Igual que `block`, pero con atención causal |
+| `transformer.block_multihead(x, wq, wk, wv, wo, w1, w2, heads[, causal])` | tensor | Igual que `block`, con atención multi-cabeza (`causal` bool opcional, por defecto `false`) |
+
+Además, todo tensor tiene los métodos `.relu()` y `.softmax()`.
+`embedding`, `positional`, `linear_layer` y `causal_mask` validan las
+dimensiones: si su producto supera `10000000` elementos o se desborda,
+fallan con error claro (`demasiado grandes` / `se desbordan`) antes de
+reservar memoria. El mismo límite global (`MAX_TENSOR_ELEMENTS`, en
+`src/tensor.rs`) se aplica a `zeros`, `ones`, `rand`, `randn`, `eye`,
+`arange`, `linear_var` y `Tensor::new`.
+
+Ejemplo corto con `block` y `attention`:
+
+```tlang
+collect transformer
+
+let x = ones(2, 4)
+let wq = transformer.linear_layer(4, 4)
+let wk = transformer.linear_layer(4, 4)
+let wv = transformer.linear_layer(4, 4)
+let wo = transformer.linear_layer(4, 4)
+let w1 = transformer.linear_layer(4, 4)
+let w2 = transformer.linear_layer(4, 4)
+
+let y = transformer.block(x, wq, wk, wv, wo, w1, w2)
+write(y.shape)
+let att = transformer.attention(x, x, x)
+write(att.shape)
+
+<end>
+```
+
+Salida:
+
+```text
+[2, 4]
+[2, 4]
+```
+
+Las salidas deterministas del ejemplo completo son las formas y el
+softmax de `[[1, 1], [0, 0]]` sumado por fila, que da `[1, 1]`:
+
+```tlang
+collect transformer
+
+let s = transformer.softmax([[1, 1], [0, 0]])
+write(s.sum(1))
+
+<end>
+```
+
+Salida:
+
+```text
+[1, 1]
+```
+
+Ejemplo completo: [`../examples/transformer.tlang`](../examples/transformer.tlang)
+
+```sh
+tensorlang examples/transformer.tlang
+```
+
+**Alcance actual:** forward/inferencia de bloques, y además
+**entrenable**: si los pesos son `var(...)`, `block`, `block_causal`,
+`attention`, `attention_causal`, `linear`, `embed`,
+`multihead_attention` y `block_multihead` construyen el grafo
+de autograd (con `softmax`, `layernorm` y `gelu` diferenciables) en vez
+de operar sobre tensores planos. Ejemplo entrenando de verdad:
+[`../examples/entrena_transformer_aft.tlang`](../examples/entrena_transformer_aft.tlang).
+La atención es 2D (single-head y multi-cabeza) y el matmul `@` soporta
+lotes ND; sigue sin haber GPU. La fase siguiente está en
+[`docs/ROADMAP_IA.md`](../docs/ROADMAP_IA.md).
+
+## `data` (alias `datos`)
+
+Datos locales (CSV) y lotes para entrenar, con `collect data`
+(`datos` también vale). `data.csv` carga un CSV: la primera fila se
+trata de encabezado si no es numérica; la última columna es el
+objetivo `y` y el resto son las features `x`. El parser acepta comillas
+dobles, comas y saltos de línea dentro de comillas, `""` como comilla
+escapada, BOM y filas vacías, y rechaza comillas sin cerrar y números no
+finitos (`inf`, `nan`). `data.csv_text(texto)` hace lo mismo desde un
+`stringt`. `data.dataloader` se crea desde el intérprete (con estado)
+porque devuelve un objeto con métodos.
+
+| Llamada | Devuelve | Qué hace |
+|---|---|---|
+| `data.csv(ruta)` | Modelo con `x`, `y`, `filas`, `columnas`, `encabezados` | Carga el CSV (x: [filas, columnas-1], y: [filas, 1]) |
+| `data.csv_text(texto)` | Modelo con `x`, `y`, `filas`, `columnas`, `encabezados` | Igual que `csv`, pero leyendo el CSV desde un `stringt` |
+| `data.shuffle(x, y[, semilla])` | Modelo con `x`, `y`, `filas` | Permutación determinista (xorshift, semilla por defecto 42) |
+| `data.split(x, y, fracción)` | Modelo con `x_train`, `y_train`, `x_val`, `y_val` | Split por fracción (train = floor(filas*frac)) |
+| `data.secuencias(ids, largo[, paso])` | Modelo con `entradas` ([count, largo]) y `salidas` ([count]) | Saca las ventanas de `largo` cada `paso` posiciones (por defecto 1, debe ser `>= 1`); `salidas` es el siguiente token |
+| `data.one_hot(ids, depth)` | tensor `[len(ids), depth]` | Codifica en one-hot: `ids` tensor 1D o lista de enteros `0 <= id < depth`, `depth >= 1`; valida el límite de elementos antes de reservar |
+| `data.normalizar(x)` | Modelo con `x` (por columna), `media`, `desviacion` | Media y desviación (poblacional) por columna; una desviación 0 queda en 1 |
+| `data.aplicar(x, media, desviacion)` | tensor | Aplica `(x - media) / desviacion` con broadcast por fila o escalar; desviación 0 se trata como 1 |
+| `datos.dataloader(x, y, tamano[, barajar[, semilla]])` | loader | Crea un dataloader con métodos `lote()`, `reiniciar()`, `len()`, `estado()`, `epoch()` y `lotes_restantes()` |
+
+`normalizar` y `aplicar` rechazan tensores sin filas o con filas vacías
+(por ejemplo `zeros([0, 2])` o `zeros([2, 0])`) con un error claro en
+vez de dividir o indexar sobre datos inexistentes. Los parámetros
+enteros de `secuencias`/`shuffle` aceptan `number` o `decimal` integral y
+rechazan decimales no enteros o fuera del rango de 64 bits (sin
+saturar en silencio).
+
+El dataloader tiene estado: `lote()` devuelve un Modelo con `x`,
+`y` y `indice` (la primera fila del lote) y avanza el cursor; al
+terminar un epoch se reinicia (y re-shuffleea si `barajar` es `true`).
+`len()` da el número de lotes del epoch. `estado()` devuelve un `Model`
+con `epoch`, `cursor` (fila actual), `filas`, `tamano_lote`, `lotes`,
+`lotes_restantes` y `barajar`; `epoch()` y `lotes_restantes()`
+devuelven solo esos números.
+
+```tlang
+collect data
+
+let ds = data.csv("datos.csv")        // x, y, filas, columnas, encabezados
+let ds2 = data.csv_text("x,y\n1,2\n3,4")
+let sp = data.split(ds.x, ds.y, 0.8)  // train/val
+let ids = [0, 1, 2, 3]
+let seq = data.secuencias(ids, 2)      // siguientes tokens
+let seq2 = data.secuencias(ids, 2, 2)  // ventanas cada 2 posiciones
+let oh = data.one_hot(ids, 4)          // tensor [4, 4] con 1s
+let norm = data.normalizar(ds.x)
+let norm2 = data.aplicar(ds.x, norm.media, norm.desviacion)
+let loader = datos.dataloader(ds.x, ds.y, 4, true, 42)
+let lote = loader.lote()
+let estado = loader.estado()
+write(lote.x)
+write(estado.lotes_restantes)
+```
+
+Ejemplo completo: [`../examples/datos_aft.tlang`](../examples/datos_aft.tlang)
+con su [`../examples/datos_demo.csv`](../examples/datos_demo.csv):
+
+```sh
+tensorlang examples/datos_aft.tlang
+```
+
+## `constructors` (alias `constructores`)
+
+Constructores de configuración para entrenar: cada función devuelve un
+`model` con valores por defecto, permite sobrescribir solo algunos
+campos y valida nombres, tipos y rangos (un campo inválido es un error
+que dice qué campo y por qué). No entrena ni carga datos por sí sola:
+es el contrato de configuración que después usan los scripts.
+
+| Llamada | Devuelve |
+|---|---|
+| `constructors.training([base][, sobrescrituras])` | Configuración de entrenamiento |
+| `constructors.model([base][, sobrescrituras])` | Configuración de arquitectura |
+| `constructors.data([ruta][, sobrescrituras])` | Configuración de datos |
+| `constructors.optimizer([base][, sobrescrituras])` | Configuración de optimizador |
+| `constructors.tokenizer([base][, sobrescrituras])` | Configuración de tokenizer |
+| `constructors.chat([base][, sobrescrituras])` | System prompt y formato de chat |
+| `constructors.describe(cfg)` | Texto legible con todos los campos y valores |
+
+Formas de llamada (siempre devuelven un `model` nuevo, no mutan la base):
+
+- `constructors.training()`: todo por defecto.
+- `constructors.training(overrides)`: defaults pisados por los campos de
+  `overrides` (un `model { ... }` con solo los campos a cambiar).
+- `constructors.training(base, overrides)`: parte de `base` (normalmente
+  otra configuración ya armada) y aplica `overrides` encima.
+- `constructors.data("corpus.txt")` fija `path`; también vale
+  `constructors.data("corpus.txt", overrides)` y
+  `constructors.data(base, overrides)`.
+
+Los campos se leen con punto (`cfg.lr`, `cfg.batch_size`, ...).
+Ojo: `write(cfg)` sobre un `model` que tiene campo `name` imprime solo
+ese nombre (regla general de `model`); para ver la configuración
+completa usá `write(constructors.describe(cfg))`.
+
+~~~tlang
+collect constructors
+
+let base = constructors.training()            // todo por defecto
+
+model {
+    steps := 500
+    batch_size := 16
+    gradient_accumulation_steps := 2
+    max_seq_len := 64
+    lr := 0.0005
+    lr_scheduler := "cosine"
+}
+let cfg = constructors.training(model)        // defaults + sobrescrituras
+
+model {
+    lr := 0.0001
+    warmup_steps := 50
+}
+let ajustado = constructors.training(cfg, model)  // base + sobrescrituras
+
+write(ajustado.steps)          // 500
+write(ajustado.lr)             // 0.0001
+write(ajustado.block_size)     // 64 (max_seq_len es alias sincronizado)
+write(ajustado.weight_decay)   // 0.01 (default que no se tocó)
+write(constructors.describe(ajustado))
+
+let datos = constructors.data("corpus.txt")
+let tok = constructors.tokenizer()
+let chat = constructors.chat()
+write(chat.system_prompt)
+write(chat.role_format)
+~~~
+
+### Valores por defecto y validación
+
+`training`:
+
+| Campo | Defecto | Validación / significado |
+|---|---|---|
+| `steps` | `1000` | Entero `>= 0`: pasos de actualización de gradiente |
+| `epochs` | `none` | Entero `> 0` (opcional). Si se define, `steps` se ignora; `0` o `none` lo desactiva |
+| `batch_size` | `32` | Entero `>= 1`: tamaño de lote por dispositivo |
+| `gradient_accumulation_steps` | `1` | Entero `>= 1`: lote efectivo = `batch_size × gradient_accumulation_steps` |
+| `block_size` / `max_seq_len` | `128` | Entero `>= 1`: largo máximo de secuencia. Son alias: cambiar uno sincroniza el otro |
+| `lr` | `0.001` | Decimal `> 0`: tasa de aprendizaje |
+| `weight_decay` | `0.01` | Decimal `>= 0`: regularización L2 |
+| `warmup_steps` | `0` | Entero `>= 0`: pasos de calentamiento de la tasa |
+| `lr_scheduler` | `"linear"` | `linear`, `cosine` o `constant` |
+| `grad_clip` | `1.0` | Decimal `>= 0`: umbral de recorte de norma de gradiente |
+| `seed` | `42` | Entero `>= 0`: semilla |
+| `device` | `"auto"` | `auto`, `cpu` o `gpu` |
+| `precision` | `"f32"` | `f32`, `f16` o `bf16` |
+| `log_every` | `100` | Entero `>= 0`: frecuencia de registro de pérdida |
+| `save_every` | `500` | Entero `>= 0`: frecuencia de checkpoint |
+| `output_dir` | `"./outputs"` | Texto: directorio de salida |
+
+`model`:
+
+| Campo | Defecto | Validación / significado |
+|---|---|---|
+| `name` | `"mini-llm"` | Texto: nombre del tipo de modelo |
+| `vocab_size` | `2048` | Entero `>= 1`: tamaño del vocabulario (sale del tokenizer) |
+| `d_model` | `64` | Entero `>= 1`: dimensión de embedding |
+| `n_layers` | `2` | Entero `>= 1`: número de capas |
+| `n_heads` | `4` | Entero `>= 1`: número de cabezas; `d_model` debe ser divisible por `n_heads` |
+| `dropout` | `0.0` | Decimal en `[0, 1)` |
+| `init_std` | `0.02` | Decimal `> 0`: desvío de inicialización |
+
+`data`:
+
+| Campo | Defecto | Validación / significado |
+|---|---|---|
+| `path` | `""` | Texto: ruta del archivo de datos (sin defecto sugerido; `""` = sin ruta) |
+| `format` | `"txt"` | `txt` o `jsonl` |
+| `shuffle` | `true` | Bool: mezclar o no |
+| `split` | `0.9` | Decimal en `(0, 1]`: proporción de entrenamiento |
+| `max_length` | `128` | Entero `>= 1`: largo máximo después de tokenizar |
+| `num_workers` | `0` | Entero `>= 0`: subprocesos de carga |
+
+`optimizer`:
+
+| Campo | Defecto | Validación / significado |
+|---|---|---|
+| `name` | `"adam"` | `adam`, `adamw` o `sgd` |
+| `lr` | `0.001` | Decimal `> 0`: pisa la tasa de `training` |
+| `beta1` | `0.9` | Decimal en `[0, 1)` |
+| `beta2` | `0.999` | Decimal en `[0, 1)` |
+| `epsilon` | `1e-8` | Decimal `> 0` |
+| `weight_decay` | `0.01` | Decimal `>= 0` |
+
+`tokenizer`:
+
+| Campo | Defecto | Validación / significado |
+|---|---|---|
+| `type` | `"bpe"` | `bpe`, `char` o `huggingface` |
+| `vocab_size` | `2048` | Entero `>= 1` |
+| `special_tokens` | `[]` | Lista de textos. En `model { ... }` se puede escribir como texto: `"<pad>, <eos>"` o `"<pad> <eos>"` (se separa por comas o espacios) |
+
+`chat` (system prompt / formato de chat):
+
+| Campo | Defecto | Validación / significado |
+|---|---|---|
+| `system_prompt` | `"Eres un asistente útil."` | Texto: prompt de sistema |
+| `role_format` | `"usuario: {user}\nasistente: {assistant}"` | Texto con los marcadores `{user}` y `{assistant}` (si faltan, error) |
+| `max_prompt_len` | `256` | Entero `>= 1`: largo máximo de truncamiento del prompt |
+
+Detalles útiles:
+
+- Un campo desconocido en `overrides` falla con `campo desconocido` y la
+  lista de campos válidos (protege contra errores de tipeo como `lrr`).
+- `epochs` se lee como `none` (`Nil`) cuando no está definido; al
+  definir `epochs := 3` queda `3`. En `overrides`, `epochs := 0` vuelve
+  a `none`.
+- `max_seq_len` y `block_size` son el mismo valor: si se pasa cualquiera
+  de los dos, ambos quedan iguales en la configuración resultante.
+- La validación cruzada de `model` exige `d_model % n_heads == 0`.
+- `describe(cfg)` sirve para cualquier `model`: imprime
+  `nombre(campo=valor, ...)`, con `none` para `Nil` y textos entre
+  comillas (por ejemplo `epochs=none`).
+
+Ejemplo completo: [`constructors.tlang`](constructors.tlang)
+
+```sh
+tensorlang librerias/constructors.tlang
+```
+
+## `paths`
+
+Rutas, nombres de archivo y operaciones de disco, con `collect paths`.
+Las funciones puras trabajan solo con texto (no tocan el disco);
+`absolute` sin `base` consulta la carpeta actual; el resto
+(`exists`, `is_file`, `is_dir`, `list`, `read`, `write`, `mkdir`,
+`remove`, `metadata`) consulta o modifica el sistema de archivos.
+
+| Llamada | Devuelve | Qué hace |
+|---|---|---|
+| `relative.path(ruta)` | `stringt` | Normaliza una carpeta y asegura `/` final (ej. `a\b` → `a/b/`) |
+| `paths.path(ruta)` | `stringt` | Alias de `relative.path` |
+| `paths.normalize(ruta)` | `stringt` | Normaliza separadores a `/`, colapsa barras y resuelve `.` y `..` |
+| `paths.join(a, b, ...)` | `stringt` | Une las partes con `/` y normaliza |
+| `paths.dirname(ruta)` | `stringt` | Carpeta que contiene a `ruta`, con `/` final (`./` si no tiene) |
+| `paths.basename(ruta)` | `stringt` | Último componente de la ruta |
+| `paths.stem(ruta)` | `stringt` | `basename` sin la última extensión (`c.tar.gz` → `c.tar`) |
+| `paths.extension(ruta)` | `stringt` | Última extensión sin el punto (`""` si no hay) |
+| `paths.is_absolute(ruta)` | `bool` | `true` para `/...`, `C:/...` (o `C:\...`) o `//servidor/...`; `C:foo` es relativa |
+| `paths.is_relative(ruta)` | `bool` | `true` si la ruta no es absoluta |
+| `paths.with_extension(ruta, ext)` | `stringt` | Cambia o agrega la extensión final (`ext` con o sin punto; `""` la quita); no toca rutas de carpeta terminadas en `/` |
+| `paths.absolute(ruta[, base])` | `stringt` | Resuelve `ruta` contra `base` (o la carpeta actual) y normaliza |
+| `paths.exists(ruta)` | `bool` | `true` si la ruta existe |
+| `paths.is_file(ruta)` | `bool` | `true` si es un archivo |
+| `paths.is_dir(ruta)` | `bool` | `true` si es una carpeta |
+| `paths.list(ruta)` | `Model` | Lista la carpeta: `ruta`, `archivos` (`List`), `carpetas` (`List`), `total_archivos`, `total_carpetas`, `total`, `nombres` (`List` ordenada con ambos) |
+| `paths.read(ruta)` | `stringt` | Lee el contenido de un archivo de texto |
+| `paths.write(ruta, contenido)` | `bool` | Escribe el archivo (crea las carpetas padre) y devuelve `true` |
+| `paths.mkdir(ruta)` | `bool` | Crea la carpeta y sus padres; devuelve `true` |
+| `paths.remove(ruta[, recursivo])` | `bool` | Borra archivo o carpeta (`false` si no existía); sin `recursivo` falla si la carpeta no está vacía |
+| `paths.metadata(ruta)` | `Model` | `existe`, `tipo` (`archivo`/`carpeta`/`otro`/`ninguno`), `tamano`, `es_archivo`, `es_carpeta`, `modificado` (segundos Unix), `solo_lectura`, `ruta` |
+
+Las listas (`paths.list(...).archivos`, `carpetas`, `nombres`) son
+`List` de `stringt` ordenadas; se indexan con `[i]` (también negativos)
+y `[inicio:fin]`, y tienen `.len`/`.length`/`.size` y `.vacia`/`.empty`.
+En rutas con unidad, `C:foo` y `C:../a` son relativas a la unidad y
+`normalize` las conserva (`C:../a` no pierde los `..`); solo `C:/...`
+cuenta como raíz absoluta.
+El ejemplo VMC `E:\vmc\ejemplos\tensorlang_vmc\04_librerias.tlang`
+recorre estas operaciones de punta a punta.
+
+`__here__` y `__out__` son variables predefinidas del intérprete
+(stringt). En el REPL (sin archivo) valen la carpeta actual y su
+padre. `relative.path(__here__)` sigue siendo la forma recomendada de
+obtener la carpeta del archivo actual.
+
+```tlang
+collect paths
+
+let aqui = relative.path(__here__)
+let archivo = paths.join(aqui, "datos", "demo.csv")
+write(paths.normalize("a\\b\\..\\c"))   // a/c
+write(paths.dirname(archivo))
+write(paths.basename(archivo))
+write(paths.extension(archivo))        // csv
+write(paths.exists(archivo))
+
+let tmp = paths.join(aqui, "demo_paths")
+write(paths.mkdir(tmp))
+write(paths.write(paths.join(tmp, "nota.txt"), "hola"))
+write(paths.read(paths.join(tmp, "nota.txt")))
+let lista = paths.list(tmp)
+write(lista.archivos[0])
+let meta = paths.metadata(paths.join(tmp, "nota.txt"))
+write(meta.existe)
+write(meta.tipo)
+write(paths.remove(tmp, true))
+
+<end>
+```
+
+### Archivos con `open(...)` (builtin global, sin `collect`)
+
+Para trabajar con un cursor (leer de a partes, agregar al final, binario)
+está el builtin global `open(ruta[, modo])`, que no necesita `collect` y
+devuelve un handle `archivo`. `paths.read`/`paths.write` siguen siendo el
+atajo de una sola lectura/escritura completa. La ruta es relativa a la
+carpeta actual; junto al script conviene
+`paths.join(__here__, "datos.txt")`.
+
+Modos: `r` (leer; defecto), `w` (escribir y truncar), `a` (agregar al
+final) y `x` (crear nuevo; falla si ya existe). Modificadores: `t`
+(texto UTF-8, por defecto), `b` (binario) y `+` (lectura y escritura).
+Combinaciones válidas: `r`, `w`, `a`, `x`, `r+`, `w+`, `a+`, `x+`, `rb`,
+`wb`, `ab`, `xb`, `rb+`, `wb+`, `ab+`, `xb+` (también `rt`, `wt`, `at`,
+`xt`, equivalentes sin modificador). El modo se puede escribir sin
+comillas como segundo argumento (`open(ruta, rb+)`) o como `stringt`
+(`open(ruta, "wb+")`), y acepta cualquier orden (`w+b` = `wb+`).
+
+| Método / propiedad | Devuelve | Qué hace |
+|---|---|---|
+| `read([n])` | `stringt` (texto) o `List` de bytes (binario) | Lee lo que falta o hasta `n` caracteres/bytes |
+| `readline([n])` | ídem | Lee una línea, incluido el `\n` si está |
+| `readlines()` | `List` | Todas las líneas que faltan |
+| `write(datos)` | `number` | Escribe texto (o bytes en binario) y devuelve cuánto escribió |
+| `writelines(lista)` | `nil` | Escribe cada elemento de la lista, en orden |
+| `flush()` / `close()` | `nil` | Vacía el buffer / cierra el handle (idempotente) |
+| `seek(offset[, desde])` | `number` | Mueve el cursor; `desde` es `0`/`1`/`2` o `"start"`/`"current"`/`"end"` |
+| `tell()` | `number` | Posición actual del cursor (en bytes) |
+| `readable()` / `writable()` / `seekable()` | `bool` | Permisos según el modo de apertura |
+| `name` (`nombre`/`ruta`), `mode` (`modo`), `closed` (`cerrado`) | `stringt` / `bool` | Ruta tal como se pasó, modo canónico y si está cerrado |
+
+En modo texto, `write` exige `stringt`; en binario acepta un `stringt`
+(como UTF-8), una `List` de bytes (`0..255`) o un tensor 1D de bytes, y
+`read` devuelve esa `List`. `write(archivo)` sobre un handle abierto y
+legible imprime el contenido restante (avanza el cursor, como `read()`);
+si no es legible o está cerrado, imprime `archivo(ruta, modo[, cerrado])`.
+Los archivos que queden abiertos se cierran al terminar el programa,
+incluso con error. Ejemplo completo:
+[`examples/archivos.tlang`](../examples/archivos.tlang).
+
+## `vision`
+
+Imágenes simples sin dependencias, con `collect vision`. Devuelve un
+handle `imagen`: se lee con propiedades (`ancho`, `alto`, `canales`,
+`ruta`) y métodos, y se convierte a tensor para alimentar un modelo.
+
+Formatos soportados: **BMP** sin comprimir (24/32 bits) y **PPM/PGM**
+(P6/P5 binario y P3/P2 texto). PNG y JPG todavía **no** están soportados:
+dan error claro en vez de fallar feo. Al guardar, la extensión de la ruta
+decide el formato (`.bmp`, `.ppm`, `.pgm`).
+
+| Llamada | Devuelve | Qué hace |
+|---|---|---|
+| `vision.load(ruta)` | `imagen` | Carga un BMP o PPM/PGM |
+| `vision.create(ancho, alto)` | `imagen` | Imagen negra RGB nueva |
+| `vision.from_tensor(t, ancho, alto[, canales])` | `imagen` | Arma una imagen desde un tensor de bytes 0..255 |
+| `vision.save(img, ruta)` | `bool` | Guarda según la extensión |
+| `vision.describe(img)` | `stringt` | Frase simple: tamaño, brillo, color predominante y bordes |
+| `vision.stats(img)` | `Model` | `ancho`, `alto`, `canales`, `brillo` (0..1), `brillo_texto`, `color_dominante`, `rojo`, `verde`, `azul`, `es_oscura`, `bordes`, `ruta` |
+| `vision.tensor(img)` | tensor | Píxeles 0..255, forma `[alto, ancho, canales]` |
+| `vision.tensor_norm(img)` | tensor | Ídem normalizado 0..1, listo para un modelo |
+| `vision.histogram(img)` | tensor | Histograma de grises en 16 bins |
+
+Métodos sobre una imagen: `tensor()`/`tensor_norm()`, `gray()` (grises),
+`rgb()` (3 canales), `resize(ancho, alto)`, `crop(x, y, ancho, alto)`
+(x = columna, y = fila, desde 0), `flip_h()`/`flip_v()`,
+`brightness(factor)` (1 = igual, 0 = negro), `blur(radio)`, `edges()`
+(bordes Sobel), `pixel(x, y)` (`[r, g, b]` o número si es gris),
+`set_pixel(x, y, valor)` (lista `[r, g, b]` o tensor 1D en RGB; número en
+grises), `mean()` (promedios por canal), `describe()`, `stats()`,
+`histogram()`, `clone()` y `save(ruta)`. Varias funciones tienen alias en
+español (`cargar`, `analizar`, `gris`, `recortar`, `espejo`, `brillo`,
+`difuminar`, `bordes`, `promedio`, `estadisticas`, ...).
+
+```tlang
+collect vision
+
+let img = vision.load("foto.bmp")
+write(img.ancho, img.alto, img.canales)
+write(img.describe())
+let s = vision.stats(img)
+write(s.color_dominante, s.brillo_texto)
+let t = img.tensor_norm()
+write(t.shape.numel)
+
+<end>
+```
+
+Ejemplo completo y ejecutable:
+[`examples/vision.tlang`](../examples/vision.tlang).
+
+## `geometry`
+
+Geometría simple en 1D, 2D y 3D, y cuaterniones, con `collect geometry`.
+Sin tipos nuevos: los puntos y vectores son listas de números (`[x]`,
+`[x, y]`, `[x, y, z]`; también se acepta un tensor 1D), las figuras son
+`Model` con campo `tipo` y medidas ya calculadas, y un cuaternión es la
+lista `[w, x, y, z]` (multiplicación de Hamilton). Los ángulos van en
+grados, salvo `grados_a_radianes`/`radianes_a_grados`.
+
+| Llamada | Devuelve | Qué hace |
+|---|---|---|
+| `punto(x[, y])` / `punto3(x, y, z)` | lista | Arma un punto/vector |
+| `suma(a, b)` / `resta(a, b)` | lista | Operaciones componente a componente |
+| `escala(v, factor)` | lista o figura | Escala un vector o una figura |
+| `norma(v)` / `normalizar(v)` | `decimal` / lista | Largo / vector unitario |
+| `producto_punto(a, b)` | `decimal` | Producto punto |
+| `distancia(a, b)` / `punto_medio(a, b)` | `decimal` / lista | Distancia / punto medio |
+| `angulo_entre(a, b)` | `decimal` | Ángulo en grados (0..180) |
+| `intervalo(a, b)` | `Model` | 1D: `desde`, `hasta`, `longitud` (normalizado) |
+| `dentro_intervalo(x, i)` | `bool` | `x` entre los extremos (inclusive) |
+| `interseccion(i1, i2)` | `Model` | Solape de intervalos (`vacio` si no se tocan) |
+| `circulo(x, y, radio)` | `Model` | `centro`, `radio`, `diametro`, `area`, `perimetro` |
+| `rectangulo(x, y, ancho, alto)` | `Model` | `esquina`, tamaños, `centro`, `area`, `perimetro` |
+| `triangulo(p1, p2, p3)` | `Model` | `p1..p3`, `centro`, `area`, `perimetro` |
+| `segmento(p1, p2)` | `Model` | `desde`, `hasta`, `longitud` |
+| `dentro_circulo(p, c)` y pares | `bool` | Punto dentro (el borde cuenta): circulo, rectangulo, triangulo, esfera, caja |
+| `se_cruzan(a, b)` | `bool` | Solape entre rectángulos o entre cajas 3D |
+| `esfera(x, y, z, radio)` | `Model` | `centro`, `radio`, `diametro`, `area`, `volumen` |
+| `caja(x, y, z, ancho, alto, profundidad)` | `Model` | `esquina`, tamaños, `centro`, `area`, `volumen` |
+| `trasladar(figura, desplazamiento)` | `Model` | Mueve la figura (vector de 1, 2 o 3 según ella) |
+| `rotar(punto, grados[, centro])` | lista | Rota un punto 2D |
+
+Cuaterniones (lista `[w, x, y, z]`):
+
+| Llamada | Devuelve | Qué hace |
+|---|---|---|
+| `cuaternion(w, x, y, z)` | lista | Arma un cuaternión (sin normalizar) |
+| `q_multiplicar(a, b)` | lista | Producto de Hamilton a·b |
+| `q_conjugado(q)` / `q_inverso(q)` | lista | Conjugado / inverso |
+| `q_norma(q)` / `q_normalizar(q)` | `decimal` / lista | Norma / unitario |
+| `desde_eje_angulo(eje, grados)` | lista | Rotación alrededor de un eje 3D |
+| `a_eje_angulo(q)` | `Model` | `eje` (lista) y `angulo` en grados (0..180) |
+| `girar(punto, q)` | lista | Rota un punto 3D con un cuaternión |
+| `girar_eje(punto, eje, grados)` | lista | Rota un punto 3D alrededor de un eje |
+| `desde_euler(rx, ry, rz)` / `a_euler(q)` | lista / `Model` | Euler en grados, orden Z·Y·X (yaw, pitch, roll) |
+| `slerp(a, b, t)` | lista | Interpola entre rotaciones (t entre 0 y 1) |
+
+Varias funciones tienen alias en inglés (`point`, `distance`, `circle`,
+`sphere`, `quaternion`, `from_euler`, ...). Ejemplo completo y
+ejecutable: [`examples/geometry.tlang`](../examples/geometry.tlang).
+
+```tlang
+collect geometry
+
+write(geometry.distancia([0, 0], [3, 4]))
+let c = geometry.circulo(4, 4, 2)
+write(c.area)
+write(geometry.dentro_circulo([5, 4], c))
+let q = geometry.desde_eje_angulo([0, 0, 1], 90)
+let r = geometry.girar([1, 0, 0], q)
+write(r[1] > 0.999)
+
+<end>
+```
+
+## `hiperbolic`
+
+Geometría hiperbólica simple (curvatura −1), con `collect hiperbolic`
+(alias `hiperbolica`). Puntos como listas `[x, y]` (o `[x, y, z]` en el
+hiperboloide) y geodésicas como `Model`, igual que en `geometry`.
+
+Modelos: **disco de Poincaré** (`x² + y² < 1`; el borde guarda los
+puntos ideales), **semiplano de Poincaré** (`y > 0`), **Beltrami-Klein**
+(mismo disco, geodésicas rectas) e **hiperboloide de Lorentz**
+(`−x² − y² + z² = 1`, `z ≥ 1`). Las conversiones entre modelos conservan
+la distancia hiperbólica.
+
+| Llamada | Devuelve | Qué hace |
+|---|---|---|
+| `sinh(x)` / `cosh(x)` / `tanh(x)` | `decimal` | Funciones hiperbólicas |
+| `asinh(x)` / `acosh(x)` / `atanh(x)` | `decimal` | Inversas (con dominio validado) |
+| `distancia_disco(p, q)` | `decimal` | Distancia en el disco de Poincaré |
+| `punto_medio_disco(p, q)` / `punto_en_geodesica(p, q, t)` | lista | Punto medio / punto a fracción `t` (0..1) |
+| `geodesica(p, q)` | `Model` | Arco ortogonal al borde o diámetro, con `desde`/`hasta` |
+| `extremos(g)` | `Model` | Puntos ideales `e1`, `e2` sobre el borde |
+| `paralelas_asintoticas(p, g)` | `Model` | `hacia_e1` y `hacia_e2`: comparten extremo con `g` |
+| `ultraparalela(p, g)` | `Model` | Perpendicular común a `g` por `p` (no comparte extremos) |
+| `angulos_triangulo(p1, p2, p3)` | `Model` | `angulos` (grados), `suma` (< 180), `defecto` |
+| `area_triangulo(p1, p2, p3)` | `decimal` | Área = defecto en radianes (Gauss-Bonnet) |
+| `area_poligono(p1, p2, ...)` | `decimal` | Área por triangulación desde el primer vértice |
+| `angulo_paralelismo(d)` | `decimal` | Π(d) = 2·atan(e^−d) en grados |
+| `distancia_semiplano(p, q)` | `decimal` | Distancia en el semiplano |
+| `geodesica_semiplano(p, q)` | `Model` | Línea vertical o semicírculo ortogonal al eje |
+| `distancia_klein(p, q)` | `decimal` | Distancia de Klein por razón cruzada |
+| `disco_a_semiplano(p)` / `semiplano_a_disco(p)` | lista | Cayley y su inversa |
+| `disco_a_klein(p)` / `klein_a_disco(p)` | lista | Cambio de coordenadas |
+| `disco_a_hiperboloide(p)` / `hiperboloide_a_disco(p)` | lista | Proyección estereográfica y su inversa |
+| `distancia_hiperboloide(p, q)` | `decimal` | Distancia de Lorentz: `acosh(z₁z₂ − x₁x₂ − y₁y₂)` |
+| `isometria_disco(a, grados, z)` / `..._inversa(...)` | lista | Automorfismo de Möbius e^{iθ}(z−a)/(1−āz) y su inversa |
+| `trasladar_semiplano(p, dx)` / `escalar_semiplano(p, f)` / `invertir_semiplano(p)` | lista | Isometrías del semiplano |
+| `triangulo_lados(a, b, c)` | `Model` | Lados → `angulos`, `defecto`, `area` (ley de cosenos hiperbólica) |
+| `triangulo_angulos(A, B, C)` | `Model` | Ángulos en grados → `lados`, `defecto`, `area` (ley dual) |
+
+Ejemplo completo y ejecutable:
+[`examples/hiperbolica.tlang`](../examples/hiperbolica.tlang).
+
+```tlang
+collect hiperbolic
+
+write(hiperbolic.distancia_disco([0, 0], [0.5, 0]))
+let g = hiperbolic.geodesica([-0.5, 0], [0.5, 0])
+write(hiperbolic.extremos(g))
+let t = hiperbolic.angulos_triangulo([0, 0], [0.5, 0], [0, 0.5])
+write(t.suma < 180.0, hiperbolic.area_triangulo([0, 0], [0.5, 0], [0, 0.5]))
+
+<end>
+```
+
+## `metrics`
+
+Métricas de entrenamiento, generación y datos en funciones puras, con
+`collect metrics` (alias `metricas`). Nada se mide solo: el programa
+guarda sus losses, gradientes, predicciones y textos, y `metrics`
+calcula sobre esos valores. Las pérdidas van en nats (log natural).
+
+| Bloque | Funciones |
+|---|---|
+| Pérdida y predicción | `media`, `promedio_ventana(valores, n)`, `perplejidad(loss)` = e^loss, `bits_por_caracter(loss)`, `bits_por_byte(loss, caracteres, bytes)`, `gap(val, train)`, `accuracy(preds, reales)`, `accuracy_topk(ranked, reales, k)`, `entropia(probs)`, `mejor_val(losses)` → `Model{valor, paso}` |
+| Salud del entrenamiento | `grad_norm(params)`, `norma_pesos(params)`, `num_params(params)`, `memoria_params(params)` (8 bytes por parámetro), `norma_tras_clip(norm, clip)`, `porcentaje_clip(normas, clip)`, `ratio_actualizacion(deltas, pesos)`, `contar_explosiones(valores)` (NaN/inf), `varianza`, `desviacion`, `pendiente` (regresión lineal), `lr_cosine(lr0, paso, total)`, `lr_exponencial(lr0, paso, factor)` |
+| Rendimiento | `pasos_por_segundo`, `tokens_por_segundo`, `eta(segundos, paso, total)`, `tamano_checkpoint(params)`, `flops(num_params, tokens)` = 6·N·T, `epocas(pasos, batch, ejemplos)`, `tokens_vistos(pasos, batch, largo)` |
+| Generación | `exact_match(preds, refs)`, `accuracy_por_categoria(cats, ok)` → `Model` por categoría, `accuracy_por_longitud(largos, ok)` → `corta`/`media`/`larga`, `cer`/`wer` (distancia de edición), `bleu` (corpus, sin suavizado), `rouge1`, `rouge_l`, `palabras_validas(texto, vocab)`, `formato_correcto(textos, prefijo)`, `longitud_promedio`, `porcentaje_al_limite(textos, limite)`, `tasa_repeticion` (bigramas), `distinct1`, `distinct2`, `perplejidad_media(losses)` |
+| Datos y tokenizer | `tokens_por_caracter(tokens, caracteres)`, `porcentaje_desconocidos(ids, vocab)`, `tokens_por_ejemplo(largos)` → `min`/`max`/`promedio`, `duplicados(textos)` → `total`/`unicos`/`duplicados`, `fuga(train, val)` → `en_ambos`/`fraccion_val`, `distribucion_tokens(ids, vocab)` → tensor de conteos, `vocab_usado(ids)` |
+| Tareas específicas | `error_absoluto_medio` (MAE), `error_relativo_medio`, `precision(tp, fp)`, `recall(tp, fn)`, `f1(p, r)`, `metricas_clasificacion(preds, reales, clase)` → `precision`/`recall`/`f1`/`accuracy`/`tp`/`fp`/`fn`/`tn`, `matriz_confusion(preds, reales, etiquetas)` → tensor `[n, n]` (filas=reales), `f1_palabras(pred, ref)`, `f1_qa(preds, refs)` |
+
+Ejemplo completo y ejecutable:
+[`examples/metrics.tlang`](../examples/metrics.tlang).
+
+```tlang
+collect metrics
+
+let train = [2.4, 1.9, 1.6, 1.4]
+write(metrics.promedio_ventana(train, 3))
+write(metrics.perplejidad(metrics.media(train)))
+write(metrics.exact_match(["hola"], ["hola"]))
+write(metrics.metricas_clasificacion([1, 1, 0], [1, 0, 0], 1).accuracy)
+
+<end>
+```
+
+## `notebooks`
+
+Lee notas `.note` de MathNote (JSON `TENSORLANG-NOTE` con una o varias
+celdas) y las ejecuta desde AFT, con `collect notebooks`:
+
+| Llamada | Devuelve |
+|---|---|
+| `notebooks.file(ruta, "read")` | Modelo con `title`, `formula`, `strokes`, `result`, `procedure`, `result_tensor`, `created` y `celdas` (los campos de la primera celda en la raíz; `celdas` es la `List` de todas) |
+| `run.math(nota)` | Modelo con `result`, `procedure` (numerado), `numeric`, `engine`, `formula`, `result_tensor`, `result_number` |
+| `notebooks.file(ruta, "write", nota)` | `true` al guardar la nota en disco (tiene una celda) |
+| `notebooks.file(ruta, "append", nota)` | `true` al agregar una celda al final; crea la nota si no existe y conserva `title`/`created` |
+| `notebooks.count(ruta)` | `number` con la cantidad de celdas de la nota |
+| `notebooks.cell(ruta, indice)` | Modelo de la celda con `title`, `created`, `indice` (0-based; negativos desde el final), `total` y los campos de la celda |
+| `notebooks.eval(formula)` | Igual que `run.math` sobre una nota ad hoc con `formula`, sin tocar el disco |
+
+Cada celda es un `Model` con `formula`, `strokes`, `result`,
+`procedure` y `result_tensor`. En `"append"`, si la nota ya existe se
+mantienen su `title` y `created` (solo se completa `title` si estaba
+vacío, y `created` si faltaba); si no existe se crea con el `title` de
+la nota entrante y la fecha actual. Un índice fuera de rango en
+`notebooks.cell` falla con error claro.
+
+Validaciones al leer: si el JSON trae `version`, debe ser el entero `1`
+(un `"1"` o `1.5` da error `'version' debe ser el número entero 1`); un
+`result_tensor` irregular, mixto o no numérico falla con error en
+`notebooks.file`/`notebooks.cell`/`notebooks.append` en vez de quedar en
+`nil` silenciosamente. Al escribir, los números no finitos se guardan
+como `null` para no generar JSON inválido.
+
+**Compatibilidad con tensores:**
+
+- Si la nota trae `result_tensor` (JSON numérico anidado), al leerla
+  vuelve como tensor de AFT operable (`nb.result_tensor + 1`, `@`, etc.);
+  si no lo trae, el campo es `nil`.
+- Si la fórmula de la nota es tensorial (empieza con `[` o usa `@`),
+  `run.math` la evalúa **en AFT** y devuelve ese tensor en
+  `result_tensor` (y en `result_number` si es un escalar). Las demás
+  fórmulas van al engine de MathNote, como siempre.
+- Al guardar con `"write"` o `"append"`, un campo `result_tensor`
+  tensorial de la celda se persiste dentro del `.note`.
+
+```tlang
+collect paths
+collect notebooks
+
+let archivo = relative.path(__here__) + "demo.note"
+let nb = notebooks.file(archivo, "read")
+
+let resultado = run.math(nb)
+let guardar_resultado = resultado
+
+write(nb.formula)
+write(guardar_resultado.result)
+write(guardar_resultado.procedure)
+write(relative.path(__out__))
+write(notebooks.count(archivo))
+let ultima = notebooks.cell(archivo, -1)
+write(ultima.indice, ultima.total)
+let evaluada = notebooks.eval("x^2 - 4 = 0")
+write(evaluada.result)
+
+<end>
+```
+
+Ejemplo completo: [`../examples/notebooks.tlang`](../examples/notebooks.tlang)
+con su [`../examples/demo.note`](../examples/demo.note):
+
+```sh
+tensorlang examples/notebooks.tlang
+```
+
+`run.math` usa el engine Python de MathNote (`MATHNOTE_ENGINE` o
+`E:\mathnote\engine\math_engine.py` por defecto): el resultado y el
+procedimiento salen de SymPy/NumPy/JAX, no de este intérprete. El
+ejecutable Python se elige con `MATHNOTE_PYTHON`, luego `AFT_PYTHON`, y
+si no con los candidatos del sistema (`C:\Python314..311\python.exe` en
+Windows o `python3`/`python` en el `PATH` en Unix). `MATHNOTE_TIMEOUT`
+fija el límite en segundos para el engine (por defecto `60`; `0` lo
+desactiva); si vence, se mata el proceso y `run.math` falla con error
+claro `superó el tiempo límite`.
+
+## `python` (Python embebido)
+
+Ejecuta Python real desde AFT, en un subprocess con el Python del
+sistema, sin sintaxis nueva que aprender:
+
+```tlang
+python.exect = (
+    Print("hola mundo")
+)
+```
+
+Imprime lo que el snippet imprime en stdout (igual que un `write`).
+Las variables visibles de AFT (escalares/texto/tensores) entran al
+namespace de Python. `Print` y `Write` son alias de `print`.
+
+Con `.save`, las variables que define Python vuelven a AFT:
+
+```tlang
+python.exect.save = (
+    a = 5
+)
+write(a)   // 5
+```
+
+Los valores que regresan pueden ser `number`, `decimal`, `stringt`,
+`bool`, `nil` o tensores (listas numéricas anidadas). También vale la
+forma llamada tras `collect python`: `python.exect("print(1)")`
+(sin guardar variables). Sin entrada interactiva: un `input()` en el
+snippet falla como cualquier error de Python, que sale como error de
+AFT (`Error en python.exect: ...`).
+
+Además, con `collect python`:
+
+| Llamada | Devuelve | Qué hace |
+|---|---|---|
+| `python.version()` | `stringt` | Versión real del Python configurado (se consulta ejecutándolo) |
+| `python.path()` | `stringt` | Ruta del ejecutable real de Python (`sys.executable`, con `/`) |
+| `python.file(ruta)` | `nil` | Ejecuta el script `.py` de `ruta` con ese Python e imprime su stdout; si falla, da error con el código de salida y el stderr |
+
+El ejecutable se elige con `MATHNOTE_PYTHON` o `AFT_PYTHON` (si están
+definidos y no vacíos) y el resto se resuelve como en `notebooks`; un
+`AFT_PYTHON` inexistente se reporta nombrando esa ruta. `python.exect`
+tiene un límite de tiempo configurable con `AFT_PYTHON_TIMEOUT` en
+segundos (por defecto `600`; `0` lo desactiva): al vencer se mata el
+proceso y se devuelve error `superó el tiempo límite`. Si falla la
+escritura del código hacia `stdin`, se mata el proceso y se informa el
+error en vez de dejarlo colgado.
+
+```tlang
+collect python
+
+write(python.version())
+write(python.path())
+python.file("script.py")
+
+<end>
+```
+
+Ejemplo completo: [`../examples/python_embebido.tlang`](../examples/python_embebido.tlang)
+
+```sh
+tensorlang examples/python_embebido.tlang
+# hola mundo / 5 / 8
+```
+
+## `processing` (procesos externos)
+
+Ejecuta procesos del sistema al estilo de `subprocess` de Python, sin
+dependencias externas. Se importa con `collect processing`:
+
+```tlang
+collect processing
+
+let r = processing.run("echo hola")
+write(r.stdout)       // hola
+write(r.returncode)   // 0
+write(r.success)      // true
+
+<end>
+```
+
+| Llamada | Devuelve | Qué hace |
+|---|---|---|
+| `processing.run(cmd[, opciones])` | `Model` | Ejecuta y captura `stdout`, `stderr`, `returncode`, `success`, `cmd`, `timed_out` |
+| `processing.check(cmd[, opciones])` | `Model` | Como `run`, pero falla con error si el código de salida no es 0 (o vence el `timeout`) |
+| `processing.output(cmd[, opciones])` | `Model` | Imprime `stdout`/`stderr` en la salida actual y devuelve el mismo `Model` que `run` |
+| `processing.call(cmd[, opciones])` | `number` | Deja que `stdout`/`stderr` salgan directo (heredados) y devuelve el código de salida |
+| `processing.which(programa)` | `stringt` | Ruta del ejecutable encontrado en el `PATH` (con `/`; `""` si no está) |
+| `processing.argv(programa, arg1, ...)` | `Lista` | Arma la lista de argumentos para `cmd` (los literales `[...]` de AFT son tensores numéricos) |
+| `processing.env(clave, valor, ...)` | `Model` | Arma un `Model` de variables de entorno para la opción `env` |
+
+`cmd` puede ser:
+
+- Un `stringt`: se ejecuta con el shell del sistema (`cmd.exe /C` en
+  Windows, `sh -c` en Unix), como `subprocess.run(cmd, shell=True)`.
+- Una `Lista` de `stringt` (por ejemplo de `processing.argv(...)`):
+  `[programa, arg1, ...]`, directo, sin shell ni interpretación de
+  comodines.
+
+`opciones` es un `Model` opcional (el bloque `model { campo := valor }`)
+con estos campos, todos opcionales:
+
+| Campo | Tipo | Default | Qué hace |
+|---|---|---|---|
+| `input` | `stringt` | sin entrada | Texto que se envía a `stdin` (se cierra al terminar) |
+| `cwd` | `stringt` | carpeta actual | Carpeta de trabajo del proceso |
+| `env` | `"CLAVE=VALOR"`, `Lista` de `"CLAVE=VALOR"` o `Model` | entorno actual | Variables que se agregan o sobrescriben sobre el entorno heredado |
+| `timeout` | `number`/`decimal` (segundos) | sin límite | Si vence, se mata el proceso y `timed_out` queda `true` |
+| `check` | `bool` | `false` (`true` en `processing.check`) | Si el código de salida no es 0, devuelve error |
+| `shell` | `bool` | `true` con `stringt`, `false` con `Lista` | `true` solo con `stringt`; `false` solo con `Lista` |
+
+El `Model` resultado de `run`/`check`/`output` tiene:
+
+| Campo | Tipo | Significado |
+|---|---|---|
+| `stdout` | `stringt` | Salida estándar capturada (UTF-8 con reemplazo) |
+| `stderr` | `stringt` | Salida de error capturada (UTF-8 con reemplazo) |
+| `returncode` | `number` | Código de salida (`0` = éxito; `-1` si no hay código) |
+| `success` | `bool` | `returncode == 0` y no venció el `timeout` |
+| `cmd` | `stringt` | El comando tal cual (texto, o lista unida con espacios) |
+| `timed_out` | `bool` | `true` si se agotó el `timeout` y se mató el proceso |
+
+Ejemplo con `input`, `env` y `check`:
+
+```tlang
+collect processing
+
+model {
+    input := "hola\n"
+    env := processing.env("MODO", "prueba")
+}
+let r = processing.run(
+    processing.argv("python", "-c", "import os, sys; print(sys.stdin.read().strip().upper(), os.environ['MODO'])"),
+    model
+)
+write(r.stdout)       // HOLA PRUEBA
+
+let ok = processing.check("echo listo")
+write(ok.returncode)  // 0
+```
+
+Notas:
+
+- La salida se decodifica como UTF-8 con reemplazo; si el proceso usa
+  otra codificación (por ejemplo la consola OEM de Windows), los bytes
+  inválidos se reemplazan por `�`.
+- `input()`/`print()` del proceso hijo no se conectan con los de AFT:
+  la entrada se pasa con la opción `input` y la salida se recibe en el
+  `Model` (o se hereda con `processing.call`).
+- `check` (o `check := true` en `run`/`output`/`call`) devuelve error
+  con el código de salida y hasta 1000 caracteres del `stderr` (o del
+  `stdout` si no hay `stderr`).
+- Con `timeout` en `processing.call` el proceso se mata, pero `call`
+  devuelve un `number` (no informa `timed_out`).
+- En Windows el proceso se lanza en su propio grupo y el timeout usa
+  `taskkill /T /F`; en Unix usa `process_group(0)` y `kill -KILL` al
+  grupo. Así se mata también a los procesos hijos (por ejemplo el
+  `ping`/`sleep` que lanza el shell) y la captura de `stdout`/`stderr`
+  no queda colgada esperando pipes heredados.
+- Si falla la escritura de `input` hacia `stdin`, el proceso se mata y
+  se devuelve error con el detalle.
+- Errores de uso (opción desconocida, `shell` incompatible con el tipo
+  de `cmd`, `cwd` inexistente, programa no encontrado, `env` sin `=`)
+  salen como errores de AFT con el detalle.
+
+Ejemplo completo: [`../examples/processing.tlang`](../examples/processing.tlang)
+
+```sh
+tensorlang examples/processing.tlang
+```
+
+## `hugging_face`
+
+Cliente de Hugging Face Hub con `collect hugging_face`: usuario y token,
+datasets ("databases"), modelos, Spaces, URL directa y descarga de
+archivos. Los nombres de asignación los elegís vos (no hay nombres
+fijos):
+
+```tlang
+collect hugging_face
+
+let Usuario = "stanfordnlp"
+let Dataset = Usuario + "/imdb"
+let Token = ""                       // "" = acceso anónimo
+
+let datos_cargados = charge.dataset(Dataset, Token)
+write(datos_cargados.name)
+write(datos_cargados.downloads)
+write(datos_cargados.files)
+
+let yo = hugging_face.whoami()       // usa HF_TOKEN si está definido
+write(yo.name)
+write(yo.orgs)
+
+let perfil = hugging_face.user("julien-c")
+write(perfil.fullname)
+write(perfil.is_pro)
+
+let modelos = hugging_face.models("gpt2", "", 3)
+write(modelos.count)
+write(modelos.names)
+
+let modelo = hugging_face.model("gpt2", "")
+write(modelo.pipeline_tag)
+write(modelo.files)
+
+let spaces = hugging_face.spaces("gradio", "", 3)
+write(spaces.count)
+let space = hugging_face.space("gradio/hello_world", "")
+write(space.name)
+write(space.author)
+write(hugging_face.url("gpt2", "config.json"))
+
+let descarga = hugging_face.download("gpt2", "config.json", "config.json", "")
+write(descarga.bytes)
+
+<end>
+```
+
+| Llamada | Devuelve |
+|---|---|
+| `hugging_face.whoami([token])` | Model con `name`, `fullname`, `email`, `type`, `is_pro`, `orgs` (dueño del token) |
+| `hugging_face.user(usuario[, token])` | Model con `name`, `fullname`, `type`, `is_pro`, `orgs` (perfil público) |
+| `hugging_face.datasets([consulta[, token[, limite]]])` | Model con `count`, `names` (búsqueda/lista de datasets) |
+| `hugging_face.dataset(repo[, token])` | Model con `name`, `author`, `downloads`, `likes`, `tags`, `sha`, `files` |
+| `hugging_face.models([consulta[, token[, limite]]])` | Model con `count`, `names` (búsqueda/lista de modelos) |
+| `hugging_face.model(repo[, token])` | Model con `name`, `author`, `downloads`, `likes`, `tags`, `sha`, `pipeline_tag`, `library_name`, `files` |
+| `hugging_face.spaces([consulta[, token[, limite]]])` | Model con `count`, `names` (búsqueda/lista de Spaces) |
+| `hugging_face.space(repo[, token])` | Model con `name`, `author`, `downloads`, `likes`, `tags`, `sha`, `pipeline_tag`, `library_name`, `files` |
+| `hugging_face.file(repo, archivo[, token])` | El archivo como stringt |
+| `hugging_face.download(repo, archivo, destino[, token])` | Model con `path`, `bytes` (descarga a disco, binarios incluidos) |
+| `hugging_face.url(repo, archivo)` | `stringt` con la URL directa `https://huggingface.co/<repo>/resolve/main/<archivo>` (sin tocar la red) |
+
+- `repo` es `"usuario/nombre"` (también acepta la URL completa de HF,
+  `/datasets/...`, `/tree/...`, `/blob/...`); `usuario` acepta `@nombre`
+  o la URL del perfil. `url` normaliza el repo y el archivo (codifica
+  espacios y caracteres especiales) y falla si alguno queda vacío.
+- `token` es opcional: si se pasa un stringt no vacío se usa ese token;
+  `""` fuerza acceso anónimo; si se omite se buscan las variables de
+  entorno `HF_TOKEN`, `HUGGING_FACE_HUB_TOKEN` y
+  `HUGGINGFACEHUB_API_TOKEN` (en ese orden).
+- `limite` en listados: entero entre 1 y 1000 (por defecto 20).
+- Los listados (`datasets`, `models`, `spaces`) devuelven `count`
+  (`number`) y `names` (`stringt` con los ids separados por `\n`).
+- Alias de namespace: `hf`, `HuggingFace`, `huggingface`, `charge`, `Charge`
+  (todos exponen `whoami`, `user`, `datasets`, `dataset`, `models`,
+  `model`, `spaces`, `space`, `file`, `download` y `url`).
+- Transporte por `curl` del sistema (sin dependencias HTTP nuevas);
+  un error de la API (repo inexistente, token inválido) sale como
+  error de AFT con el mensaje de HF. `hugging_face.file` solo interpreta
+  como error de API un cuerpo que sea exactamente `{"error": "..."}`;
+  un JSON de contenido con campo `error` y otras claves se devuelve tal
+  cual. Las URL se pasan a `curl` tras `--` para que no se confundan
+  con opciones.
+- `model` tras un punto es aceptado por el parser (`hugging_face.model`,
+  `hugging_face.user`, etc.), aunque sean palabras clave del lenguaje.
+
+Ejemplo completo: [`../examples/hugging_face.tlang`](../examples/hugging_face.tlang)
+
+```sh
+tensorlang examples/hugging_face.tlang
+```

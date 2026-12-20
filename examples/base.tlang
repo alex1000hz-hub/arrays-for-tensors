@@ -1,0 +1,32 @@
+// Ejemplo base de TensorLang: determinístico, sin entrada por teclado.
+// Si querés leer un nombre desde la terminal, descomentá la línea siguiente:
+// let nombre = input("Como te llamas? ")
+
+let nombre: stringt = "Atom"
+let edad: number = 18
+let altura: decimal = 1.75
+
+let saludar(x) {
+    write("Hola " + x)
+}
+
+saludar(nombre)
+
+when edad == 18 {
+    write("Mayor de edad")
+} these edad == 17 {
+    write("Casi mayor")
+} didnt {
+    write("Menor de edad")
+}
+
+write(edad)
+write(altura)
+
+model {
+    name := "atom"
+}
+
+write(model)
+
+<end>

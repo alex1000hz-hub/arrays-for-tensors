@@ -1,0 +1,249 @@
+// Vision + lenguaje: un modelo que "mira" dibujos y dice que son.
+// Uso:
+//   tensorlang examples/vision_lenguaje.tlang
+//
+// Idea simple, sin nada de otro mundo:
+//   1. Se dibujan imagenes 8x8 con la libreria vision (circulo, cuadrado
+//      o cruz, en rojo, verde o azul, en distintas posiciones).
+//   2. Cada imagen se convierte en texto: 64 letras, una por pixel,
+//      segun su color (a = negro, e = rojo, c = verde, b = azul).
+//   3. El mismo transformer del chat aprende pares imagen -> descripcion.
+//   4. Se prueba con imagenes que NO se usaron en el entrenamiento
+//      (posicion corrida) y se cuentan los aciertos.
+
+collect constructors
+collect vision
+collect transformer
+collect bpe
+collect time
+
+// --- 1. Utilidades de dibujo ---
+
+let letras = ["a", "b", "c", "d", "e", "f", "g", "h"]
+
+let rgb_de(color) {
+    when color == "rojo" {
+        return [220, 30, 30]
+    }
+    when color == "verde" {
+        return [30, 200, 30]
+    }
+    return [30, 30, 220]
+}
+
+let dentro(forma, x, y, dx, dy) {
+    when forma == "circulo" {
+        let cx = 2 * x - 7 + 2 * dx
+        let cy = 2 * y - 7 + 2 * dy
+        return cx * cx + cy * cy <= 17
+    }
+    when forma == "cuadrado" {
+        return x >= 2 + dx && x <= 5 + dx && y >= 2 + dy && y <= 5 + dy
+    }
+    let vertical = x >= 3 + dx && x <= 4 + dx && y >= 1 + dy && y <= 6 + dy
+    let horizontal = y >= 3 + dy && y <= 4 + dy && x >= 1 + dx && x <= 6 + dx
+    return vertical || horizontal
+}
+
+let dibujar(forma, color, dx, dy) {
+    let img = vision.create(8, 8)
+    for y in 0..8 {
+        for x in 0..8 {
+            when dentro(forma, x, y, dx, dy) {
+                img.set_pixel(x, y, rgb_de(color))
+            }
+        }
+    }
+    return img
+}
+
+// Cada pixel -> una letra segun sus canales encendidos (bit rojo=4, verde=2, azul=1).
+let a_texto(img) {
+    let texto = ""
+    for y in 0..img.alto {
+        for x in 0..img.ancho {
+            let p = img.pixel(x, y)
+            let valor = 0
+            when p[0] >= 128 {
+                valor = valor + 4
+            }
+            when p[1] >= 128 {
+                valor = valor + 2
+            }
+            when p[2] >= 128 {
+                valor = valor + 1
+            }
+            texto = texto + letras[valor]
+        }
+    }
+    return texto
+}
+
+// --- 2. Datos sinteticos: 3 formas x 3 colores x 25 posiciones = 225 ---
+// La posicion (dx=1, dy=1) se guarda para la prueba final (no entrena).
+
+let prompts_ent = ["x"].skip(1)
+let respuestas_ent = ["x"].skip(1)
+let prompts_prueba = ["x"].skip(1)
+let respuestas_prueba = ["x"].skip(1)
+let textos = ["x"].skip(1)
+
+for forma in ["circulo", "cuadrado", "cruz"] {
+    for color in ["rojo", "verde", "azul"] {
+        for cx in 0..5 {
+            for cy in 0..5 {
+                let dx = cx - 2
+                let dy = cy - 2
+                let prompt = a_texto(dibujar(forma, color, dx, dy))
+                let respuesta = forma + " " + color
+                when dx == 1 && dy == 1 {
+                    prompts_prueba = prompts_prueba.push(prompt)
+                    respuestas_prueba = respuestas_prueba.push(respuesta)
+                } didnt {
+                    prompts_ent = prompts_ent.push(prompt)
+                    respuestas_ent = respuestas_ent.push(respuesta)
+                    textos = textos.push(prompt + " " + respuesta)
+                }
+            }
+        }
+    }
+}
+write("ejemplos de entrenamiento:", prompts_ent.len, "| de prueba:", prompts_prueba.len)
+write(a_texto(dibujar("circulo", "rojo", 0, 0)))
+
+// --- 3. Configuracion (constructors) y tokenizer BPE ---
+
+model {
+    steps := 30000
+    batch_size := 1
+    block_size := 96
+    lr := 0.01
+    weight_decay := 0.0
+    grad_clip := 1.0
+    seed := 7
+    log_every := 500
+}
+let train_cfg = constructors.training(model)
+
+model {
+    type := "bpe"
+    vocab_size := 64
+}
+let tok_cfg = constructors.tokenizer(model)
+
+let tok = bpe.new()
+tok.train(textos.join("\n"), tok_cfg.vocab_size)
+write("bpe: vocab_size =", tok.vocab_size(), "| merges =", tok.merges())
+
+model {
+    name := "vision-mini"
+    vocab_size := tok.vocab_size()
+    d_model := 16
+    n_layers := 1
+    n_heads := 4
+    dropout := 0.0
+    init_std := 0.02
+}
+let model_cfg = constructors.model(model)
+
+// --- 4. Ejemplos tokenizados (prompt y respuesta por separado, como en el chat) ---
+
+let xs = ["x"].skip(1)
+let ys = ["x"].skip(1)
+for i in 0..prompts_ent.len {
+    let ids = ["x"].skip(1)
+    for id in tok.encode(prompts_ent[i] + " ") {
+        ids = ids.push(id)
+    }
+    for id in tok.encode(respuestas_ent[i] + "\n") {
+        ids = ids.push(id)
+    }
+    let n = ids.len
+    assert(n <= train_cfg.block_size, "ejemplo demasiado largo para block_size")
+    xs = xs.push(ids[0:n-1])
+    ys = ys.push(ids[1:n])
+}
+write("ejemplos:", prompts_ent.len)
+
+// --- 5. Pesos del transformer (igual que en el chat) ---
+
+let vocab = tok.vocab_size()
+let d = model_cfg.d_model
+let heads = model_cfg.n_heads
+let wte = var(randn(vocab, d) * model_cfg.init_std)
+let wq = linear_var(d, d)
+let wk = linear_var(d, d)
+let wv = linear_var(d, d)
+let wo = linear_var(d, d)
+let w1 = linear_var(d, 4 * d)
+let w2 = linear_var(4 * d, d)
+let w_out = linear_var(d, vocab)
+let params = [wte, wq, wk, wv, wo, w1, w2, w_out]
+let pos_emb = transformer.positional(train_cfg.block_size, d)
+write("parametros:", num_params(params), "| d_model =", d, "| heads =", heads)
+
+let forward(ids, largo) {
+    let x = transformer.embed(wte, ids) + pos_emb[0:largo]
+    let h = transformer.block_multihead(x, wq, wk, wv, wo, w1, w2, heads, true)
+    return transformer.linear(h, w_out)
+}
+
+let generar(prompt, max_nuevos) {
+    let ctx = ["x"].skip(1)
+    for id in tok.encode(prompt + " ") {
+        ctx = ctx.push(id)
+    }
+    let respuesta = ""
+    let pasos = 0
+    while pasos < max_nuevos && ctx.len < train_cfg.block_size {
+        let logits = forward(ctx, ctx.len)
+        let siguiente = logits[ctx.len - 1].argmax()
+        ctx = ctx.push(siguiente)
+        respuesta = respuesta + tok.token(siguiente)
+        pasos = pasos + 1
+        when respuesta.contains("\n") {
+            break
+        }
+    }
+    return respuesta.split("\n")[0].trim()
+}
+
+// --- 6. Entrenamiento ---
+
+let opt = adam(params, train_cfg.lr, train_cfg.weight_decay)
+let n_ejemplos = xs.len
+let inicio = time.time()
+for step in 0..train_cfg.steps {
+    let idx = (step * 37 + train_cfg.seed) % n_ejemplos
+    let logits = forward(xs[idx], xs[idx].len)
+    let loss = cross_entropy(logits, ys[idx])
+    when step == 0 {
+        write("paso 0 | loss:", loss)
+    }
+    loss.backward()
+    clip_grad(params, train_cfg.grad_clip)
+    opt.step()
+    opt.zero_grad()
+    when (step + 1) % train_cfg.log_every == 0 {
+        write("paso", step + 1, "| loss:", loss)
+    }
+}
+let fin = time.time()
+write("tiempo de entrenamiento (s):", fin - inicio)
+
+// --- 7. Prueba con imagenes no vistas en el entrenamiento ---
+
+write("")
+write("Prueba (imagenes con posicion corrida, dx=1, dy=1):")
+let aciertos = 0
+for i in 0..prompts_prueba.len {
+    let pred = generar(prompts_prueba[i], 12)
+    let esperado = respuestas_prueba[i]
+    when pred == esperado {
+        aciertos = aciertos + 1
+    }
+    write("esperado:", esperado, "| predicho:", pred)
+}
+write("aciertos:", aciertos, "/", prompts_prueba.len)
+
+<end>

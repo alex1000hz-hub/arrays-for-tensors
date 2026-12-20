@@ -1,0 +1,10 @@
+collect tokenizer
+
+let tok = tokenizer.bpe()
+tok.train("hola hola hola mundo mundo", 20)
+
+write(tok.vocab_size())
+write(tok.encode("hola mundo"))
+write(tok.decode(tok.encode("hola mundo")))
+
+<end>

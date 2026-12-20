@@ -1,0 +1,24 @@
+// Librerias paths + notebooks: leer un .note y correr su formula
+// con el engine de MathNote (SymPy/NumPy/JAX), todo desde AFT.
+
+collect paths
+collect notebooks
+
+let archivo = relative.path(__here__) + "demo.note"
+let nb = notebooks.file(archivo, "read")
+
+let resultado = run.math(nb)
+let guardar_resultado = resultado
+
+write(nb.formula)
+write(guardar_resultado.result)
+write(guardar_resultado.procedure)
+write(relative.path(__out__))
+
+// Con formula tensorial, run.math evalua en AFT y devuelve tensor:
+let tensor_nb = notebooks.file(relative.path(__here__) + "demo_tensor.note", "read")
+let tensor_resultado = run.math(tensor_nb)
+write(tensor_resultado.result)
+write(tensor_resultado.result_tensor + 1)
+
+<end>

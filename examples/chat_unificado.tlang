@@ -1,0 +1,249 @@
+// Chat unificado: entrena el modelo y conversa con input() en un solo programa.
+// Uso:
+//   tensorlang examples/chat_unificado.tlang
+// Al terminar de entrenar, escribí una pregunta y Enter.
+// "salir", una línea vacía o Ctrl+Z + Enter termina el chat.
+
+collect constructors
+collect paths
+collect transformer
+collect bpe
+collect time
+
+let aqui = paths.join(__here__)
+let dir_salida = paths.join(aqui, "salida_chat")
+
+// --- 1. Configuración con constructors ---
+model {
+    steps := 1200
+    batch_size := 1
+    gradient_accumulation_steps := 1
+    block_size := 64
+    lr := 0.01
+    weight_decay := 0.0
+    warmup_steps := 0
+    lr_scheduler := "constant"
+    grad_clip := 1.0
+    seed := 7
+    log_every := 200
+    save_every := 0
+    output_dir := dir_salida
+}
+let train_cfg = constructors.training(model)
+
+model {
+    type := "bpe"
+    vocab_size := 128
+}
+let tok_cfg = constructors.tokenizer(model)
+
+model {
+    system_prompt := "Asistente de TensorLang."
+}
+let chat_cfg = constructors.chat(model)
+
+model {
+    path := paths.join(aqui, "chat_corpus.txt")
+    format := "txt"
+    max_length := train_cfg.block_size
+}
+let data_cfg = constructors.data(model)
+
+model {
+    name := "chat-mini"
+    vocab_size := tok_cfg.vocab_size
+    d_model := 16
+    n_layers := 1
+    n_heads := 4
+    dropout := 0.0
+    init_std := 0.02
+}
+let model_cfg = constructors.model(model)
+
+model {
+    name := "adam"
+    lr := train_cfg.lr
+    weight_decay := train_cfg.weight_decay
+}
+let opt_cfg = constructors.optimizer(model)
+
+write("training:", constructors.describe(train_cfg))
+write("model:", constructors.describe(model_cfg))
+write("data:", constructors.describe(data_cfg))
+write("optimizer:", constructors.describe(opt_cfg))
+write("tokenizer:", constructors.describe(tok_cfg))
+write("chat:", constructors.describe(chat_cfg))
+
+// Este ejemplo aplica estos campos de las configuraciones; el resto queda como
+// información validada por constructors.
+assert(train_cfg.steps > 0, "steps debe ser > 0")
+assert(train_cfg.batch_size == 1, "este ejemplo entrena un ejemplo por paso (batch_size = 1)")
+assert(train_cfg.gradient_accumulation_steps == 1, "este ejemplo no acumula gradientes")
+assert(train_cfg.lr > 0.0, "lr debe ser > 0")
+assert(data_cfg.format == "txt", "el corpus de este ejemplo es texto plano")
+assert(tok_cfg.type == "bpe", "este ejemplo usa el tokenizer BPE incluido")
+assert(tok_cfg.special_tokens.len == 0, "este ejemplo no usa tokens especiales")
+assert(model_cfg.n_layers == 1, "este ejemplo usa n_layers = 1")
+assert(opt_cfg.name == "adam", "este ejemplo usa adam")
+assert(paths.exists(data_cfg.path), "no existe el corpus: " + data_cfg.path)
+
+// --- 2. Leer el corpus con paths y formatear los ejemplos ---
+let corpus = paths.read(data_cfg.path)
+let preguntas = ["x"].skip(1)
+let respuestas = ["x"].skip(1)
+let textos = ["x"].skip(1)
+for linea in corpus.trim().lines() {
+    let limpia = linea.trim()
+    when limpia.empty {
+        continue
+    }
+    let partes = limpia.split("|")
+    assert(partes.len == 2, "cada línea del corpus debe ser pregunta|respuesta: " + limpia)
+    let pregunta = partes[0].trim().lower()
+    let respuesta = partes[1].trim()
+    preguntas = preguntas.push(pregunta)
+    respuestas = respuestas.push(respuesta)
+    let par = chat_cfg.role_format.replace("{user}", pregunta).replace("{assistant}", respuesta)
+    textos = textos.push(chat_cfg.system_prompt + "\n\n" + par + "\n")
+}
+assert(preguntas.len > 0, "el corpus no tiene ejemplos")
+
+// --- 3. Tokenizer BPE propio, entrenado con los textos ya formateados ---
+let tok = bpe.new()
+tok.train(textos.join("\n"), tok_cfg.vocab_size)
+assert(tok.vocab_size() == tok_cfg.vocab_size, "el corpus no alcanzó para el vocab_size pedido")
+write("bpe: vocab_size =", tok.vocab_size(), "| merges =", tok.merges())
+
+let xs = ["x"].skip(1)
+let ys = ["x"].skip(1)
+let max_largo = 0
+for i in 0..textos.len {
+    // El prompt se tokeniza aparte de la respuesta: así la secuencia de
+    // entrenamiento empieza exactamente con los mismos tokens que usa generar().
+    let prompt = chat_cfg.system_prompt + "\n\n" + chat_cfg.role_format.replace("{user}", preguntas[i]).replace("{assistant}", "")
+    let ids = ["x"].skip(1)
+    for id in tok.encode(prompt) {
+        ids = ids.push(id)
+    }
+    for id in tok.encode(respuestas[i] + "\n") {
+        ids = ids.push(id)
+    }
+    let n = ids.len
+    assert(n >= 2, "cada ejemplo necesita al menos 2 tokens")
+    assert(n <= train_cfg.block_size, "ejemplo demasiado largo para block_size: " + n)
+    xs = xs.push(ids[0:n-1])
+    ys = ys.push(ids[1:n])
+    when n > max_largo {
+        max_largo = n
+    }
+}
+write("ejemplos:", preguntas.len, "| max tokens por ejemplo:", max_largo)
+
+// --- 4. Pesos del transformer (se entrenan con autograd) ---
+let vocab = tok.vocab_size()
+let d = model_cfg.d_model
+let heads = model_cfg.n_heads
+assert(vocab == model_cfg.vocab_size, "vocab_size del modelo y del tokenizer deben coincidir")
+let wte = var(randn(vocab, d) * model_cfg.init_std)
+let wq = linear_var(d, d)
+let wk = linear_var(d, d)
+let wv = linear_var(d, d)
+let wo = linear_var(d, d)
+let w1 = linear_var(d, 4 * d)
+let w2 = linear_var(4 * d, d)
+let w_out = linear_var(d, vocab)
+let params = [wte, wq, wk, wv, wo, w1, w2, w_out]
+let pos_emb = transformer.positional(train_cfg.block_size, d)
+write("parámetros:", num_params(params), "| d_model =", d, "| heads =", heads)
+
+let forward(ids, largo) {
+    let x = transformer.embed(wte, ids) + pos_emb[0:largo]
+    let h = transformer.block_multihead(x, wq, wk, wv, wo, w1, w2, heads, true)
+    return transformer.linear(h, w_out)
+}
+
+let generar(pregunta, max_nuevos) {
+    let prompt = chat_cfg.system_prompt + "\n\n" + chat_cfg.role_format.replace("{user}", pregunta).replace("{assistant}", "")
+    let ctx = ["x"].skip(1)
+    for id in tok.encode(prompt) {
+        ctx = ctx.push(id)
+    }
+    let respuesta = ""
+    let pasos = 0
+    while pasos < max_nuevos && ctx.len < train_cfg.block_size {
+        let logits = forward(ctx, ctx.len)
+        let siguiente = logits[ctx.len - 1].argmax()
+        ctx = ctx.push(siguiente)
+        respuesta = respuesta + tok.token(siguiente)
+        pasos = pasos + 1
+        when respuesta.contains("\n") {
+            break
+        }
+    }
+    return respuesta.split("\n")[0]
+}
+
+// --- 5. Bucle de entrenamiento: forward, loss, backward, recorte, Adam ---
+let opt = adam(params, opt_cfg.lr, opt_cfg.weight_decay)
+let n_ejemplos = xs.len
+let inicio = time.time()
+for step in 0..train_cfg.steps {
+    let idx = (step + train_cfg.seed) % n_ejemplos
+    let xb = xs[idx]
+    let yb = ys[idx]
+    let logits = forward(xb, xb.len)
+    let loss = cross_entropy(logits, yb)
+    when step == 0 {
+        write("paso 0 | loss:", loss)
+    }
+    loss.backward()
+    when train_cfg.grad_clip > 0.0 {
+        clip_grad(params, train_cfg.grad_clip)
+    }
+    opt.step()
+    opt.zero_grad()
+    when train_cfg.log_every > 0 && (step + 1) % train_cfg.log_every == 0 {
+        write("paso", step + 1, "| loss:", loss)
+    }
+}
+let fin = time.time()
+
+let suma_loss = 0.0
+for i in 0..n_ejemplos {
+    let logits = forward(xs[i], xs[i].len)
+    suma_loss = suma_loss + cross_entropy(logits, ys[i]).item()
+}
+write("loss final (promedio):", suma_loss / n_ejemplos)
+let duracion = fin - inicio
+write("tiempo de entrenamiento (s):", duracion)
+write("ms por paso:", 1000.0 * duracion / train_cfg.steps)
+
+// --- 6. Guardar tokenizer y parámetros con paths ---
+paths.mkdir(train_cfg.output_dir)
+let ruta_tok = paths.join(train_cfg.output_dir, "chat_bpe.txt")
+let ruta_params = paths.join(train_cfg.output_dir, "chat_params.json")
+tok.save(ruta_tok)
+save_params(ruta_params, params)
+write("tokenizer guardado en:", ruta_tok)
+write("parámetros guardados en:", ruta_params)
+
+// --- 7. Chat interactivo con input() ---
+write("")
+write("Chat TensorLang (modelo de ejemplo entrenado con chat_corpus.txt)")
+write("Escribí 'salir' o dejá la línea vacía para terminar.")
+let pregunta = input("Tú: ").trim().lower()
+let activo = !pregunta.empty && pregunta != "salir"
+while activo {
+    let t0 = time.time()
+    let respuesta = generar(pregunta, 40)
+    let t1 = time.time()
+    write("Asistente:", respuesta)
+    write("(", t1 - t0, "s )")
+    write("")
+    pregunta = input("Tú: ").trim().lower()
+    activo = !pregunta.empty && pregunta != "salir"
+}
+write("Hasta luego.")
+write("")
+
+<end>

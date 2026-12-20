@@ -1,0 +1,8 @@
+[package]
+name = "tensorlang"
+version = "1.0.1"
+edition = "2021"
+
+[[bin]]
+name = "tensorlang"
+path = "src/main.rs"

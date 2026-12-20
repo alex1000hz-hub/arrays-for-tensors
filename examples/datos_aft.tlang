@@ -1,0 +1,33 @@
+// Librería data/datos: csv, shuffle, split, secuencias, normalizar
+// y dataloader con lote() (con estado, reinicio y len()).
+
+collect data
+collect paths
+
+let csv = relative.path(__here__) + "datos_demo.csv"
+let ds = data.csv(csv)
+write("filas:", ds.filas)
+write("columnas:", ds.columnas)
+write("encabezados:", ds.encabezados)
+
+let ds2 = data.shuffle(ds.x, ds.y, 42)
+write("shuffle filas:", ds2.filas)
+
+let sp = data.split(ds.x, ds.y, 0.8)
+write("train filas:", sp.x_train.shape)
+
+let ids = [0, 1, 2, 3, 4, 5, 6, 7]
+let seq = data.secuencias(ids, 3)
+write("seq entradas shape:", seq.entradas.shape)
+
+let norm = data.normalizar(ds.x)
+write("norm filas:", norm.x.shape)
+
+let loader = datos.dataloader(ds.x, ds.y, 4, true, 42)
+let lote = loader.lote()
+write("lote x:", lote.x)
+let lote2 = loader.lote()
+write("lote2 indice:", lote2.indice)
+write("len loader:", loader.len())
+
+<end>

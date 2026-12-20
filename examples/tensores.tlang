@@ -1,0 +1,245 @@
+
+collect constructors
+collect paths
+collect transformer
+collect bpe
+
+// =================================
+// CONFIGURACION
+// =================================
+
+model {
+    steps := 2500
+    block_size := 64
+    lr := 0.01
+    seed := 7
+}
+
+let train_cfg = constructors.training(model)
+
+model {
+    type := "bpe"
+    vocab_size := 128
+}
+
+let tok_cfg = constructors.tokenizer(model)
+
+model {
+    system_prompt := "Eres Mini-Alex, un asistente amigable."
+}
+
+let chat_cfg = constructors.chat(model)
+
+model {
+    d_model := 32
+    n_layers := 1
+    n_heads := 4
+    dropout := 0.0
+    init_std := 0.02
+    vocab_size := tok_cfg.vocab_size
+}
+
+let cfg = constructors.model(model)
+
+// =================================
+// LEER CORPUS
+// =================================
+
+let ruta = paths.join(__here__, "chat_corpus.txt")
+assert(paths.exists(ruta), "No existe chat_corpus.txt")
+
+let corpus = paths.read(ruta)
+
+let preguntas = ["x"].skip(1)
+let respuestas = ["x"].skip(1)
+let textos = ["x"].skip(1)
+
+for linea in corpus.trim().lines() {
+    let partes = linea.split("|")
+
+    when partes.len == 2 {
+        let pregunta = partes[0].trim().lower()
+        let respuesta = partes[1].trim()
+
+        preguntas = preguntas.push(pregunta)
+        respuestas = respuestas.push(respuesta)
+
+        let par = chat_cfg.role_format
+            .replace("{user}", pregunta)
+            .replace("{assistant}", respuesta)
+
+        textos = textos.push(
+            chat_cfg.system_prompt + "\n\n" + par + "\n"
+        )
+    }
+}
+
+assert(preguntas.len > 0, "Corpus vacio")
+
+// =================================
+// TOKENIZER
+// =================================
+
+let tok = bpe.new()
+tok.train(textos.join("\n"), tok_cfg.vocab_size)
+
+let xs = ["x"].skip(1)
+let ys = ["x"].skip(1)
+
+for i in 0..textos.len {
+
+    let prompt = chat_cfg.system_prompt + "\n\n" +
+        chat_cfg.role_format
+            .replace("{user}", preguntas[i])
+            .replace("{assistant}", "")
+
+    let ids = ["x"].skip(1)
+
+    for id in tok.encode(prompt) {
+        ids = ids.push(id)
+    }
+
+    for id in tok.encode(respuestas[i] + "\n") {
+        ids = ids.push(id)
+    }
+
+    assert(ids.len >= 2)
+    assert(ids.len <= train_cfg.block_size)
+
+    xs = xs.push(ids[0:ids.len-1])
+    ys = ys.push(ids[1:ids.len])
+}
+
+// =================================
+// TRANSFORMER
+// =================================
+
+let vocab = tok.vocab_size()
+let d = cfg.d_model
+let heads = cfg.n_heads
+
+let wte = var(randn(vocab, d) * cfg.init_std)
+
+let wq = linear_var(d, d)
+let wk = linear_var(d, d)
+let wv = linear_var(d, d)
+let wo = linear_var(d, d)
+
+let w1 = linear_var(d, 4 * d)
+let w2 = linear_var(4 * d, d)
+
+let w_out = linear_var(d, vocab)
+
+let params = [
+    wte, wq, wk, wv, wo,
+    w1, w2, w_out
+]
+
+let pos = transformer.positional(
+    train_cfg.block_size, d
+)
+
+let forward(ids, largo) {
+
+    let x = transformer.embed(wte, ids)
+        + pos[0:largo]
+
+    let h = transformer.block_multihead(
+        x, wq, wk, wv, wo,
+        w1, w2, heads, true
+    )
+
+    return transformer.linear(h, w_out)
+}
+
+// =================================
+// ENTRENAMIENTO
+// =================================
+
+let opt = adam(params, train_cfg.lr)
+
+write("================================")
+write(" MINI-ALEX TRAINING")
+write("================================")
+
+for step in 0..train_cfg.steps {
+
+    let idx = (step + train_cfg.seed) % xs.len
+
+    let xb = xs[idx]
+    let yb = ys[idx]
+
+    let logits = forward(xb, xb.len)
+    let loss = cross_entropy(logits, yb)
+
+    loss.backward()
+
+    opt.step()
+    opt.zero_grad()
+
+    when step % 250 == 0 {
+        write("Step:", step)
+        write("Loss:", loss)
+    }
+}
+
+// =================================
+// GENERACION
+// =================================
+
+let generar(pregunta) {
+
+    let prompt = chat_cfg.system_prompt + "\n\n" +
+        chat_cfg.role_format
+            .replace("{user}", pregunta)
+            .replace("{assistant}", "")
+
+    let ctx = ["x"].skip(1)
+
+    for id in tok.encode(prompt) {
+        ctx = ctx.push(id)
+    }
+
+    let respuesta = ""
+    let pasos = 0
+
+    while pasos < 40 && ctx.len < train_cfg.block_size {
+
+        let logits = forward(ctx, ctx.len)
+        let siguiente = logits[ctx.len - 1].argmax()
+
+        ctx = ctx.push(siguiente)
+
+        respuesta = respuesta + tok.token(siguiente)
+        pasos = pasos + 1
+
+        when respuesta.contains("\n") {
+            break
+        }
+    }
+
+    return respuesta.split("\n")[0]
+}
+
+// =================================
+// CHAT
+// =================================
+
+write("")
+write("MINI-ALEX ESTA LISTO")
+write("Escribe salir para terminar.")
+
+let pregunta = input("Tu: ").trim().lower()
+
+while !pregunta.empty && pregunta != "salir" {
+
+    let respuesta = generar(pregunta)
+
+    write("Mini-Alex:", respuesta)
+
+    pregunta = input("Tu: ").trim().lower()
+}
+
+write("Hasta luego.")
+
+<end>

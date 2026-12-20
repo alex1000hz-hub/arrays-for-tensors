@@ -1,0 +1,36 @@
+// Entrenar una red neuronal (MLP) en AFT, más fácil que en PyTorch:
+// pesos con linear_var, optimizador Adam como objeto y guardado de
+// parámetros. Objetivo: aprender y = x^2 para x en [-2, 2].
+
+collect paths
+
+let X = [[-2.0], [-1.0], [0.0], [1.0], [2.0]]
+let Y = [[4.0], [1.0], [0.0], [1.0], [4.0]]
+
+let W1 = linear_var(1, 8)
+let b1 = var(zeros(8))
+let W2 = linear_var(8, 1)
+let b2 = var(0.0)
+let opt = adam([W1, b1, W2, b2], 0.05)
+
+for step in 0..800 {
+    let h = (X @ W1.T + b1).relu()
+    let pred = h @ W2.T + b2
+    let loss = mse(pred, Y)
+    when step == 0 {
+        write("loss inicial:", loss)
+    }
+    loss.backward()
+    opt.step()
+    opt.zero_grad()
+}
+
+let h = (X @ W1.T + b1).relu()
+let pred = h @ W2.T + b2
+write("pred:", pred)
+write("loss final:", mse(pred, Y))
+
+save_params(relative.path(__here__) + "modelo_mlp.json", [W1, b1, W2, b2])
+write("params guardados en modelo_mlp.json")
+
+<end>

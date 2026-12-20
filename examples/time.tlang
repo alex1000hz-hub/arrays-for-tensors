@@ -1,0 +1,10 @@
+// Librería time: reloj Unix (segundos desde 1970) y espera (sleep).
+collect time
+
+let inicio = time.time()
+write("unix:", inicio > 1700000000)
+time.sleep(0.05)
+let fin = time.time()
+write("durmio:", fin > inicio)
+
+<end>

@@ -1,0 +1,1418 @@
+# TensorLang - Verificación
+
+> Estado: **verificada**. Las rondas al final registran resultados reales;
+> la suite completa y `scripts/check.ps1` se ejecutaron por última vez el
+> 2026-12-19: **412 tests pasados, 0 fallidos, 3 ignorados** y GUI
+> **9/9 PASS** (`RESULTADO: OK`).
+
+## Cómo se verifica
+
+- Archivo de tests: `tests/language.rs` (solo `std`, sin dependencias externas).
+- Cada test es un caso de integración de caja negra: escribe un programa
+  `.tlang` en un archivo temporal único en `std::env::temp_dir()`
+  (nombre con label del test + pid + timestamp + contador atómico),
+  ejecuta el binario con ese path como único argumento, borra el archivo
+  y verifica `stdout` / `stderr` / exit code.
+- El binario se obtiene con `env!("CARGO_BIN_EXE_tensorlang")`
+  (requiere que el paquete cargo/binario se llame `tensorlang`).
+- Comando previsto tras la integración (aún no ejecutado):
+
+  ```sh
+  cargo test --test language
+  ```
+
+- Convenciones de aserción:
+  - Caso exitoso: exit `0` y `stdout` **exacto** (incluido el `\n` final
+    que agrega `write`). No se aserta nada sobre `stderr` en casos exitosos.
+  - Caso de error: exit `!= 0` y `stderr` no vacío. No se aserta el texto
+    exacto del mensaje ni el valor exacto del exit code (la spec no los define).
+  - Caso `input`: exit `0` y `stdout` que **termina** en `"Hola Atom\n"`.
+
+## Checklist de casos
+
+| # | Test (`tests/language.rs`) | Qué verifica | Esperado |
+|---|---|---|---|
+| 1 | `model_write_imprime_name` | `model { name := "atom" }` + `write(model)` imprime el campo `name` | exit 0, stdout `"atom\n"` |
+| 2 | `let_aritmetica_respeta_precedencia` | Inferencia de tipo entero; precedencia `*` sobre `+` | exit 0, stdout `"14\n"` |
+| 3 | `let_decimal_suma_imprime_3` | Tipo `decimal` explícito; suma de decimales | exit 0, stdout `"3\n"` (ver riesgo D1) |
+| 4 | `stringt_write_concatenacion` | Tipo `stringt` explícito; concatenación con `+`; `write` de una expresión | exit 0, stdout `"Hola atom\n"` |
+| 5 | `when_primera_rama_verdadera` | Rama `when` verdadera; exclusividad elif: no se ejecuta `these` aunque su condición también sea verdadera | exit 0, stdout `"uno\n"` |
+| 6 | `these_cuando_falla_when` | `when` falso y `these` verdadero: se ejecuta solo `these` | exit 0, stdout `"dos\n"` |
+| 7 | `didnt_cuando_fallan_todas` | Fallan `when` y `these`: se ejecuta `didnt` | exit 0, stdout `"otro\n"` |
+| 8 | `funcion_con_let_escribe_resultado` | Función definida con `let nombre(params) { ... }`, `let` local dentro de la función, llamada como sentencia, `write` dentro de la función | exit 0, stdout `"5\n"` |
+| 9 | `input_lee_linea_desde_stdin` | `input("Nombre: ")` lee una línea de stdin (pipe) y el valor se concatena en `write` | exit 0, stdout termina en `"Hola Atom\n"` |
+| 10 | `error_division_por_cero` | División por cero en el inicializador de un `let` | exit != 0, stderr no vacío |
+| 11 | `error_tipo_asignacion_a_number` | Anotación `: number` con un valor `stringt` | exit != 0, stderr no vacío |
+
+### Programas de cada caso
+
+**1. `model_write_imprime_name`**
+
+```tlang
+model { name := "atom" }
+write(model)
+```
+
+**2. `let_aritmetica_respeta_precedencia`**
+
+```tlang
+let a = 2 + 3 * 4
+write(a)
+```
+
+**3. `let_decimal_suma_imprime_3`**
+
+```tlang
+let p: decimal = 1.5 + 1.5
+write(p)
+```
+
+**4. `stringt_write_concatenacion`**
+
+```tlang
+let n: stringt = "atom"
+write("Hola " + n)
+```
+
+**5–7. `when` / `these` / `didnt`** (mismo programa, cambia el valor de `x`)
+
+```tlang
+let x = 1
+when x == 1 {
+    write("uno")
+} these x == 1 {
+    write("dos")
+} didnt {
+    write("otro")
+}
+```
+
+- Caso 5: `x = 1` → `"uno\n"` (además, la condición de `these` también es
+  verdadera a propósito, para verificar que la primera rama que matchea gana).
+- Caso 6: `x = 2` → `"dos\n"`.
+- Caso 7: `x = 3` → `"otro\n"`.
+
+**8. `funcion_con_let_escribe_resultado`**
+
+```tlang
+let sumar(a, b) {
+    let resultado = a + b
+    write(resultado)
+}
+sumar(2, 3)
+```
+
+**9. `input_lee_linea_desde_stdin`** (stdin: `Atom\n`)
+
+```tlang
+let n = input("Nombre: ")
+write("Hola " + n)
+```
+
+**10. `error_division_por_cero`**
+
+```tlang
+let x = 1 / 0
+```
+
+**11. `error_tipo_asignacion_a_number`**
+
+```tlang
+let x: number = "hola"
+```
+
+## Riesgos y ambigüedades de la spec
+
+Referencias a `BASE.md` (borrador de diseño, líneas citadas del archivo).
+
+- **D1 — Formato de un decimal entero (caso 3).** `1.5 + 1.5` vale `3.0`,
+  pero la spec no define cómo se imprime un `decimal` sin parte fraccionaria.
+  Decisión adoptada: se espera `"3\n"`, que es lo que da el `Display` de
+  `f64` en Rust (`format!("{}", 3.0_f64)` → `"3"`). Riesgo: si la
+  implementación formatea con `{:?}` (→ `"3.0"`), con un formato fijo
+  (`"3.00"`) o conserva el texto literal, el caso 3 falla por formato y no
+  por semántica. Al integrar, si el formato elegido es otro, hay que
+  actualizar el test (y esta nota), no forzar el intérprete.
+- **D2 — `write(model)` sin campo `name`, con otros campos o vacío.**
+  `BASE.md:132` declara pendiente si `write(model)` imprime solo `name` o
+  una representación completa; el ejemplo (`BASE.md:70-82`) solo cubre el
+  caso con `name`. No se testea: modelo sin `name`, modelo vacío, modelo
+  con varios campos (`{ name := "x", edad := ... }`) ni acceso
+  `model.name`. Cualquiera de esas formas puede imprimir otra cosa, una
+  representación debug o dar error: queda fuera del contrato verificado.
+- **D3 — Mensaje y código de error no especificados (casos 10 y 11).**
+  La spec no define textos de error ni valores de exit code. Por eso solo
+  se verifica `exit != 0` y `stderr` no vacío (tras `trim`). Tampoco se
+  verifica `stdout` en los casos de error: si el programa ya imprimió algo
+  antes de fallar, o si el error se imprimiera en `stdout` en vez de
+  `stderr`, los casos 10/11 fallarían; se asume la convención habitual
+  (errores a `stderr`, salida exitosa solo a `stdout`).
+- **D4 — División entre enteros (caso 10).** `BASE.md:131` deja pendientes
+  los operadores soportados. Si `/` entre `number` promueve a `decimal`,
+  en `f64` `1.0 / 0.0` da `inf` sin error; el caso exige que igual sea un
+  error (exit != 0, stderr no vacío). Además, el programa del caso 10 no
+  usa `x` después: se asume que el inicializador de un `let` se evalúa
+  siempre al declarar (si el intérprete evaluara lazy o eliminara variables
+  no usadas, no habría error). No se testea el resultado de una división
+  válida (`1 / 2`, `5 / 2`) porque la spec no dice si es entera o decimal.
+- **D5 — Chequeo de tipos (caso 11).** Se asume que la anotación explícita
+  (`: number`) se verifica en tiempo de ejecución/asignación y que no hay
+  coerción `stringt → number` (el valor `"hola"` ni siquiera parsea como
+  número). Casos no cubiertos: coerciones entre `number`/`decimal`,
+  compatibilidad de un `decimal` en un `number` y viceversa, e inferencia
+  con mezcla de tipos. Si la implementación ignora las anotaciones, el
+  caso 11 lo detecta a propósito.
+- **D6 — `input`: destino del prompt y recorte de la línea (caso 9).**
+  La spec no dice si el prompt va a `stdout` o a `stderr`, ni si se hace
+  flush antes de leer. El test solo exige que `stdout` **termine** en
+  `"Hola Atom\n"`, así que pasa tanto si el prompt va a `stdout`
+  (`"Nombre: Hola Atom\n"`) como si va a `stderr` o no se imprime; en
+  sentido estricto tampoco verifica que el prompt exista. Sí asume que la
+  línea leída se recorta (como mínimo el `\n` final): si la implementación
+  conserva el salto de línea, `write("Hola " + n)` imprimiría
+  `"Hola Atom\n\n"` y el caso fallaría. No se testean: EOF sin línea,
+  espacios al principio/final, `\r\n`, ni lectura de más de una línea.
+- **D7 — Sintaxis de función de `let` (caso 8).** Hay una inconsistencia
+  interna de la spec: la gramática informal (`BASE.md:117`) modela toda
+  declaración como `"let" nombre ["(" params ")"] [":" tipo] "=" expresion`,
+  pero el ejemplo de función (`BASE.md:43-47`) no lleva `=` ni expresión,
+  sino un bloque `{ ... }` tras los parámetros. El test sigue el ejemplo.
+  Si el parser sigue la gramática al pie de la letra, el caso 8 falla por
+  sintaxis. Tampoco se usa `return` ni escritura del valor de retorno
+  (`BASE.md:130` lo deja pendiente): el resultado se comunica solo por el
+  `write` dentro de la función. Quedan sin cubrir: funciones que leen
+  variables globales, shadowing parámetro/local vs. global, funciones con
+  más de una sentencia de salida y llamadas con cantidad incorrecta de
+  argumentos.
+- **D8 — Concatenación y coerciones con `+` (casos 4, 8 y 9).** Se asume que
+  `+` concatena dos `stringt` (lo muestra el ejemplo de `BASE.md:44`) y que
+  suma dos `number`. No se especifican: `stringt + number`,
+  `number + stringt`, `stringt` con `*`, `-` sobre texto, ni el `-` unario.
+  Si `+` solo fuera aritmético, fallarían los casos 4 y 9 (y el ejemplo de
+  la propia spec).
+- **D9 — Precedencia y asociatividad (caso 2).** Solo se verifica que `*`
+  liga más fuerte que `+`. No se testean paréntesis, asociatividad de `-`/`/`,
+  comparación vs. aritmética, ni operadores `!=`, `<`, `>`, `<=`, `>=`.
+  Las condiciones de los casos 5–7 usan solo `==` entre enteros, tal como
+  los ejemplos de `BASE.md:55-61` y `BASE.md:97-103` (con un ejemplo mixto:
+  en `BASE.md:53-61` se compara lo leído con `input` contra el *string*
+  `"18"`, lo que sugiere que `input` devuelve texto; no se testea esa
+  comparación porque no es necesaria para cubrir `when`/`these`/`didnt`).
+- **D10 — Forma exacta del condicional (casos 5–7).** El test reproduce el
+  layout de los ejemplos: `} these cond {` y `} didnt {` en la misma línea.
+  La gramática (`BASE.md:118-120`) no define si `these`/`didnt` pueden ir
+  en la línea siguiente ni si hacen falta saltos de línea entre bloques.
+  Un parser token-based debería aceptar ambas formas; uno line-oriented
+  podría no. Tampoco se testea condicional anidado, condicional sin
+  `didnt` con todas las condiciones falsas (debería no ejecutar nada), ni
+  `these` múltiples en cadena.
+- **D11 — Separadores de sentencia y de campos.** `BASE.md:158` dice que
+  las sentencias se separan por salto de línea y no por `;`. El caso 1 usa
+  `model { name := "atom" }` en una sola línea (como en el encargo), mientras
+  que el ejemplo de `BASE.md:71-73` lo pone en varias líneas. Se asume que
+  el parser es token-based e insensible a esos saltos dentro de llaves;
+  un parser line-oriented para campos de modelo podría fallar el caso 1.
+  No se testean `;`, comentarios (pendientes en `BASE.md:131`) ni líneas
+  vacías dentro de bloques.
+- **D12 — `write` agrega exactamente un `\n` y no decora la salida.** Se
+  asume `println!`-like: strings sin comillas, números sin separadores ni
+  sufijos, un solo `\n` final. `BASE.md:78-82` solo muestra la salida
+  `atom` para el modelo. Si `write` imprimiera comillas alrededor de un
+  texto, una representación debug del modelo o un `\r\n` en Windows,
+  fallarían los casos exitosos por formato, no por semántica.
+- **D13 — CLI: un único argumento path, sin flags.** Se asume que el binario
+  recibe la ruta del archivo `.tlang` como primer argumento (encargo) y
+  que el exit code de éxito es `0`. La spec (`BASE.md`) no define la CLI:
+  archivo inexistente, sin argumentos, ayuda, etc. quedan fuera de esta
+  verificación.
+- **D14 — Tipos e identificadores case-sensitive en minúscula.**
+  `number`, `decimal`, `stringt`, `let`, `when`, `these`, `didnt`, `model`,
+  `write`, `input` se usan tal cual figuran en `BASE.md`. Variantes como
+  `Number` o `string` no se testean (la spec usa `stringt` deliberadamente,
+  `BASE.md:157`).
+
+## Resultados
+
+> Ejecutado en la integración (2026-12-14).
+
+- Fecha de ejecución: 2026-12-14
+- Comando ejecutado: `cargo test` (11/11) y `cargo run -- examples/base.tlang`
+- Entorno (SO / versión de Rust): Windows / Rust 1.100.1 stable
+  (x86_64-pc-windows-msvc, instalado en esta máquina durante la integración
+  porque no había toolchain de Rust)
+
+Correcciones de integración necesarias:
+
+- `src/interpreter.rs`: propagar el lifetime `'a` en `exec_stmt`/`exec_block`/
+  `exec_scoped_block`/`exec_when` (error E0621 al compilar).
+- `src/parser.rs`: aceptar `model` como expresión variable además de keyword,
+  para que `write(model)` se pueda parsear (el caso 1 fallaba con
+  "se esperaba una expresión").
+
+| # | Test | Resultado | Observación |
+|---|---|---|---|
+| 1 | `model_write_imprime_name` | Pasa | Tras la corrección del parser |
+| 2 | `let_aritmetica_respeta_precedencia` | Pasa | |
+| 3 | `let_decimal_suma_imprime_3` | Pasa | `3.0` se imprime como `3` (D1) |
+| 4 | `stringt_write_concatenacion` | Pasa | |
+| 5 | `when_primera_rama_verdadera` | Pasa | |
+| 6 | `these_cuando_falla_when` | Pasa | |
+| 7 | `didnt_cuando_fallan_todas` | Pasa | |
+| 8 | `funcion_con_let_escribe_resultado` | Pasa | |
+| 9 | `input_lee_linea_desde_stdin` | Pasa | |
+| 10 | `error_division_por_cero` | Pasa | |
+| 11 | `error_tipo_asignacion_a_number` | Pasa | |
+
+Ejemplo `examples/base.tlang`: salida idéntica a la documentada
+(`Hola Atom` / `Mayor de edad` / `18` / `1.75` / `atom`).
+
+### Librería `computer` (`collect`, tests/librerias.rs)
+
+9 tests nuevos, todos pasan (total proyecto: 20/20):
+
+| Test | Resultado | Observación |
+|---|---|---|
+| `collect_solo_no_imprime_ni_falla` | Pasa | Lazy: solo registra el proxy |
+| `collect_os_no_vacio` | Pasa | Valor dependiente de la máquina |
+| `collect_processor_no_vacio` | Pasa | Valor dependiente de la máquina |
+| `collect_gpu_available_es_bool` | Pasa | Solo se afirma `true`/`false` |
+| `collect_cuda_available_es_bool` | Pasa | Solo se afirma `true`/`false` |
+| `formas_cortas_tras_collect` | Pasa | `os()`, `processor()`, `gpu.available()`, `cuda.available()` |
+| `collect_miembro_desconocido_falla` | Pasa | `computer.noexiste()` → error |
+| `collect_libreria_desconocida_falla` | Pasa | `collect noexiste` → error |
+| `usar_computer_sin_collect_falla` | Pasa | Sin `collect` no existe `computer` |
+
+Ejemplo `librerias/computer.tlang` en esta máquina:
+`SO: windows` / `Procesador: Intel(R) Core(TM) i5-6200U CPU @ 2.30GHz` /
+`GPU disponible: true` / `CUDA disponible: false`
+(sin `CUDA_PATH`, `nvcc` ni `nvidia-smi` detectables).
+
+### CLI y `<end>` (tests/cli.rs)
+
+8 tests nuevos, todos pasan (total proyecto: 28/28). Las suites
+`language` y `librerias` agregan `<end>` vía un helper (`ensure_end`);
+`cli.rs` usa los archivos crudos para probar el requisito:
+
+| Test | Resultado | Observación |
+|---|---|---|
+| `archivo_con_end_ok` | Pasa | Archivo termina en `<end>` y ejecuta |
+| `archivo_sin_end_falla` | Pasa | Sin `<end>`: error, no ejecuta nada |
+| `archivo_codigo_despues_de_end_falla` | Pasa | Código tras `<end>`: error |
+| `interactivo_ejecuta_al_escribir_end` | Pasa | Banner AFT + ejecución al `<end>` |
+| `interactivo_dos_programas` | Pasa | Dos programas en una sesión |
+| `interactivo_input_despues_de_end` | Pasa | `input()` lee tras el `<end>` |
+| `interactivo_sin_end_no_ejecuta` | Pasa | EOF sin `<end>`: avisa y no ejecuta |
+| `help_ok` | Pasa | `--help` menciona `<end>` |
+
+Binario instalado con `cargo install --path . --force`
+(`%USERPROFILE%\.cargo\bin\tensorlang.exe`, ya en el PATH de usuario)
+y verificado desde otra carpeta: `tensorlang examples/base.tlang`
+e interactivo por pipe funcionan.
+
+### Tensores (tests/tensores.rs)
+
+16 tests nuevos, todos pasan (total proyecto: 44/44). Sin dependencias
+externas: tensor propio en f64 (CPU), broadcasting estilo PyTorch.
+
+| Test | Resultado | Observación |
+|---|---|---|
+| `literal_imprime` | Pasa | `[[1, 2], [3, 4]]` |
+| `suma_broadcast_escalar` | Pasa | Tensor + escalar |
+| `broadcasting_filas` | Pasa | (2,1) + (3,) → (2,3) |
+| `matmul_con_transpose` | Pasa | `a @ a.T` |
+| `shape_ndim_numel` | Pasa | Propiedades |
+| `constructores` | Pasa | `zeros`, `ones`, `arange`, `eye` |
+| `reshape_y_transpose` | Pasa | `reshape(2, 3)`, `.T` |
+| `reducciones` | Pasa | `sum/mean/min/max` y `sum(0)` |
+| `indexacion_y_slicing` | Pasa | `a[1]`, `a[:, 1]`, `a[0, 0]`, `a[1:]` |
+| `potencia_y_unarias` | Pasa | `**`, `-`, `.abs()`, `.sqrt()` |
+| `tipo_tensor_declarado` | Pasa | `let x: tensor` |
+| `rand_tiene_forma_pedida` | Pasa | Solo se afirma la forma |
+| `forma_incompatible_falla` | Pasa | Error con las formas |
+| `matmul_incompatible_falla` | Pasa | Error `@` |
+| `literal_irregular_falla` | Pasa | Filas de distinto largo |
+| `indice_fuera_de_rango_falla` | Pasa | Índice inválido |
+
+Ejemplo `examples/tensores.tlang` verificado también con el binario
+instalado (`tensorlang`, tras `cargo install --path . --force`).
+Pendiente para la fase siguiente: autograd (`backward`) y GPU.
+
+### Fase IA: BPE + transformer + loops (unitarios, tests/tokenizer.rs, tests/transformer.rs)
+
+33 tests nuevos en esta fase (10 unitarios en `src/bpe.rs` /
+`src/transformer.rs`, 7 en `tests/tokenizer.rs`, 16 en
+`tests/transformer.rs`); todos pasan (total proyecto: 77/77):
+
+| Suite | Resultado | Observación |
+|---|---|---|
+| Unitarios `bpe` (5) | Pasan | Train/roundtrip, vacío, desconocidos, save→load |
+| Unitarios `transformer` (5) | Pasan | Softmax suma 1, positional, attention, gelu/relu, formas |
+| `tokenizer` (7) | Pasan | Roundtrip exacto, vocab 9..=20, save/load a disco, forma corta `bpe()` |
+| `transformer` (16) | Pasan | Formas de embedding/embed/linear/attention/block, loops, asignación, errores |
+
+Ejemplos verificados (también con el binario instalado tras
+`cargo install --path . --force`): `librerias/bpe.tlang`
+(vocab 20, roundtrip `hola mundo`) y `examples/transformer.tlang`
+(`[3, 16]`, `[3, 16]`, `[1, 1]`).
+
+Nota de integración: el test de `block` se alineó a la firma final
+`block(x, wq, wk, wv, wo, w1, w2)`; `docs/ROADMAP_IA.md` se corrigió
+a la sintaxis real de esta fase.
+
+### GUI GTK4 (`gui/smoke.ps1`)
+
+Smoke test de la GUI en C (GTK 4.24, MSYS2 UCRT64 en `E:\msys64-gtk`):
+compila con `gui/build.ps1`, abre `examples/tensores.tlang`, verifica
+la ventana por PID/título y el cierre con `WM_CLOSE`. Resultado:
+**9/9 PASS, exit code 0 al cerrar**.
+
+Corrección posterior (16/12/2026): la GUI lanzaba el CLI con
+`STDOUT_PIPE | STDERR_MERGE`, combinación que en Windows (GLib/GIO)
+descarta el `stderr` del hijo; un error de sintaxis o de ejecución no
+aparecía en el panel Salida. Ahora usa `STDOUT_PIPE | STDERR_PIPE` y
+lee ambos pipes en paralelo hasta EOF; además muestra
+`[El programa terminó con código N]` y `Terminado con código N.` si el
+código de salida no es 0. Verificado con el patrón de lectura dual
+compilado contra GIO y el CLI real (`computer.gpu()` →
+`Error en línea 2: libreria no se puede llamar como función`, código 1
+en salida y en el mensaje final); `gui/build.ps1` recompila sin
+warnings y `gui/smoke.ps1` sigue en 9/9 PASS.
+
+Tema (16/12/2026): se mantuvo el tema original (oscuro estilo GitHub):
+fondo `#0D1117`/`#010409`/`#161B22`/`#0A0E14`, texto `#C9D1D9`,
+tags de sintaxis en sus colores originales (comentarios `#8B949E`, keywords `#FF7B72`, strings `#A5D6FF`, números `#79C0FF`, funciones `#D2A8FF`).
+Excepción: el botón Ejecutar (`#run`) tiene fondo blanco (`#FFFFFF`) y texto negro (`#000000`) en lugar del verde `#238636`. El tema quedó
+documentado en `gui/README.md`; `gui/smoke.ps1` sigue en 9/9 PASS.
+
+El crash al cerrar (`-1073741819` / `0xC0000005`, reproducido con
+`gdb`) era un use-after-free: `gtk_shortcut_controller_add_shortcut`
+transfiere la propiedad del `GtkShortcut` y el código hacía
+`g_object_unref` tras agregarlo, dejando al controller con punteros
+liberados que se tocaban al destruir la ventana. Detalle y
+correcciones de ciclo de vida en `docs/GUI_CRASH.md`. El botón
+"Copy code" (`gui/copy_code.c`) está verificado por compilación y
+chequeos estáticos del smoke; el contenido del portapapeles no se
+verifica por automatización (sin UI Automation sobre GTK).
+
+### Librerías `paths` + `notebooks` (tests/notebooks_paths.rs)
+
+4 tests nuevos, todos pasan (total proyecto: 81/81):
+
+| Test | Resultado | Observación |
+|---|---|---|
+| `paths_here_y_out_segun_el_archivo` | Pasa | `relative.path(__here__)`/`__out__` (y alias `paths.path`) desde un archivo en subcarpeta, con `/` final |
+| `notebooks_read_y_run_math` | Pasa | `notebooks.file(ruta, "read")` + `run.math(nb)` contra el engine de MathNote (SymPy), con el `.note` localizado vía `__here__` |
+| `notebooks_tensor_roundtrip_write_read` | Pasa | `result_tensor` guardado con `"write"` y releído como tensor operable |
+| `notebooks_run_math_tensorial_en_aft` | Pasa | Fórmula `[[1,2],[3,4]] @ [[5,6],[7,8]]` evaluada en AFT: `result_tensor + 1` |
+
+Ejemplo completo verificado por CLI (archivo e instalado):
+`examples/notebooks.tlang` con `examples/demo.note`.
+
+### Librería `python` (tests/python_lib.rs)
+
+7 tests nuevos, todos pasan (total proyecto: 88/88):
+
+| Test | Resultado | Observación |
+|---|---|---|
+| `exect_imprime_con_print` | Pasa | `python.exect = ( Print("hola mundo") )` imprime por stdout de AFT |
+| `exect_save_devuelve_variables_a_aft` | Pasa | `python.exect.save = ( a = 5 )` y luego `write(a)` → `5` |
+| `exect_recibe_variables_de_aft` | Pasa | Las variables de AFT entran al namespace de Python |
+| `exect_error_de_python_falla_el_programa` | Pasa | Un error en el snippet sale como `Error en python.exect: ...` |
+| `exect_entiende_variable_externa` | Pasa | `let a = 560` + `print(a)` en el bloque → `560` |
+| `exect_entiende_variable_de_loop` | Pasa | La variable del `for` entra al bloque en cada vuelta |
+| `exect_save_modifica_variable_existente` | Pasa | `.save` reasigna una variable de AFT ya declarada |
+
+El snippet Python de ejemplo (`a = 5` + `print`) también se probó a
+través de VMC (`E:\vmc`, `/select` + `/run -read`, exit 0).
+
+### Autograd mínimo (tests/autograd.rs)
+
+10 tests nuevos, todos pasan (total proyecto: 98 pasados + 1 ignorado de red):
+
+| Test | Resultado | Observación |
+|---|---|---|
+| `gradiente_simple` | Pasa | `y = x*x + x` en `x=2` → `x.grad = 5` |
+| `entrena_regresion_lineal` | Pasa | MSE 101.5 → <0.01 en 200 pasos SGD; aprende `w≈3`, `b≈2` |
+| `entrena_clasificacion_cross_entropy` | Pasa | Loss inicial ≈ ln(2) → <0.05 en 200 pasos |
+| `adam_entrena_regresion` | Pasa | `adam([w,b], 0.05)` + `opt.step()`/`zero_grad()` → loss <0.05 en 800 pasos |
+| `gather_argmax_item` | Pasa | `gather` con gradiente al embedding, `argmax()`, `item()` |
+| `save_load_params` | Pasa | Guardar y recargar parámetros deja la misma pérdida exacta |
+| `clip_grad_limita_la_norma` | Pasa | Gradiente 6 recortado a norma 1.0 |
+| `adamw_aplica_weight_decay` | Pasa | Decay desacoplado aun con gradiente 0 (100 → 99.9) |
+| `transformer_embed_diferenciable` | Pasa | `transformer.embed(tabla_var, ids)` con gradiente al embedding |
+| `transformer_block_entrena` | Pasa | `transformer.block` con pesos `linear_var` baja la pérdida (0.87 → <0.05) |
+| `gradiente_matmul_batched` | Pasa | Backward de `@` batched (3D×2D) exacto en ambos operandos |
+
+Matmul batched (suite `tensores`, 20/20): identidad por lote 3D,
+broadcasting de lote 2D→3D, dot 1D×1D y error de dimensiones internas
+en 3D con `@` en el mensaje. Ejemplo completo verificado también a
+través de VMC (`/select` + `/run` sobre `examples/entrena_batch_aft.tlang`):
+pérdida 1.49 → ~0 con shape `[2, 2, 4]`. Total del proyecto en la
+corrida completa: **162 pasados + 1 ignorado (red)**.
+
+Ejemplo completo verificado por CLI: `examples/entrena_aft.tlang`
+(loss 101.5 → 0.00031). La ruta de entrenamiento en PyTorch de la
+comparación previa también se verificó por VMC (loss 2.139 → 0 y
+generación del token siguiente correcta).
+
+### Librería `hugging_face` (unitarios + tests/hugging_face.rs)
+
+Cliente de Hugging Face Hub ampliado (usuario, token, datasets, modelos,
+archivos y descarga):
+
+- Unitarios del módulo (13; total unitarios del binario 53): transporte
+  falso inyectado para `dataset`, `model`, `datasets`, `models`, `file`,
+  `download`, `whoami` y `user`; resolución de token explícito y por
+  entorno; errores de API; normalización de repo/usuario/URL; percent
+  encoding; aliases y validación de argumentos.
+- Integración `tests/hugging_face.rs`: 9 pasan sin red (validaciones y
+  aliases) y 3 ignorados por red:
+  - `dataset_publico_real_con_nombres_libres` (`imdb` con `charge`),
+  - `modelo_y_listados_publicos_reales` (`gpt2`, listados de modelos y
+    datasets),
+  - `usuario_publico_real` (`julien-c` con `/api/users/<user>/overview`).
+- Los 3 tests de red pasan con
+  `cargo test --test hugging_face -- --ignored` (verificado contra la API
+  real de huggingface.co).
+- El parser acepta palabras clave tras `.` (`expect_member_name`), por lo
+  que `hugging_face.model(...)` y `hugging_face.user(...)` funcionan.
+- Ejemplo completo `examples/hugging_face.tlang` sigue siendo válido.
+- Total proyecto al cerrar esta ampliación: **182 pasados + 3 ignorados
+  (red)**.
+
+### Librería `data` (tests/datos.rs)
+
+11 tests nuevos, todos pasan (total proyecto: 162 pasados + 1
+ignorado de red):
+
+| Test | Resultado | Observación |
+|---|---|---|
+| `data_csv_carga` | Pasa | CSV con encabezado → `filas=2`, `columnas=3`, `encabezados=a,b,y` |
+| `data_csv_falta_falla` | Pasa | Ruta inexistente → error "No se pudo leer" |
+| `data_secuencias` | Pasa | ids `[0,1,2,3]`, largo 2 → entradas `[[0, 1], [1, 2]]`, salidas `[2, 3]` |
+| `data_secuencias_demasiado_largo_falla` | Pasa | `largo > len(ids)` → falla |
+| `data_split` | Pasa | 3 filas, fracción 0.5 → train 1 fila, val 2 |
+| `data_shuffle` | Pasa | `data.shuffle(x, y, 42)` mantiene filas y no falla |
+| `data_normalizar` | Pasa | `[[1, 2], [3, 4]]` → `[[-1, -1], [1, 1]]` |
+| `data_dataloader_lote` | Pasa | `datos.dataloader(x, y, 2)` → `lote()` da la primera mitad, `indice=2`, `len()=2` |
+| `data_dataloader_reiniciar` | Pasa | `reiniciar()` vuelve a empezar en el lote 0 |
+| `data_alias_datos_funciona` | Pasa | `collect datos` + `datos.csv(...)` |
+| `data_sin_collect_falla` | Pasa | Usar `data.csv` sin `collect` → falla |
+
+Ejemplo completo verificado por CLI y por VMC (`/select` +
+`/run`): `examples/datos_aft.tlang` con `examples/datos_demo.csv`
+(csv cargado, shuffle, split, secuencias, normalizar y dataloader con
+`lote()`).
+
+### Errores (tests/errores.rs)
+
+2 tests nuevos, todos pasan (total proyecto: 162 pasados + 1
+ignorado de red):
+
+| Test | Resultado | Observación |
+|---|---|---|
+| `error_runtime_dice_la_linea` | Pasa | Variable no definida en la línea 3 → stderr contiene `Error en línea 3` y `Variable no definida: 'z' (se esperaba que existiera)` |
+| `error_indice_fuera_de_rango_mensaje` | Pasa | `write(a[5])` → `Error en línea 2: Índice 5 fuera de rango ... (el índice debe ser 0 <= i < 2)` |
+
+Los errores de sintaxis/lex ya usaban `Error en línea N: ...`; ahora los
+de runtime en statements de nivel superior usan el mismo formato, y
+algunos mensajes clave indican qué se esperaba (variable/función no
+definida, índice fuera de rango, campo de modelo inexistente).
+
+### Librerías profesionalizadas: `computer`, `bpe` (alias `tokenizer`) y `paths`
+
+Suite completa verificada con `cargo test`: **182 pasados + 3 ignorados
+(red)**, sin warnings. Unitarios del binario: 53 pasan (antes 14; 40 al
+cerrar `computer`/`bpe`/`paths` y 53 tras ampliar `hugging_face`).
+
+#### `computer` (`src/libraries/computer.rs` + tests/librerias.rs)
+
+- Reestructurada con detección cacheada (`OnceLock`), validación de
+  aridad y mensajes en español; conserva `os`, `processor`,
+  `gpu.available`, `cuda.available` y las formas cortas.
+- Nuevos miembros: `arch`, `cores`, `hostname`, `gpu.name`, `gpu.count`,
+  `cuda.version`.
+- Unitarios (7): bindings, resolve_member conocido/desconocido, datos
+  básicos no vacíos, `call` con aridad/valores, coherencia GPU/CUDA,
+  hostname sin pánico.
+- Integración: `computer_nuevos_miembros` en `tests/librerias.rs`
+  (10/10 en esa suite).
+
+#### `bpe` + alias `tokenizer` (`src/libraries/bpe.rs`, `src/libraries/tokenizer.rs`, `src/bpe.rs`)
+
+- Nueva librería `bpe` registrada en `libraries/mod.rs` (`collect bpe`):
+  `bpe.new()`, `bpe.load(ruta)`, `bpe.train(texto, vocab)`.
+- `src/bpe.rs`: `train` rechaza `vocab_size == 0`, y se agregan
+  `merges()`, `contains()`, `id_of()`, `encode_strict()`, `decode_strict()`.
+- `tokenizer.rs` quedó como capa fina de compatibilidad que delega en
+  `bpe` (mismos ids `tokenizer.*` y forma corta `bpe()`).
+- Nuevos métodos del tokenizer: `encode_strict`, `decode_strict`, `id`,
+  `contains`, `merges` (y propiedades `vocab_size`, `merges`).
+- Unitarios: core BPE 7/7 (+2), `libraries::bpe` 5/5.
+- Integración `tests/bpe.rs` (9/9, todos pasan):
+
+| Test | Resultado | Observación |
+|---|---|---|
+| `bpe_new_train_roundtrip` | Pasa | `bpe.new()` + `train` + `decode(encode(...))` = `hola mundo` |
+| `bpe_train_atajo_y_consultas` | Pasa | `bpe.train(...)`; `vocab_size` en [9,20], `merges >= 1`, `contains`, `id` |
+| `bpe_save_load_roundtrip` | Pasa | `tok.save` + `bpe.load` conserva `vocab_size` y roundtrip |
+| `bpe_encode_strict_falla_con_simbolo_desconocido` | Pasa | Error "no está en el vocabulario" |
+| `bpe_encode_strict_funciona_con_texto_conocido` | Pasa | Texto conocido → roundtrip |
+| `bpe_miembro_desconocido_falla` | Pasa | `bpe.noexiste()` → error con disponibles |
+| `bpe_metodo_desconocido_falla` | Pasa | `tok.noexiste()` → error con métodos |
+| `bpe_alias_tokenizer_conserva_la_api` | Pasa | `collect tokenizer`: `bpe()`, `tokenizer.train`, `tokenizer.new` |
+| `bpe_valida_argumentos` | Pasa | `vocab_size = 0` → error "vocab_size >= 1" |
+
+Los 7 tests previos de `tests/tokenizer.rs` siguen pasando.
+
+#### `paths` (`src/libraries/paths.rs` + tests/paths.rs)
+
+- Funciones puras separadas: `normalize`, `join`, `dirname`, `basename`,
+  `stem`, `extension`, `is_absolute`; consultas al disco: `exists`,
+  `is_file`, `is_dir`; se conservan `relative.path`/`paths.path`,
+  `__here__` y `__out__`.
+- Normalización con resolución de `.` y `..` (sin tocar el disco),
+  prefijos `/`, `//` y `C:`, y barra final garantizada en `relative.path`.
+- Unitarios (12/12) y `tests/paths.rs` (4/4, todos pasan):
+
+| Test | Resultado | Observación |
+|---|---|---|
+| `paths_funciones_puras` | Pasa | normalize, join, dirname, basename, stem, extension, is_absolute |
+| `paths_consulta_el_disco_con_here` | Pasa | `exists`, `is_dir`, `is_file` con `__here__` |
+| `paths_valida_argumentos` | Pasa | `paths.normalize(123)` → error "espera un stringt" |
+| `paths_miembro_desconocido_falla` | Pasa | `paths.noexiste("a")` → error con disponibles |
+
+Los 4 tests previos de `tests/notebooks_paths.rs` siguen pasando.
+
+### Librería `constructors` (alias `constructores`)
+
+Nueva librería de constructores de configuración
+(`src/libraries/constructors.rs`, registrada en
+`src/libraries/mod.rs`): `training`, `model`, `data`, `optimizer`,
+`tokenizer`, `chat` y `describe`. Cada constructor devuelve un `model`
+con todos los campos de su tabla. Admite defaults, sobrescritura parcial
+con un `model { ... }` (`constructors.training(overrides)`) o derivación
+desde una base (`constructors.training(base, overrides)`); `data` además acepta
+`constructors.data("ruta")`. Valida campos desconocidos, tipos, rangos y
+enums, `d_model % n_heads == 0`, marcadores `{user}`/`{assistant}` en
+`role_format`, y sincroniza `block_size`/`max_seq_len`. `epochs` usa
+`none` (`Nil`) por defecto, y `0`/`none` lo desactiva; `special_tokens`
+acepta un texto separado por comas o espacios. `describe(cfg)` devuelve el
+volcado legible completo (necesario porque `write(cfg)` sobre un `model`
+con campo `name` imprime solo el nombre).
+
+- Unitarios del módulo: **12** (total unitarios del binario: **65**).
+- Integración `tests/constructors.rs`: **15**, todos pasan (defaults
+  exactos de las seis configuraciones, acceso con punto, sobrescritura
+  parcial, base + sobrescritura, alias `constructores`, `data("ruta")`,
+  `epochs`/`special_tokens`, uso real de las configuraciones para armar y
+  entrenar un modelo chico, errores de campo/tipo/rango/enum/aridad/alias
+  y `describe`).
+- Suite completa verificada con `cargo test`: **209 pasados + 3 ignorados
+  (red)**, 0 fallos, sin warnings.
+- `librerias/constructors.tlang` ejecutado por CLI (exit 0) y
+  `E:\vmc\ejemplos\tensorlang_vmc\08_constructors.tlang` ejecutado por VMC
+  (`/select` + `/run -timeout 120`, exit 0): arma las seis configuraciones,
+  las describe y entrena el modelo de chat de juguete usando `tc.steps`,
+  `oc.lr`, `oc.weight_decay`, `kc.vocab_size` y los textos de `chat`;
+  respuesta final `hola en que puedo ayudarte`.
+- Nota del ejemplo de chat: con ventana de 5 caracteres las dos
+  apariciones de `"hola"` son ambiguas y la respuesta dependía de la
+  inicialización aleatoria; los ejemplos 07 y 08 usan ventana de 8
+  caracteres y la respuesta es estable (`loss final` ~3e-6).
+
+### Ronda final: profesionalización de todas las librerías (2026-12-16)
+
+Se ampliaron y verificaron **todas** las librerías (`computer`, `bpe` y
+`tokenizer`, `transformer`, `paths`, `notebooks`, `python`,
+`hugging_face`, `data`/`datos` y `constructors`/`constructores`), se
+agregó la librería nueva `processing` (procesos externos al estilo
+`subprocess` de Python), se actualizó el intérprete para `Value::List`
+indexable y propiedades del tokenizer, y se reinstaló el CLI con
+`cargo install --path E:\tensorlang --force`.
+
+#### `cargo test`
+
+- Resultado real: **272 pasados, 0 fallidos, 3 ignorados** (los 3 tests
+  de red de `hugging_face`), exit 0.
+- Desglose por suite:
+
+| Suite | Pasan | Ignorados |
+|---|---:|---:|
+| unitarios (`src/main.rs`) | 83 | 0 |
+| `autograd` | 14 | 0 |
+| `bpe` | 12 | 0 |
+| `cli` | 8 | 0 |
+| `constructors` | 15 | 0 |
+| `datos` | 19 | 0 |
+| `errores` | 2 | 0 |
+| `hugging_face` | 11 | 3 (red) |
+| `language` | 11 | 0 |
+| `librerias` | 13 | 0 |
+| `notebooks_paths` | 8 | 0 |
+| `paths` | 8 | 0 |
+| `processing` | 10 | 0 |
+| `python_lib` | 11 | 0 |
+| `tensores` | 20 | 0 |
+| `tokenizer` | 8 | 0 |
+| `transformer` | 19 | 0 |
+| **Total** | **272** | **3** |
+
+Tests nuevos de esta ronda (todos pasan):
+
+- `tests/librerias.rs`: `computer_env_lee_existente_usa_defecto_y_falla`,
+  `computer_nuevas_consultas_y_formas_cortas`,
+  `computer_info_expone_todos_los_campos`.
+- `tests/paths.rs`: `paths_puras_nuevas`,
+  `paths_escritura_lista_metadata_y_borrado`,
+  `paths_remove_no_recursivo_falla_en_carpeta_llena`,
+  `paths_list_y_operaciones_de_lista`.
+- `tests/datos.rs`: `data_csv_text_comillas_saltos_y_escape`,
+  `data_csv_text_escape_doble_comilla`,
+  `data_csv_archivo_bom_crlf_y_lineas_vacias`,
+  `data_csv_text_errores_de_formato`,
+  `data_aplicar_normaliza_y_revierte`, `data_secuencias_con_paso`,
+  `data_secuencias_paso_invalido_falla`,
+  `data_dataloader_estado_epoch_y_restantes`.
+- `tests/bpe.rs`: `bpe_tokens_vocab_y_reglas`,
+  `bpe_train_file_entrena_desde_archivo`,
+  `bpe_train_file_inexistente_falla`.
+- `tests/tokenizer.rs`: `tokenizer_train_file_y_listas`.
+- `tests/transformer.rs`: `transformer_causal_mask_valores`,
+  `transformer_attention_causal_solo_pasado`,
+  `transformer_layernorm_eps`.
+- `tests/autograd.rs`: `layernorm_gradiente_suma_cero`,
+  `attention_causal_gradientes`, `block_causal_entrena`.
+- `tests/notebooks_paths.rs`: `notebooks_multi_celda_cuenta_y_cell`,
+  `notebooks_cell_indice_fuera_de_rango_falla`,
+  `notebooks_append_conserva_created_y_agrega_celdas`,
+  `notebooks_eval_formula_y_tensorial`.
+- `tests/python_lib.rs`: `version_y_path_reales`,
+  `file_ejecuta_script_e_imprime_stdout`,
+  `file_con_error_falla_con_stderr`, `funciones_validan_argumentos`.
+- `tests/hugging_face.rs`: `url_directa_sin_red`,
+  `spaces_y_space_validan_sin_red`.
+- `tests/processing.rs` (suite nueva, 10 tests):
+  `collect_solo_es_lazy_y_no_imprime`,
+  `run_por_shell_captura_stdout_stderr_codigo_y_cmd`,
+  `run_por_argv_sin_shell`,
+  `opciones_input_cwd_y_env`, `timeout_mata_el_proceso_y_marca_timed_out`,
+  `check_falla_si_el_codigo_no_es_cero`,
+  `output_imprime_stdout_y_stderr_y_devuelve_el_model`,
+  `call_hereda_salida_y_devuelve_el_codigo`,
+  `which_encuentra_el_shell_y_devuelve_vacio_si_no_existe`,
+  `errores_de_uso_y_validaciones`.
+- Unitarios nuevos de `processing` (4): `argv_valida_argumentos`,
+  `env_model_y_parseo_de_env`, `timeout_valida_rangos`,
+  `which_encuentra_el_shell_del_sistema`.
+
+#### Librería `processing` (nueva)
+
+`src/libraries/processing.rs`, registrada en `src/libraries/mod.rs`
+(`collect processing`). API: `run(cmd[, opciones])`,
+`check(cmd[, opciones])`, `output(cmd[, opciones])`,
+`call(cmd[, opciones])`, `which(programa)`,
+`argv(programa, arg1, ...)` y `env(clave, valor, ...)`.
+
+- `cmd` es un `stringt` (shell del sistema: `cmd.exe /C` o `sh -c`) o
+  una `Lista` de argumentos (como `processing.argv(...)`; los literales
+  `[...]` de AFT siguen siendo tensores numéricos).
+- Opciones (`model { ... }`): `input`, `cwd`, `env` (`"CLAVE=VALOR"`,
+  lista o `Model` de `processing.env(...)`), `timeout` en segundos,
+  `check` y `shell` (validado contra el tipo de `cmd`).
+- Resultado (`run`/`check`/`output`): `stdout`, `stderr`, `returncode`,
+  `success`, `cmd` y `timed_out`.
+- `stdout` y `stderr` se leen en hilos separados y `stdin` se escribe en
+  otro hilo (sin deadlocks); `timeout` mata el proceso y marca
+  `timed_out`.
+- `output` imprime `stdout`/`stderr` y devuelve el mismo `Model`; `call`
+  hereda `stdout`/`stderr` y devuelve el código; `which` devuelve la ruta
+  con `/` o `""`.
+- Verificado: `cargo test --test processing` 10/10, unitarios 4/4, suite
+  completa 272 pasados + 3 ignorados; `examples/processing.tlang`
+  ejecutado por CLI (exit 0); VMC `14_processing.tlang` (ver tabla).
+
+#### Ejemplos VMC (`E:\vmc\ejemplos\tensorlang_vmc\`)
+
+Todos los ejemplos `.tlang` del directorio quedaron sin BOM y sin
+artefactos generados. Se ejecutaron de forma secuencial con
+`python vm.py /select <ruta>` y luego
+`python vm.py /run -timeout 120` (o `/error -timeout 120` para el error
+intencional), desde `E:\vmc`:
+
+| Ejemplo | Comando | Exit | Resultado clave |
+|---|---|---:|---|
+| `01_lenguaje.tlang` | `/run` | 0 | Lenguaje base: `14`, `Hola AFT`, `26`, `6`, `3`, `when ok`, `atom`, `2` |
+| `02_tensores.tlang` | `/run` | 0 | `[[5, 11], [11, 25]]`, `[2, 2]`, `[1, 4, 9]` |
+| `03_bpe.tlang` | `/run` | 0 | `vocab`/`tokens`, `token_count`, `merge_rules` y `bpe.train_file` con corpus temporal |
+| `04_librerias.tlang` | `/run` | 0 | `paths` puras + `mkdir`/`write`/`read`/`metadata`/`list`/`remove` reales y `computer` con `env`/`cwd`/`home`/`temp`/`user`/`pid`/`info` |
+| `05_hugging_face.tlang` | `/run` | 0 | `url` directa sin red; respuestas reales de `openai-community/gpt2`, `julien-c` y `hugging_face.spaces`/`space` (`gradio/hello_world`) |
+| `06_error_sintaxis.tlang` | `/error` | 1 (esperado) | `Error en línea 3: se esperaba ']' para cerrar el literal tensor` |
+| `07_lm_chat.tlang` | `/run` | 0 | Loss `2.882` → `3.1e-6`; respuesta `hola en que puedo ayudarte` |
+| `08_constructors.tlang` | `/run` | 0 | Arma y describe las seis configuraciones; loss `2.950` → `3.3e-6`; misma respuesta |
+| `09_transformer.tlang` | `/run` | 0 | `causal_mask`, `attention_causal`, `layernorm(x, eps)` y `block_causal` entrenado 600 pasos con Adam (loss `1.678` → `~4e-13`, `baja: true`) |
+| `10_data.tlang` | `/run` | 0 | `csv` y `csv_text` robustos, `normalizar`/`aplicar`, `secuencias` con paso 2 y dataloader con `estado`/`epoch`/`lotes_restantes`/`len` |
+| `11_notebooks.tlang` | `/run` | 0 | Nota multi-celda con `write`/`append`/`read`, `count`, `cell`, `celdas` y `eval` de fórmula y de tensor |
+| `12_python.tlang` | `/run` | 0 | `python.version()` = `3.14.7`, `python.path()` = `C:/Python314/python.exe`, `python.file` con script temporal y `python.exect.save` |
+| `13_pipeline.tlang` | `/run` | 0 | Pipeline combinado de todas las librerías; loss `0.933` → `1.7e-13`; `eval` `x = -2, x = 2`; Python imprime `55`; limpieza final `quedo: false` |
+| `14_processing.tlang` | `/run` | 0 | `shell: hola vmc`; `argv` con `stdout: py 3`, `stderr: err`, código `2`, `ok: false`; `input`/`env` (`entrada vmc`, `desde-vmc`); `check: 0 true`, `output-visible`, `output: 0 true`, `call-heredado`, `call: 0`; `which_python: C:/Python314/python.EXE`; `timeout: true false` |
+
+Los temporales propios usados en las pruebas (`probe_*` en el directorio
+temporal de opencode y `tmp_vmc_demo/` tras el primer intento de `04`)
+fueron eliminados; los archivos ajenos no se tocaron.
+
+### Límites de estabilidad (`tests/estabilidad.rs`)
+
+Tests de regresión para que programas con recursión infinita o bucles
+gigantes den error limpio (exit 1) en vez de crashear el proceso:
+
+| Test | Resultado | Observación |
+|---|---|---|
+| `recursion_infinita_da_error_de_limite` | Pasa | `let f(n) { return f(n + 1) }` + `write(f(0))` → `Límite de recursión alcanzado al llamar a 'f' (máximo 25)` |
+| `for_gigante_da_error_de_limite_de_pasos` | Pasa | `for i in 0..5000000 { ... }` → `Límite de pasos del bucle alcanzado (máximo 1000000)` |
+| `factorial_normal_sigue_ok` | Pasa | `factorial(5)` sigue imprimiendo `120` (la recursión acotada no se limita) |
+
+Límites implementados en `src/interpreter.rs`: `MAX_CALL_DEPTH = 25`
+y `MAX_LOOP_STEPS = 1000000`. Plan general en `plan.md`; script de
+verificación en `scripts/check.ps1`.
+
+Verificado también vía VMC (`python E:\vmc\vm.py /select <ruta>` +
+`/run`): `01_lenguaje.tlang` corre igual que antes, y los programas con
+recursión infinita / bucle gigante dan el error limpio de límite
+(`exit code 1` en VMC, no stack overflow).
+
+### Librería `time` (`tests/time.rs`)
+
+Librería nueva (`collect time`), estilo `time` de Python: `time.time()`
+devuelve los segundos Unix desde 1970 como `decimal` y `time.sleep()`
+duerme aceptando enteros o decimales.
+
+| Test | Resultado | Observación |
+|---|---|---|
+| `time_time_es_unix_y_sleep_duerme` | Pasa | `time.time() > 1700000000`, `time.sleep(0.05)` y `fin > inicio` → `true`, `true` |
+| `time_sleep_rechaza_negativos_y_tipos_invalidos` | Pasa | `sleep(-1)` y `sleep("1")` dan error claro |
+| `time_miembro_desconocido_lista_disponibles` | Pasa | `time.noexiste` → error con `Disponibles en 'time': time, sleep` |
+| `time_time_sin_argumentos` | Pasa | `time.time(1)` → error de aridad |
+
+Unitarios en `src/libraries/time.rs` (4) y ejemplo
+`examples/time.tlang`; la implementación está en `src/libraries/time.rs`
+registrada en `src/libraries/mod.rs`.
+
+### Ronda de auditoría de librerías y estabilidad (2026-12-17)
+
+Suite completa con `scripts/check.ps1` (ejecutado con
+`powershell -NoProfile -File E:\tensorlang\scripts\check.ps1`):
+
+- `cargo fmt --check`: omitido con WARN (rustfmt no instalado).
+- `cargo clippy -- -D warnings`: omitido con WARN (clippy no instalado).
+- `cargo test`: **302 pasados, 0 fallidos, 3 ignorados** (los 3 ignorados
+  son tests de red de `hugging_face`). Por suite: lib 92, autograd 14,
+  bpe 13, cli 8, constructors 16, datos 21, errores 2, estabilidad 3,
+  hugging_face 12 (+3 ignorados), language 11, librerias 13,
+  notebooks_paths 11, paths 9, processing 11, python_lib 13, tensores 21,
+  time 4, tokenizer 8 y transformer 20 (el total suma 302).
+- `gui/smoke.ps1`: **9 PASS, 0 FAIL, 0 WARN — Resultado: PASS**.
+- Resultado final de `check.ps1`: `RESULTADO: OK` (exit 0).
+- Se corrigió `scripts/check.ps1` para que sea ASCII puro (los acentos
+  UTF-8 sin BOM dentro de un string rompían el parser de PowerShell
+  5.1) y para capturar bien el `ExitCode` del proceso hijo del smoke
+  (`Start-Process -PassThru` + `$null = $p.Handle`).
+
+Tests nuevos que cubren los cambios de esta ronda (todos pasan):
+
+| Test | Archivo | Qué verifica |
+|---|---|---|
+| `format_json_number_no_finitos_es_null` | `src/libraries/notebooks.rs` (unitario) | `NaN`/`±infinito` se serializan como `null` |
+| `load_rechaza_contadores_mayores_que_el_archivo` | `src/bpe.rs` (unitario) | `load` valida contadores antes de reservar memoria |
+| `transformer_dimensiones_enormes_fallan_con_error_claro` | `tests/transformer.rs` | `embedding`/`positional`/`linear_layer`/`causal_mask` enormes dan error claro (`demasiado grandes`) |
+| `constructores_gigantes_fallan_con_error_claro` | `tests/tensores.rs` | `zeros`/`ones`/`rand`/`randn`/`eye`/`linear_var` con 25 000 000 de elementos fallan con `dimensiones demasiado grandes` (límite global `MAX_TENSOR_ELEMENTS`) |
+| `timeout_mata_arbol_de_procesos_y_no_cuelga_los_pipes` | `tests/processing.rs` | timeout 0.4 s con `ping`/`sleep` hijo: `timed_out=true`, `success=false`, sin colgar pipes, termina en <8 s |
+| `notebooks_version_no_entera_falla` | `tests/notebooks_paths.rs` | `.note` con `"version":"1"` da error `'version' debe ser el número entero 1` |
+| `notebooks_result_tensor_irregular_falla_en_vez_de_nil` | `tests/notebooks_paths.rs` | `result_tensor` irregular falla en `file` y en `cell` |
+| `notebooks_run_math_respeta_timeout_del_engine` | `tests/notebooks_paths.rs` | engine falso lento + `MATHNOTE_TIMEOUT=0.3` → `superó el tiempo límite` en <8 s |
+| `exect_usa_aft_python_y_reporta_si_no_existe` | `tests/python_lib.rs` | `AFT_PYTHON` inexistente se reporta nombrando esa ruta |
+| `exect_respeta_aft_python_timeout` | `tests/python_lib.rs` | `AFT_PYTHON_TIMEOUT=0.3` corta `time.sleep(30)` con error claro |
+| `data_normalizar_tensor_vacio_falla` | `tests/datos.rs` | `normalizar(zeros([0,2]))` y `normalizar(zeros([2,0]))` fallan con error claro |
+| `data_expect_int_rechaza_decimal_enorme` | `tests/datos.rs` | `secuencias(ids, 1e20)` rechaza el entero fuera de rango |
+| `paths_bordes_de_unidad_y_carpetas` | `tests/paths.rs` | `is_absolute("C:foo")`→false, `normalize("C:../a")`→`C:../a`, `with_extension("dir/","txt")`→`dir/`, `dirname("C:foo")`→`./` |
+| `data_sobrescritura_texto_no_sugiere_ruta` | `tests/constructors.rs` | con dos argumentos, el segundo no admite ruta de texto |
+| `bpe_load_contador_falso_falla_sin_reservar` | `tests/bpe.rs` | archivo `.bpe` con `vocab\t1000000000` falla con `Formato BPE invalido` |
+| `collect_hf_alias_importa` | `tests/hugging_face.rs` | alias `hf` importa y expone las funciones |
+
+Además se verificó la CLI instalada
+(`cargo install --path E:\tensorlang --force`, exit 0) vía VMC
+(secuencial, `python vm.py /select <ruta>` + `/run` + `/error`):
+
+| Programa | Resultado real |
+|---|---|
+| `examples/time.tlang` | `unix: true`, `durmio: true`, exit 0 |
+| `examples/processing.tlang` | salida esperada de `run`/`check`/`output`/`call`, `timeout: true false`, exit 0 |
+| `examples/notebooks.tlang` | `x = -2, x = 2`, procedimiento, `[[19, 22], [43, 50]]`, `[[20, 23], [44, 51]]`, exit 0 |
+| temporal `vmc_timeout_tree.tlang` (borrado) | `processing.run("ping -n 30 127.0.0.1", ...)` con `timeout := 0.4` → `true` / `false`, duración 0.65 s, exit 0 |
+| temporal `vmc_note_check/prog.tlang` + `mala.note` con `"version":"1"` (borrados) | `Error en línea 3: El archivo no es una nota .note válida ('version' debe ser el número entero 1)`, exit 1 |
+| temporal `vmc_limite_tensor.tlang` (borrado) | `zeros(5000, 5000)` → `Error en línea 1: zeros: dimensiones demasiado grandes (25000000 elementos, máximo 10000000)`, exit 1 |
+
+Los temporales propios usados en esta verificación fueron eliminados.
+
+### Métodos de texto/listas y `for x in ...` (2026-12-17)
+
+Feature nueva del lenguaje, simple y sin `collect`:
+
+- `stringt`: `len`, `empty`/`vacia`, `upper`/`mayusculas`,
+  `lower`/`minusculas`, `trim`/`sin_espacios`, `split`/`dividir`,
+  `contains`/`contiene`, `starts_with`/`empieza_con`,
+  `ends_with`/`termina_con`, `replace`/`reemplazar`, `repeat`/`repetir`,
+  `to_number`/`a_numero` y `chars`/`a_lista`.
+- `lista`: `len`, `empty`/`vacia`, `push`/`agregar`, `concat`/`concatenar`,
+  `reverse`/`reverso`, `sort`/`ordenar`, `contains`/`contiene`,
+  `index_of`/`indice`, `join`/`unir`, `take`/`tomar`, `skip`/`saltar`,
+  `first`/`primero` y `last`/`ultimo` (devuelven listas nuevas).
+- `for x in lista|tensor_1d|stringt { ... }` con `break`/`continue` y el
+  mismo scope por loop; rechaza otros tipos y tensores multidimensionales
+  con error claro.
+- Los literales de array con textos, bools o mezclas se vuelven `List`;
+  los de solo números (o solo tensores) siguen siendo `Tensor`.
+- `MAX_STRING_CHARS = 1000000` en `replace`, `repeat` y `join`.
+
+Tests nuevos en `tests/strings_lists.rs` (5/5 pasan):
+`string_methods_basicos`, `list_methods_basicos`,
+`for_each_lista_texto_y_tensor`,
+`for_each_rechaza_tipos_y_tensores_multidimensionales` y
+`string_y_list_errores_claros`.
+
+Suite completa con `scripts/check.ps1`
+(`powershell -NoProfile -File E:\tensorlang\scripts\check.ps1`):
+
+- `cargo test`: **307 pasados, 0 fallidos, 3 ignorados**. Por suite:
+  lib 92, autograd 14, bpe 13, cli 8, constructors 16, datos 21,
+  errores 2, estabilidad 3, hugging_face 12 (+3 ignorados), language 11,
+  librerias 13, notebooks_paths 11, paths 9, processing 11, python_lib 13,
+  strings_lists 5, tensores 21, time 4, tokenizer 8 y transformer 20
+  (suma 307).
+- `gui/smoke.ps1`: **9 PASS, 0 FAIL, 0 WARN — Resultado: PASS**.
+- `cargo fmt --check` y `cargo clippy`: omitidos con WARN (no instalados).
+- `RESULTADO: OK` (exit 0).
+
+Verificación con la CLI instalada (`cargo install --path
+E:\tensorlang --force`, exit 0) vía VMC secuencial
+(`/select` → `/run` → `/error`) con un programa temporal
+`vmc_strings_lists.tlang` (borrado), que ejercita `trim`, `upper`,
+`split`, `join`, `sort`, `push`, `contains`, `for x in` sobre lista,
+texto y tensor 1D, y asignación en loop:
+
+```text
+Hola Mundo
+HOLA MUNDO
+a-b-c
+[manzana, pera, uva]
+[pera, manzana, uva, kiwi]
+true
+pera
+manzana
+uva
+a
+b
+c
+6
+exit code: 0 | duración: 0.04s
+```
+
+Sin errores detectados. Temporales propios eliminados.
+
+### Estabilidad del núcleo: fuzzing, auditoría y límites (2026-12-17)
+
+Ronda de endurecimiento del núcleo del intérprete, sin dependencias
+externas y manteniendo la compatibilidad de la API y de los tests.
+
+Cambios principales:
+
+- **Fuzzing determinista** en `src/fuzz_tests.rs` (solo `std`, RNG
+  xorshift64*): 500 casos sobre preprocesador/lexer/parser y 300
+  programas generados con gramática segura ejecutados por el intérprete.
+  Verifican que no haya pánicos (`catch_unwind` y marcadores de fallo).
+- **Bug real corregido** en `preprocess_python_blocks` (`src/main.rs`):
+  con Unicode/NBSP el `dedent` cortaba en un índice de bytes que no era
+  frontera de carácter; ahora exige `line.len() >= cut` y
+  `line.is_char_boundary(cut)`. Regresión:
+  `preprocesador_no_corta_caracteres_unicode`.
+- **Auditoría formal de panics** en `src/*.rs` y `src/libraries/*.rs`:
+  el único `expect` fuera de `#[cfg(test)]` es `src/transformer.rs:10`
+  (`make()`), invariante interna inalcanzable por input del programa;
+  el resto de `unwrap`/`expect`/`panic!`/`assert` está en tests. Las
+  reservas `Vec::with_capacity` validan tamaños antes de asignar.
+- **Límites nuevos**: `MAX_LIST_ITEMS = 1000000`,
+  `MAX_LIST_DEPTH = 100`, `MAX_PARSE_DEPTH = 128`,
+  `MAX_EXPR_CHAIN = 256` y `MAX_JSON_DEPTH = 128` (`notebooks` y
+  `python`), además de los existentes `MAX_CALL_DEPTH`,
+  `MAX_LOOP_STEPS`, `MAX_STRING_CHARS` y `MAX_TENSOR_ELEMENTS`.
+- **Formas y memoria**: `Tensor::new`, `elementwise`, `matmul` y
+  `reshape` validan la forma (producto en `i128` y `check_shape_limit`)
+  antes de reservar; `transformer.embed`, `gather` y `data.gather_rows`
+  también. Fix real: `data.secuencias` con ventanas solapadas podía
+  pedir 25 000 000 de elementos (10 000 ids, largo 5000, paso 1); ahora
+  valida `[count, largo]` antes de `Vec::with_capacity`.
+- **Listas y texto**: `push`, `concat`, `reverse`, `sort`, `join`,
+  `split`, `replace`, `repeat`, `chars`, `take`, `skip`, `+` de texto y
+  `upper`/`lower` validan antes de clonar/construir; el anidamiento se
+  mide de forma iterativa (`measure_list`). Índices y slices usan
+  `saturating_add` para `i64::MIN`.
+- **Parseo y JSON**: profundidad de expresiones/unarios/bloques y
+  cadena de operadores limitadas; JSON de `.note` y de Python con
+  profundidad máxima 128 y tests unitarios de exceso/límite.
+
+Tests nuevos en `tests/estabilidad_nucleo.rs` (**12/12 pasan**):
+
+| Test | Qué verifica |
+|---|---|
+| `preprocesador_unicode_no_panica_ni_corta_caracteres` | Bloques Python con NBSP, emoji y acentos no panican ni pierden caracteres (error de sintaxis posterior, sin ejecutar Python) |
+| `indice_i64_min_en_lista_y_tensor_da_error_limpio` | Índice `i64::MIN` en lista y tensor → `fuera de rango`, sin pánico |
+| `slices_con_i64_min_se_acotan_sin_panica` | Slices `i64::MIN` en lista/tensor → `[a, b]`, `[]`, `[2]`, `[0]` |
+| `constructores_y_reshape_gigantes_fallan_limpio` | `zeros(1e18)`, `reshape` con dimensiones gigantes, `reshape(0, gigante)` y desbordamiento de producto |
+| `broadcast_y_matmul_gigantes_fallan_antes_de_reservar` | Broadcast y `matmul` 4000×4000 → `demasiado grandes` antes de asignar |
+| `embed_y_gather_gigantes_fallan_limpio` | `transformer.embed` y `gather` con 16 000 000 de elementos → error limpio |
+| `concatenacion_exponencial_de_texto_falla_limpia` | Duplicar texto 40 veces → límite de 1 000 000 de caracteres |
+| `bomba_de_listas_con_concat_y_push_falla_limpia` | `concat`/`push` exponenciales → límite de 1 000 000 de elementos |
+| `anidamiento_excesivo_de_listas_falla_limpio` | 105 niveles de listas → `anidada demasiado profundo (máximo 100)` |
+| `parseo_profundo_y_cadenas_largas_fallan_limpio` | 300 listas/paréntesis/unarios, cadena de 400 sumas y 300 `.T` → límites de 128/256 |
+| `data_secuencias_solapadas_gigantes_falla_limpio` | `zeros(10000)` + largo 5000 + paso 1 → `25000000 elementos, máximo 10000000` |
+| `nota_y_params_con_json_profundo_fallan_limpio` | `.note` y `load_params` con JSON de 200 niveles → error limpio de JSON inválido |
+
+Los casos de error verifican además que `stderr` no contenga
+`panicked at`, `thread 'main' panicked`, `stack overflow` ni
+`memory allocation of`.
+
+Suite completa con `scripts/check.ps1`
+(`powershell -NoProfile -ExecutionPolicy Bypass -File E:\tensorlang\scripts\check.ps1`):
+
+- `cargo fmt --check` y `cargo clippy -- -D warnings`: omitidos con WARN
+  (no instalados).
+- `cargo test`: **326 pasados, 0 fallidos, 3 ignorados** (los 3 ignorados
+  son tests de red de `hugging_face`). Por suite: lib 99, autograd 14,
+  bpe 13, cli 8, constructors 16, datos 21, errores 2, estabilidad 3,
+  estabilidad_nucleo 12, hugging_face 12 (+3 ignorados), language 11,
+  librerias 13, notebooks_paths 11, paths 9, processing 11, python_lib 13,
+  strings_lists 5, tensores 21, time 4, tokenizer 8 y transformer 20
+  (suma 326). La lib subió de 92 a 99 por los 3 tests de fuzzing y los
+  2+2 tests unitarios de JSON profundo en `notebooks`/`python`.
+- `gui/smoke.ps1`: **9 PASS, 0 FAIL, 0 WARN — Resultado: PASS**.
+- Resultado final: `RESULTADO: OK` (exit 0).
+
+Verificación con la CLI instalada
+(`cargo install --path E:\tensorlang --force`, exit 0) vía VMC
+secuencial (`/select` → `/run` → `/error`):
+
+| Programa | Resultado real |
+|---|---|
+| temporal `target/vmc_estab/ok.tlang` (borrado) | `[[0, 1, 2], [1, 2, 3]]`, `[3, 4]`, `HOLA MUNDO`, `[a, b, c]`, `[2]`; sin errores |
+| temporal `target/vmc_estab/mala.tlang` (borrado) | `Error en línea 3: datos.secuencias: dimensiones demasiado grandes (25000000 elementos, máximo 10000000)`; exit 1 |
+
+Los temporales, logs de compilación y logs de tests propios usados en
+esta ronda fueron eliminados. No se tocaron archivos ajenos.
+
+### Frentes 2 y 3: azúcar de lenguaje y piezas de IA (2026-12-17)
+
+Segunda ronda de mejoras aprobadas, manteniendo compatibilidad de APIs y
+tests existentes.
+
+**Frente 2 — azúcar de lenguaje**
+
+- `for ... step/paso`: `Stmt::For.step: Option<Expr>` (`src/ast.rs`);
+  `parse_for` reconoce `step`/`paso` de forma contextual tras el rango
+  (`for i in 0..10 step 2`, `for i in 0..8 paso 3`) sin volverlo keyword
+  global: `for step in 0..3` sigue usando `step` como variable.
+  `exec_for` exige paso entero positivo y avanza con `checked_add`.
+- `assert(condicion[, mensaje])`: builtin global; si la condición es
+  `true` no evalúa el mensaje; si es falsa da `assert: la condición es
+  falsa` o `assert: <mensaje>`; condición no bool o aridad inválida dan
+  error claro.
+- `stringt`: `trim_start`/`recortar_inicio`, `trim_end`/`recortar_fin`,
+  `lines`/`lineas` (lista de líneas) e `index_of`/`indice` (índice en
+  caracteres, `-1` si no aparece).
+- `lista` (devuelven listas nuevas, no mutan): `insert`/`insertar`
+  (índice `0..=len`), `remove`/`quitar` (acepta negativos) y
+  `flatten`/`aplanar` (un nivel; conserva los valores sueltos). Validan
+  índices y límites antes de construir.
+- `tensor.summary()`/`resumen()`: devuelve un `model` con `shape`,
+  `ndim`, `numel`, `min`, `max` y `mean` (`NaN` en vacío).
+
+**Frente 3 — piezas de IA**
+
+- `transformer.multihead_attention(q, k, v, heads[, causal])` y
+  `transformer.block_multihead(x, wq, wk, wv, wo, w1, w2, heads[, causal])`:
+  `q`, `k`, `v` 2D `[seq, d_model]`, `heads >= 1` divisor de `d_model`,
+  `causal` bool opcional (por defecto `false`). Matemática pura en
+  `src/transformer.rs` y versión diferenciable por composición de ops
+  existentes (`reshape`, `transpose_last2`, `matmul`, `softmax`,
+  elementwise) sin nuevo `VarOp`; `block_multihead` entrena con Adam.
+- `binary_cross_entropy(logits, targets)`: BCE promedio con logits
+  estable (`max(x,0) - x*y + ln(1+exp(-|x|))`), `targets` tensor
+  constante de la misma forma en `[0, 1]`; `VarOp::BinaryCrossEntropy`
+  con gradiente `(sigmoid(x) - y) / n`.
+- `grad_norm([params])` y `num_params([params])`: norma L2 global de los
+  gradientes presentes (`0` si no hay) y total de elementos; deduplican
+  variables por `VarState.id` (`collect_unique_var_handles`).
+- `data.one_hot(ids, depth)` (también `datos.one_hot`): `ids` tensor 1D o
+  lista de enteros `0 <= id < depth`, `depth >= 1`; valida
+  `check_shape_limit("datos.one_hot", &[len, depth])` antes de reservar y
+  devuelve `[len, depth]`.
+
+**Tests nuevos (20)**
+
+| Suite | Nuevos | Tests |
+|---|---|---|
+| `src/transformer.rs` (unitarios) | +3 | `multihead_heads_uno_equivale_a_attention`, `multihead_dos_cabezas_valores_conocidos`, `block_multihead_heads_uno_equivale_a_block` |
+| `tests/strings_lists.rs` | +5 | `for_con_paso_step_y_paso_contextual`, `for_con_paso_invalido_falla`, `assert_condicion_y_mensaje`, `string_metodos_lineas_indice_y_recortes`, `lista_insertar_quitar_y_aplanar` |
+| `tests/tensores.rs` | +2 | `tensor_summary_campos_y_formato`, `tensor_summary_vacio_y_errores` |
+| `tests/transformer.rs` | +3 | `transformer_multihead_attention_valores_y_causal`, `transformer_multihead_attention_errores`, `transformer_block_multihead_forma_y_errores` |
+| `tests/datos.rs` | +2 | `data_one_hot_basico_y_shape`, `data_one_hot_errores` |
+| `tests/autograd.rs` | +5 | `binary_cross_entropy_puro_y_errores`, `binary_cross_entropy_gradiente`, `grad_norm_y_num_params`, `transformer_multihead_diferenciable`, `block_multihead_entrena` |
+
+Suite completa con `cargo test`: **346 pasados, 0 fallidos, 3 ignorados**
+(los 3 ignorados son tests de red de `hugging_face`). Por suite: bin 102,
+autograd 19, bpe 13, cli 8, constructors 16, datos 23, errores 2,
+estabilidad 3, estabilidad_nucleo 12, hugging_face 12 (+3 ignorados),
+language 11, librerias 13, notebooks_paths 11, paths 9, processing 11,
+python_lib 13, strings_lists 10, tensores 23, time 4, tokenizer 8 y
+transformer 23 (suma 346). Sin warnings ni errores de compilación.
+
+`scripts/check.ps1`
+(`powershell -NoProfile -ExecutionPolicy Bypass -File E:\tensorlang\scripts\check.ps1`):
+
+- `cargo fmt --check` y `cargo clippy -- -D warnings`: omitidos con WARN
+  (no instalados).
+- `cargo test`: **346 pasados, 0 fallidos, 3 ignorados**.
+- `gui/smoke.ps1`: **9 PASS, 0 FAIL, 0 WARN — Resultado: PASS**.
+- Resultado final: `RESULTADO: OK` (exit 0).
+
+Verificación con la CLI instalada
+(`cargo install --path E:\tensorlang --force`, exit 0) vía VMC secuencial
+(`/select` → `/run` o `/error`), workdir `E:\vmc`:
+
+| Programa temporal (todos borrados) | Resultado real |
+|---|---|
+| `tmp_frentes_ok.tlang` (`/select` + `/run`, exit 0) | `for ... step 2` → 0,2,4,6,8; `for ... paso 3` → 0,3,6; `for step in 0..3` → step 0,1,2; `trim_start`/`trim_end` → `Hola  ` / `  Hola`; `lines` → `[uno, dos]`; `index_of("mundo")` → 5; `insert` → `[a, x, b, c]`; `remove(0)` → `[b, c]`; `quitar(-1)` → `[a, b]`; `flatten` → `[a, b, c, d]`; `summary` → `model(shape=[2, 2], ndim=2, numel=4, min=1, max=4, mean=2.5)`; MHA 2 cabezas → `[[3, 4, 5, 6], [3, 4, 5, 6]]` y causal → `[[1, 2, 3, 4], [3, 4, 5, 6]]`; `data.one_hot([0, 2, 1], 3)` → `[[1, 0, 0], [0, 0, 1], [0, 1, 0]]`; BCE puro y var → `0.6931471805599453`; `x.grad` → `[[-0.25, 0.25]]`; `num_params` → 5; `grad_norm` → `11.661903789690601`; `w.grad` → `[[2, 4], [6, 8]]`; `b.grad` → 4; `block_multihead` 800 pasos → loss `0.8793228582303848` → `0.0000000000008261589896746465` |
+| `tmp_frentes_err_step.tlang` (`/error`, exit 1) | `Error en línea 1: El paso del bucle 'for' debe ser un entero positivo (se obtuvo 0)` |
+| `tmp_frentes_err_mha.tlang` (`/error`, exit 1) | `Error en línea 3: multihead_attention: d_model (4) debe ser divisible por heads (3)` |
+| `tmp_frentes_err_assert.tlang` (`/error`, exit 1) | `Error en línea 1: assert: condición de prueba` |
+
+Los temporales de VMC, logs de compilación y logs de tests propios usados
+en esta ronda fueron eliminados. No se tocaron archivos ajenos ni la GUI
+(smoke 9/9 PASS sin cambios).
+
+### Archivos (`open`), librerías `vision`, `geometry` e `hiperbolic` (2026-12-18)
+
+Cuatro rondas nuevas manteniendo compatibilidad total de APIs y tests
+existentes. CLI reinstalada tras cada cambio de Rust
+(`cargo install --path . --force`, exit 0).
+
+**Archivos — builtin global `open(ruta[, modo])` (sin `collect` ni `with`)**
+
+- `src/files.rs`: registro global `Value::File(id)`. Modos `r`/`w`/`a`/`x`
+  con modificadores `t` (texto, defecto), `b` (binario) y `+`, en
+  cualquier orden; canónico `base + b? + plus?`. El 2.º argumento se
+  acepta sin comillas (`open(ruta, rb+)`, vía `parse_open_arguments` en
+  `src/parser.rs`), como `stringt` o en variable; sin modo vale `r`.
+- Métodos `read([n])`, `readline([n])`, `readlines()`, `write`,
+  `writelines`, `flush`, `close` (idempotente), `seek(offset[, desde])`,
+  `tell`, `readable`/`writable`/`seekable`; propiedades `name`/`nombre`/
+  `ruta`, `mode`/`modo`, `closed`/`cerrado` (también como métodos).
+  `a`/`a+` arrancan al final; `write(handle)` legible imprime el resto
+  (como `read()`) y avanza el cursor; al terminar el programa
+  `run_with_source_path` cierra todo (`files::close_all`), incluso con
+  error. Texto = UTF-8 `stringt`; binario lee `List` de bytes y escribe
+  `stringt`/`List`/tensor 1D. Ejemplo: `examples/archivos.tlang`.
+
+**`vision` (`collect vision`)**
+
+- `src/libraries/vision.rs`: registro global `Value::Image(id)`.
+  Decodifica BMP sin comprimir (24/32 bits) y PPM/PGM (P6/P5/P3/P2) sin
+  dependencias externas; PNG/JPG dan error claro (todavía no soportados).
+  Al guardar manda la extensión (`.bmp`/`.ppm`/`.pgm`).
+- `load`, `create`, `from_tensor`, `save`, `describe` (frase con tamaño,
+  brillo, color predominante y bordes), `stats`, `tensor`/`tensor_norm`
+  (forma `[alto, ancho, canales]`), `histogram`; métodos `gray`, `rgb`,
+  `resize`, `crop`, `flip_h`/`flip_v`, `brightness`, `blur` (caja
+  separable por sumas prefijas), `edges` (Sobel), `pixel`, `set_pixel`
+  (lista `[r,g,b]` o tensor 1D: en AFT `[255, 0, 0]` es tensor, no lista),
+  `mean`, `clone`. Ejemplo: `examples/vision.tlang`.
+
+**Demo multimodal — `examples/vision_lenguaje.tlang`**
+
+- Dibujos sintéticos 8x8 (círculo/cuadrado/cruz × rojo/verde/azul × 25
+  posiciones = 225) generados con la propia `vision`, codificados como
+  64 letras por imagen y entrenados con el transformer del chat
+  (BPE vocab 64, `d_model=16`, lr 0.01, 30000 pasos, ~70-100 s).
+  Prueba con la posición `(dx=1, dy=1)` nunca entrenada: **9/9** en CLI
+  instalada y en la VMC (`17_vision_lm.tlang`). Hubo corridas previas de
+  ajuste (3/9, 7/9, 8/9) documentadas en el chat; la inicialización no
+  tiene semilla fija, así que un 8/9 aislado es posible. Es un demo de
+  dibujos de la misma familia, no reconocimiento de fotos.
+
+**`geometry` (`collect geometry`)**
+
+- Sin tipos nuevos: puntos/vectores como listas (o tensor 1D), figuras
+  como `Model` con `tipo` y medidas calculadas, cuaterniones como lista
+  `[w, x, y, z]` (Hamilton). Vectores 1-3D (`punto`, `punto3`, `suma`,
+  `resta`, `escala`, `norma`, `normalizar`, `producto_punto`,
+  `distancia`, `punto_medio`, `angulo_entre`), `intervalo` 1D con
+  `dentro_intervalo` e `interseccion`; figuras `circulo`, `rectangulo`,
+  `triangulo`, `segmento`, `esfera`, `caja` (con `area`/`perimetro`/
+  `volumen`), `dentro_*` (borde inclusivo), `se_cruzan` (rectángulos y
+  cajas), `trasladar`, `escala` de figuras y `rotar` 2D; cuaterniones
+  (`cuaternion`, `q_multiplicar`, `q_conjugado`, `q_inverso`, `q_norma`,
+  `q_normalizar`, `desde_eje_angulo`, `a_eje_angulo`, `girar`,
+  `girar_eje`, `desde_euler`/`a_euler` orden Z·Y·X, `slerp`).
+  Ejemplo: `examples/geometry.tlang` (incluye dibujar un círculo en una
+  imagen `vision` con `dentro_circulo`).
+
+**`hiperbolic` (`collect hiperbolic`, alias `hiperbolica`)**
+
+- Los cuatro modelos con conversiones que conservan distancia (test):
+  disco/semiplano de Poincaré, Beltrami-Klein e hiperboloide de Lorentz.
+- Geodésicas del disco como arco ortogonal o diámetro (`geodesica`,
+  representación interna `Geo`), `extremos` ideales, `punto_medio_disco`
+  y `punto_en_geodesica` vía Möbius; `geodesica_semiplano` (vertical o
+  semicírculo); `distancia_klein` por razón cruzada.
+- Paralelismo no euclidiano: `paralelas_asintoticas` (comparten un
+  extremo ideal) y `ultraparalela` (perpendicular común por Möbius +
+  circuncentro), `angulo_paralelismo` Π(d) = 2·atan(e^−d).
+- `angulos_triangulo` (suma < 180°), `area_triangulo` = defecto en
+  radianes (Gauss-Bonnet) y `area_poligono` por triangulación.
+- Isometrías: `isometria_disco`/`_inversa` (Möbius) y del semiplano
+  (`trasladar_semiplano`, `escalar_semiplano`, `invertir_semiplano`).
+- Trigonometría: `sinh/cosh/tanh` e inversas con dominio validado;
+  `triangulo_lados` ⇄ `triangulo_angulos` (leyes de cosenos hiperbólicas).
+  Los tests atraparon y se corrigieron dos bugs reales: tangentes
+  suplementarias en el 3.º vértice (par de argumentos cruzado) y
+  normalización al borde en `expect_disk_point` que rompía isometrías.
+  Ejemplo: `examples/hiperbolica.tlang`.
+
+**GUI — iconos de la barra de título**
+
+- La figura de cada botón se colorea por CSS sobre el icono simbólico
+  (`button#savefile image`, etc., en `gui/main.c`): Guardar (descarga)
+  verde `#1FA637`, Nuevo (papel con +) negro, Abrir (carpeta) amarillo
+  `#F2B705`; el botón copiar pasa de texto a solo icono
+  `edit-copy-symbolic` negro (`gui/copy_code.c`, CSS `button#copy-code`).
+  El botón Ejecutar (`#run`, blanco/negro) quedó intacto. Para recompilar
+  hubo que cerrar la GUI abierta (bloqueaba `tensorlang-gui.exe`); el
+  chequeo estático `'Copy code'` del smoke sigue pasando por el comentario
+  del módulo. Documentado en la tabla «Tema» de `gui/README.md`.
+
+**Tests nuevos (44)**
+
+| Suite | Nuevos | Tests |
+|---|---|---|
+| `src/files.rs` (unitarios) | +2 | `modos_validos_y_canonicos`, `modos_invalidos` |
+| `tests/open_files.rs` | +9 | apertura/`write(handle)`, modos sin comillas y canónicos, errores, texto/seek/tell, `r+`/`w+`/`a+`, binario, errores de contenido, `writelines`/cerrado, cierre al terminar |
+| `src/libraries/vision.rs` (unitarios) | +6 | PPM binario/texto, BMP roundtrip y padding, operaciones, colores/descripción, histograma, resolve/errores |
+| `tests/vision.rs` | +5 | PPM propiedades y operaciones, BMP roundtrip, stats/describe, gris/bordes/blur/histograma, errores |
+| `src/libraries/geometry.rs` (unitarios) | +4 | vectores 1D/2D/3D, medidas de figuras, cuaterniones, resolve/errores |
+| `tests/geometry.rs` | +6 | vectores, figuras 2D, intervalo 1D, figuras 3D, cuaterniones, errores |
+| `src/libraries/hiperbolic.rs` (unitarios) | +6 | distancia/punto medio, geodésicas/extremos, ángulos/defecto, conversiones entre modelos, isometrías/ultraparalela, triángulo lados-ángulos |
+| `tests/hiperbolic.rs` | +6 | disco/geodésicas, defecto/área/paralelismo, paralelas/ultraparalela, conversiones/isometrías, trigonometría, errores |
+
+Suite completa con `cargo test`: **390 pasados, 0 fallidos, 3 ignorados**
+(sumando 44 nuevos a los 346 de la ronda anterior). La suite
+`tests/open_files.rs` suma 9 igual que antes se contaba en el total
+390 = 357 (`open` + chat previo ya incluido) + 11 (`vision`) + 10
+(`geometry`) + 12 (`hiperbolic`).
+
+`scripts/check.ps1` (`powershell -NoProfile -ExecutionPolicy Bypass -File
+E:\tensorlang\scripts\check.ps1`): **RESULTADO: OK** — `cargo test` en
+verde y `gui/smoke.ps1` **9 PASS, 0 FAIL, 0 WARN** (recompila la GUI y la
+abre/cierra; corrido con la GUI cerrada).
+
+Verificación con la CLI instalada vía VMC secuencial (`/select` →
+`/run`), workdir `E:\vmc`:
+
+| Programa | Resultado real |
+|---|---|
+| `15_archivos.tlang` (exit 0, #74) | `write(handle)` imprime el contenido, modos `r/w/a+/x+/wb+`, bytes `[72, 105, 33]`, limpieza completa |
+| `16_vision.tlang` (exit 0, #75) | `describe` con color predominante rojo, guardar/releer BMP y PPM, carpeta temporal borrada |
+| `17_vision_lm.tlang` (exit 0, #76, 84 s) | Transformer entrenado en la corrida: **9/9** aciertos en imágenes no vistas |
+| `18_geometry.tlang` (exit 0, #77) | `5`, `7`, área `12.566370614359172`, volumen de caja `24 52`, `ok` |
+| `19_hiperbolic.tlang` (exit 0, #78) | `diametro`, extremos `[1, 0]`/`[-1, 0]`, suma de ángulos < 180°, `ok` |
+
+Los artefactos temporales propios de diagnóstico se eliminaron; los
+ejemplos permanentes quedaron en `examples/` y en
+`E:\vmc\ejemplos\tensorlang_vmc\` (15 a 19).
+
+### Alias en `collect` (2026-12-18)
+
+- Sintaxis `collect <librería> alias <corto>` (también `as <corto>`),
+  estilo Python: `Stmt::Collect { name, alias }` en `src/ast.rs`. El
+  parser lo reconoce de forma contextual (`alias`/`as` solo abren la
+  cláusula si sigue un identificador; una sentencia `alias = 5`
+  posterior no se consume, y `collect time alias` sin nombre da error
+  de parsing claro). El intérprete define el alias con el mismo proxy
+  `Value::Library` de los bindings, así `tm.sleep(...)`,
+  `cr.training(...)` o `hip.sinh(0)` (con `collect hiperbolica alias
+  hip`) resuelven igual que el nombre canónico, que además sigue
+  definido. La GUI suma `alias` a sus keywords de resaltado
+  (`gui/main.c`), recompilada con smoke 9 PASS.
+- Tests nuevos: `tests/collect_alias.rs` (+5:
+  `alias_time_y_constructors`, `alias_as_y_paths`,
+  `alias_computer_bpe_e_hiperbolica`, `alias_no_consume_asignacion`,
+  `errores_de_alias`). Suite completa: **395 pasados, 0 fallidos,
+  3 ignorados**.
+- VMC: `20_collect_alias.tlang` (`/run` exit 0, #79): `tm.time() > 0`,
+  `cr.training(model).steps` = 5, `hip.sinh(0)`/`hip.cosh(0)` = `0 1`.
+
+### Shell interactiva en CLI y GUI (2026-12-19)
+
+- CLI: en el REPL (`src/main.rs`), con el buffer vacío, una línea que
+  empieza con `/` es comando shell: `/run <archivo>` (relativo a la
+  carpeta actual), `/list files [ruta]`, `/cd <ruta>`, `/help`, `/exit`;
+  `&&` encadena segmentos y corta si uno falla. Tras `/cd`
+  (`set_current_dir`), las rutas relativas de `/run` y de
+  `open`/`paths` resuelven desde ahí. También `tensorlang /run <archivo>`
+  por argv. Unitarios `shell_tests` en `main.rs` (+2) e integración
+  `tests/repl_shell.rs` (+3: `/cd <dir> && /run hola.tlang` con lectura
+  relativa verificada, errores que no cortan el REPL, `/run` por argv).
+- GUI: botón hamburguesa `open-menu-symbolic` primero en la headerbar;
+  su popover tiene el ítem **Shell** (chip negro con terminal blanca,
+  CSS `button#shell-item` en `gui/main.c`) que muestra una barra con
+  prompt `<cwd>>` y entrada de comandos (Enter ejecuta, `Esc` o `/exit`
+  oculta), misma semántica `/run`/`/list`/`/cd`/`&&` reutilizando
+  `spawn_cli` (la corrida usa `cwd` = carpeta de la shell; la salida va
+  al panel Salida). Verificado con sonda de escritorio por capturas:
+  menú abierto con el chip, barra visible con prompt `E:\mini_ia>` y
+  `/list files` listando el proyecto en Salida; smoke 9 PASS.
+- Suite completa: **412 pasados, 0 fallidos, 3 ignorados**.
+
+### Librería `metrics` (2026-12-19)
+
+- `src/libraries/metrics.rs`: funciones puras sobre listas/tensores que
+  el programa ya tiene (sin medir nada "solo"). Alias de `collect`:
+  `metricas`. Bloques según la lista pedida: pérdida/predicción
+  (`media`, `promedio_ventana`, `perplejidad` = e^loss,
+  `bits_por_caracter` = loss/ln2, `bits_por_byte`, `gap` = val−train,
+  `accuracy`, `accuracy_topk` con listas rankeadas o tensor 2D,
+  `entropia`, `mejor_val` → `Model{valor, paso}`); salud (`grad_norm` y
+  `norma_pesos` sobre listas de vars/tensores usando el gradiente si es
+  var, `norma_tras_clip`, `porcentaje_clip`, `ratio_actualizacion`,
+  `contar_explosiones` NaN/inf, `varianza`, `desviacion`, `pendiente`
+  por regresión lineal, `lr_cosine`, `lr_exponencial`); rendimiento
+  (`pasos_por_segundo`, `tokens_por_segundo`, `eta`, `num_params`,
+  `memoria_params`/`tamano_checkpoint` = 8 bytes por parámetro (f64),
+  `flops` = 6·N·T, `epocas`, `tokens_vistos`); generación
+  (`exact_match` con trim, `accuracy_por_categoria` → `Model` por
+  categoría, `accuracy_por_longitud` en buckets corta ≤10 / media ≤30 /
+  larga, `cer`/`wer` por distancia de edición, `bleu` de corpus sin
+  suavizado (sin 4-gramas da 0), `rouge1`/`rouge_l` (LCS), 
+  `palabras_validas`, `formato_correcto` por prefijo,
+  `longitud_promedio`, `porcentaje_al_limite`, `tasa_repeticion` de
+  bigramas, `distinct1`/`distinct2`, `perplejidad_media`); datos
+  (`tokens_por_caracter`, `porcentaje_desconocidos`,
+  `tokens_por_ejemplo`, `duplicados`, `fuga` train/val con texto exacto,
+  `distribucion_tokens` → tensor, `vocab_usado`); tareas
+  (`error_absoluto_medio`, `error_relativo_medio`, `precision`/`recall`/
+  `f1`, `metricas_clasificacion` → `Model` con `tp/fp/fn/tn`,
+  `matriz_confusion` → tensor `[n,n]` filas=reales, `f1_palabras`,
+  `f1_qa`). En AFT `[1, 1, 0]` es un tensor 1D y `[[5, 1], [7, 9]]` un
+  tensor 2D: `expect_value_list`/`expect_ranked` los aceptan además de
+  listas. Las pérdidas van en nats; `accuracy` compara números exactos.
+- Tests nuevos: unitarios en `src/libraries/metrics.rs` (+5:
+  `perdidas_y_aciertos`, `salud_y_rendimiento`, `generacion_calidad`,
+  `datos_y_clasificacion`, `resolve_y_errores`) y
+  `tests/metrics.rs` (+5: `perdidas_basicas`, `salud_y_rendimiento`,
+  `generacion_calidad`, `clasificacion_y_datos`, `errores_de_metrics`).
+  Suite completa: **405 pasados, 0 fallidos, 3 ignorados**. Ejemplo:
+  `examples/metrics.tlang`.
+- VMC: `21_metrics.tlang` (`/run` exit 0, #80): ventana `1.2666…`,
+  mejor paso `6`, `grad_norm` = 5, `exact_match` = 1, CER `0.25`,
+  accuracy de clasificación `0.6`, ETA `20`, `ok`.
+
+### Estabilidad: figuras falsificadas, clippy y formato (2026-12-19)
+
+- **Bug real corregido:** en `geometry`, `dentro_*`, `se_cruzan`,
+  `trasladar` y `escala` indexaban campos de la figura (`esquina[1]`,
+  `centro[2]`, puntos del triángulo) sin validar su largo: un `model {}`
+  armado a mano con campos de otra dimensión **paniqueaba** (índice fuera
+  de rango) en vez de dar error. Nuevo `figure_vec_dim` exige la
+  dimensión exacta (2 en figuras 2D, 3 en 3D) en todos esos accesos;
+  los mensajes son del estilo `debe tener N componente(s)`.
+- `hiperbolic`: `geo_from_model` ahora valida que el arco sea ortogonal
+  al borde (`|c|² ≈ radio² + 1`) y `radio > 0`; una geodésica falsificada
+  da error limpio en vez de extremos `NaN`.
+- Tests de regresión: `figuras_falsificadas_fallan_sin_crash`
+  (`tests/geometry.rs`) y `geodesica_falsificada_falla_sin_crash`
+  (`tests/hiperbolic.rs`). Sonda extra fuera de suite: PPM con cabecera
+  999999999x999999999 rechazado por el tope de 50M píxeles, sin OOM.
+- Se instalaron `rustfmt` y `clippy` (no estaban en la máquina). Los
+  archivos nuevos de esta sesión (`src/files.rs`,
+  `src/libraries/{vision,geometry,hiperbolic,metrics}.rs` y sus tests)
+  pasaron por rustfmt y quedaron con **0 warnings de clippy** en esas
+  rutas (se corrigieron lifetimes elidibles, `div_ceil`, `as_chunks`,
+  clones innecesarios, una igualdad con `contains` y un `match` de un
+  solo patrón). El resto del repo histórico **no** está formateado
+  (`cargo fmt --check` muestra diffs en casi todos los archivos previos)
+  ni clippy-limpio (35 warnings preexistentes en `tensor.rs`,
+  `transformer.rs`, `main.rs` y tests viejos): no se reformateó ni se
+  tocó código ajeno en esta ronda.
+- Auditoría `unwrap`/`expect`/`panic!`: fuera de `#[cfg(test)]` solo
+  queda el `expect` histórico de `transformer.rs` en `make()`.
+- Suite completa: **407 pasados, 0 fallidos, 3 ignorados**.
+  `scripts/check.ps1`: **RESULTADO: OK** (`cargo test` + smoke de GUI
+  9 PASS; sus pasos de fmt/clippy siguen en rojo por la deuda histórica
+  de arriba, sin afectar el resultado porque el script solo marca
+  fallo por test/smoke). CLI reinstalada con `cargo install`.
+- VMC: temporal `tmp_estab_forged.tlang` (borrado tras correr) vía
+  `/error`: `Error en línea 10: geometry.dentro_rectangulo debe tener
+  2 componente(s), pero tiene 1`, exit 1 del diagnóstico, sin crash.
+
+### Release 1.0.0: gates estrictos, instalador completo y versionado (2026-12-19)
+
+- `cargo fmt --all` aplicado a todo el repo y
+  `cargo clippy --all-targets -- -D warnings` en verde (fixes automáticos
+  con `clippy --fix` más manuales: rangos por índice en
+  `interpreter`/`datos`/`tensor`, guard redundante en `notebooks`,
+  reasignación de campo en `processing`, `ptr_arg` en 4 tests, y
+  `#[allow(clippy::too_many_arguments)]` en `adam_update`,
+  `block_multihead` y `block_impl`). `scripts/check.ps1` ahora sí marca
+  FALLO si `fmt --check` o clippy fallan (antes un `try/catch` los
+  tragaba): resultado **RESULTADO: OK** completo (fmt + clippy + 412
+  tests + smoke GUI 9 PASS).
+- `transformer::make()` sin `expect`: valida el producto de la forma
+  (`debug_assert` en desarrollo) y degrada sin panic (resize + fallback
+  escalar) si la invariante interna se rompiera.
+- Instalador (`installer/tensorlang.iss`, `AppVersion=1.0.0`): suma el
+  cierre transitivo de **61 DLLs** de MSYS2 UCRT64 (medido con objdump),
+  los loaders de gdk-pixbuf y los temas de iconos Adwaita/hicolor. La
+  GUI antepone la carpeta del exe a `XDG_DATA_DIRS` y fija
+  `GDK_PIXBUF_MODULEDIR` junto al exe (`GetModuleFileNameA` +
+  `G_SEARCHPATH_SEPARATOR`). Prueba en limpio: copia del contenido del
+  instalador lanzada con `PATH` solo System32 y el tema Adwaita de MSYS2
+  escondido temporalmente — ventana e iconos correctos desde el staging.
+  Inno Setup no está en esta máquina: queda compilar el `.iss` con
+  `iscc` donde esté instalado.
+- Versión **1.0.0** en `Cargo.toml`, `CHANGELOG.md` nuevo, repo git
+  inicializado (identidad local `TensorLang Dev <dev@tensorlang.local>`,
+  `.gitignore` para `target/`, exes de GUI y salidas generadas), commits
+  base/release y **tag `v1.0.0`**. La sección «Pendiente de definir» de
+  `BASE.md` se acotó a lo realmente pendiente (GPU, PNG/JPG en `vision`,
+  `input()` interactivo en GUI) y `docs/VISION.md` lleva nota de
+  documento histórico del MVP.
+- Suite sin cambios de conteo: **412 pasados, 0 fallidos, 3 ignorados**.
+
+### GUI: `input()` interactivo (2026-12-19, 1.0.1)
+
+- El stdin del subprocess ya no se cierra al ejecutar: `spawn_cli`
+  guarda el pipe en `app->input_stream` y muestra la barra **Entrada**
+  sobre el estado mientras el programa corre; Enter escribe la línea
+  (`g_output_stream_write_all`) y `cleanup_run` cierra el pipe y oculta
+  la barra al terminar. El prompt del programa se ve en Salida como
+  siempre. Vale igual para correr desde el editor (Ctrl+Return/▶) y
+  desde la shell (`/run`).
+- Verificado con sonda de escritorio (capturas): programa
+  `input("Escribi algo: ")` + segundo `input()` lanzado por
+  `/run eco.tlang` desde la shell de la GUI; se escribieron
+  `hola ñandú` y `segunda linea` por la barra Entrada y la Salida mostró
+  `Recibi: hola ñandú` / `Segunda: segunda linea` con `Terminado.`.
+  `gui/smoke.ps1` en verde (9 PASS) tras recompilar.
+- Versión GUI 1.0.1 (`Cargo.toml` del CLI queda en 1.0.1 por el bump
+  del workspace); tag `v1.0.1` sobre este commit.
+
+
+

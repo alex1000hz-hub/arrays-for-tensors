@@ -1,0 +1,61 @@
+// Hiperbolic: geometria hiperbolica simple (curvatura -1).
+// Disco/semiplano de Poincare, Beltrami-Klein, hiperboloide, geodesicas,
+// paralelismo no euclidiano, defecto angular e isometrias de Mobius.
+// Uso:
+//   tensorlang examples/hiperbolica.tlang
+
+collect hiperbolic
+
+// --- Distancia: no es la regla euclidiana, se estira cerca del borde ---
+write(hiperbolic.distancia_disco([0, 0], [0.5, 0]))
+write(hiperbolic.distancia_disco([0.9, 0], [0.99, 0]))
+
+// --- Geodesicas (las "rectas") y sus extremos ideales ---
+let g = hiperbolic.geodesica([-0.5, 0], [0.5, 0])
+write(g.forma)
+write(hiperbolic.extremos(g))
+let arco = hiperbolic.geodesica([0.5, 0], [0, 0.5])
+write(arco.forma, arco.centro)
+write(hiperbolic.punto_medio_disco([0, 0], [0.5, 0]))
+
+// --- Paralelismo no euclidiano ---
+// Por un punto fuera de la recta pasan infinitas que no la cortan:
+// dos asintoticas comparten un extremo ideal con la recta...
+let par = hiperbolic.paralelas_asintoticas([0, 0.5], g)
+write(par.hacia_e1.hasta, par.hacia_e2.hasta)
+// ...y la ultraparalela es la perpendicular comun (separa en ambos sentidos).
+write(hiperbolic.extremos(hiperbolic.ultraparalela([0, 0.5], g)))
+
+// --- Angulos, defecto y area (Gauss-Bonnet) ---
+let t = hiperbolic.angulos_triangulo([0, 0], [0.5, 0], [0, 0.5])
+write(t.angulos, t.suma)
+write(hiperbolic.area_triangulo([0, 0], [0.5, 0], [0, 0.5]))
+write(hiperbolic.angulo_paralelismo(0), hiperbolic.angulo_paralelismo(1))
+
+// --- Todos los modelos miden lo mismo ---
+let p = [0.3, -0.2]
+let q = [0.5, 0.1]
+let d_disco = hiperbolic.distancia_disco(p, q)
+let wp = hiperbolic.disco_a_semiplano(p)
+let wq = hiperbolic.disco_a_semiplano(q)
+let d_semi = hiperbolic.distancia_semiplano(wp, wq)
+let d_klein = hiperbolic.distancia_klein(hiperbolic.disco_a_klein(p), hiperbolic.disco_a_klein(q))
+let d_lorentz = hiperbolic.distancia_hiperboloide(hiperbolic.disco_a_hiperboloide(p), hiperbolic.disco_a_hiperboloide(q))
+write(d_disco)
+assert(d_semi > d_disco - 0.001 && d_semi < d_disco + 0.001)
+assert(d_klein > d_disco - 0.001 && d_klein < d_disco + 0.001)
+assert(d_lorentz > d_disco - 0.001 && d_lorentz < d_disco + 0.001)
+write("los cuatro modelos coinciden")
+
+// --- Isometrias de Mobius conservan la distancia ---
+let movido = hiperbolic.isometria_disco([0.4, -0.1], 30, p)
+write(hiperbolic.distancia_disco(movido, hiperbolic.isometria_disco([0.4, -0.1], 30, q)) > d_disco - 0.001)
+
+// --- Trigonometria hiperbolica: lados <-> angulos ---
+write(hiperbolic.triangulo_lados(1, 1, 1))
+write(hiperbolic.triangulo_angulos(50, 50, 50).lados)
+write(hiperbolic.sinh(1), hiperbolic.cosh(1), hiperbolic.tanh(1))
+
+write("listo")
+
+<end>

@@ -1,0 +1,59 @@
+# Changelog
+
+## 1.0.0 — 2026-12-19
+
+Primera versión estable de TensorLang.
+
+### Lenguaje y CLI
+
+- Intérprete completo: `let`, funciones, `when`/`these`/`didnt`, `model { }`,
+  `collect` (proxy lazy), bucles `for`/`while` con `step`, `assert`,
+  <end> obligatorio, errores con línea y límites de estabilidad
+  (recursión, pasos de bucle, tamaños) con mensajes claros, sin panics.
+- REPL interactivo con comandos shell estilo VMC: `/run <archivo>`,
+  `/list files`, `/cd <ruta>`, `/help`, `/exit`, encadenables con `&&`.
+  Alias de librería estilo Python: `collect time alias tm`.
+- Archivos con `open(ruta[, modo])` estilo Python (sin `with`): modos
+  `r`/`w`/`a`/`x` con modificadores `t`/`b`/`+`, `write(handle)` que
+  vuelca el contenido restante, cierre automático al terminar.
+
+### Tensores, autograd y modelos
+
+- Tensores con broadcast/matmul/reducciones y operaciones diferenciables
+  (`var`, `backward`, Adam, clipping, BCE).
+- Transformer completo: atención simple y multi-cabeza, bloques causales,
+  embeddings, layernorm/gelu/softmax diferenciables.
+- Tokenizer BPE propio (`collect bpe`) y configuraciones con
+  `collect constructors`.
+
+### Librerías (`collect`)
+
+- `computer`, `time`, `paths`, `processing`, `notebooks`, `python`,
+  `hugging_face`, `data`/`datos`.
+- `vision`: imágenes BMP/PPM a tensor, operaciones y descripción simple
+  (PNG/JPG todavía no soportados).
+- `geometry`: vectores y figuras 1D/2D/3D, cuaterniones y rotaciones.
+- `hiperbolic`: geometría hiperbólica en los cuatro modelos clásicos,
+  geodésicas, defecto angular, paralelismo no euclidiano e isometrías.
+- `metrics`: pérdidas, perplejidad, salud del entrenamiento, rendimiento,
+  calidad de generación (exact match, CER/WER, BLEU/ROUGE, distinct),
+  datos/tokenizer y métricas de clasificación.
+
+### GUI e instalador
+
+- GUI GTK4 en C (editor con resaltado, salida en vivo, shell integrada en
+  el menú hamburguesa → **Shell**, botón de copiar por icono).
+- Instalador Inno Setup con CLI + GUI + runtime GTK completo
+  (61 DLLs de MSYS2 UCRT64, loaders y tema de iconos Adwaita),
+  verificado lanzando una copia limpia sin el PATH de MSYS2.
+
+### Calidad
+
+- 412 tests pasando (0 fallidos, 3 ignorados de red), `cargo fmt` limpio
+  y `clippy -D warnings` en verde; `scripts/check.ps1` como gate único
+  (formato + clippy + tests + smoke de la GUI).
+
+### Límites conocidos
+
+- Sin GPU; `vision` no lee PNG/JPG; `input()` dentro de la GUI lee EOF;
+  los ejemplos de entrenamiento reentrenan en cada corrida.

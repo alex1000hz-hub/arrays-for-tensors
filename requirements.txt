@@ -1,0 +1,24 @@
+TensorLang — requisitos para compilar desde el codigo fuente
+========================================================================
+Para quien prefiere compilar en vez de usar los .exe de Windows incluidos.
+
+[CLI — cualquier sistema]
+- Rust estable con cargo (https://rustup.rs). Sin dependencias externas:
+  `cargo build --release` no descarga nada de crates.io (build offline OK).
+- Ejecutable: target/release/tensorlang(.exe segun el sistema).
+- Probar: `cargo test`  |  verificacion completa (Windows): scripts/check.ps1
+
+[GUI — Linux]
+- Compilador C, make y GTK4 de desarrollo. En Debian/Ubuntu:
+    sudo apt install build-essential pkg-config libgtk-4-dev
+- Compilar:  make -C gui      (produce gui/tensorlang-gui.exe; en Linux es un ELF)
+- Ejecutar:  ./gui/tensorlang-gui.exe [archivo.tlang]
+
+[GUI — Windows]
+- MSYS2 (entorno UCRT64) con mingw-w64-ucrt-x86_64-gcc y
+  mingw-w64-ucrt-x86_64-gtk4.
+- Compilar:  powershell -File gui/build.ps1
+- Ejecutar:  powershell -File gui/run.ps1 [archivo.tlang]
+
+[Instalador — solo Windows, opcional]
+- Inno Setup (iscc.exe) para compilar installer/tensorlang.iss.

@@ -1,0 +1,684 @@
+use crate::tensor::{check_shape_limit, Tensor};
+use crate::value::Value;
+
+/// Librería `data` (alias `datos`): datos para entrenar, sin librerías
+/// externas. Todo devuelve Model con las piezas listas para el loop:
+///
+///   collect datos
+///   let ds = datos.csv("datos.csv")            // x, y, filas, columnas, encabezados
+///   let ds2 = datos.csv_text("x,y\n1,2\n3,4")  // igual, desde texto
+///   let norm = datos.normalizar(ds.x)          // x, media, desviacion
+///   let listo = datos.aplicar(otro_x, norm.media, norm.desviacion)
+///   let sec = datos.secuencias(ids, 4, 2)      // entradas, salidas (paso opcional)
+///   let oh = datos.one_hot(ids, 10)            // tensor [len(ids), 10] con 1s
+///   let loader = datos.dataloader(ds.x, ds.y, 32, true, 42)
+///   let lote = loader.lote()                   // Model {x, y, indice}
+///
+/// `csv`/`csv_text` aceptan comillas dobles, comas y saltos de línea
+/// dentro de comillas y `""` como comilla escapada. Asume primera fila
+/// de encabezado si no es numérica y última columna = objetivo (y).
+/// `dataloader` es con estado (lo crea el intérprete); el resto son
+/// funciones puras tensor -> tensor/Model.
+pub fn bindings() -> Vec<(String, Value)> {
+    vec![
+        ("data".to_string(), Value::Library("data".to_string())),
+        ("datos".to_string(), Value::Library("data".to_string())),
+    ]
+}
+
+fn canonical(path: &str) -> &str {
+    match path {
+        "datos" => "data",
+        other => other,
+    }
+}
+
+pub fn resolve_member(path: &str, member: &str) -> Result<Value, String> {
+    match (canonical(path), member) {
+        ("data", "csv") => Ok(Value::NativeFn("data.csv".to_string())),
+        ("data", "csv_text") => Ok(Value::NativeFn("data.csv_text".to_string())),
+        ("data", "shuffle") => Ok(Value::NativeFn("data.shuffle".to_string())),
+        ("data", "split") => Ok(Value::NativeFn("data.split".to_string())),
+        ("data", "secuencias") => Ok(Value::NativeFn("data.secuencias".to_string())),
+        ("data", "one_hot") => Ok(Value::NativeFn("data.one_hot".to_string())),
+        ("data", "normalizar") => Ok(Value::NativeFn("data.normalizar".to_string())),
+        ("data", "aplicar") => Ok(Value::NativeFn("data.aplicar".to_string())),
+        ("data", "dataloader") => Ok(Value::NativeFn("data.dataloader".to_string())),
+        _ => Err(format!(
+            "La librería '{}' no tiene '{}'. En 'data/datos': csv, csv_text, shuffle, split, secuencias, one_hot, normalizar, aplicar, dataloader",
+            path, member
+        )),
+    }
+}
+
+pub fn call(id: &str, args: &[Value]) -> Result<Value, String> {
+    match id {
+        "data.csv" => {
+            if args.len() != 1 {
+                return Err("datos.csv espera (ruta)".to_string());
+            }
+            let path = expect_string(&args[0], "La ruta de datos.csv")?;
+            load_csv(&path)
+        }
+        "data.csv_text" => {
+            if args.len() != 1 {
+                return Err("datos.csv_text espera (texto)".to_string());
+            }
+            let text = expect_string(&args[0], "El texto de datos.csv_text")?;
+            parse_csv_value(&text)
+        }
+        "data.shuffle" => {
+            if args.len() < 2 || args.len() > 3 {
+                return Err("datos.shuffle espera (x, y[, semilla])".to_string());
+            }
+            let x = expect_tensor(&args[0], "datos.shuffle: x")?;
+            let y = expect_tensor(&args[1], "datos.shuffle: y")?;
+            let seed = if args.len() == 3 {
+                expect_int(&args[2], "la semilla de datos.shuffle")?
+            } else {
+                42
+            };
+            shuffle_xy(&x, &y, seed)
+        }
+        "data.split" => {
+            if args.len() != 3 {
+                return Err("datos.split espera (x, y, fraccion_train)".to_string());
+            }
+            let x = expect_tensor(&args[0], "datos.split: x")?;
+            let y = expect_tensor(&args[1], "datos.split: y")?;
+            let fraction = match &args[2] {
+                Value::Number(number) => *number as f64,
+                Value::Decimal(dec) => *dec,
+                other => {
+                    return Err(format!(
+                        "datos.split: la fracción debe ser un número, pero se obtuvo {}",
+                        other.type_name()
+                    ))
+                }
+            };
+            split_xy(&x, &y, fraction)
+        }
+        "data.secuencias" => {
+            if args.len() < 2 || args.len() > 3 {
+                return Err("datos.secuencias espera (ids, largo[, paso])".to_string());
+            }
+            let ids = expect_tensor(&args[0], "datos.secuencias: ids")?;
+            let largo = expect_int(&args[1], "el largo de datos.secuencias")?;
+            let paso = if args.len() == 3 {
+                expect_int(&args[2], "el paso de datos.secuencias")?
+            } else {
+                1
+            };
+            secuencias(&ids, largo, paso)
+        }
+        "data.one_hot" => {
+            if args.len() != 2 {
+                return Err("datos.one_hot espera (ids, depth)".to_string());
+            }
+            let depth = expect_int(&args[1], "la profundidad de datos.one_hot")?;
+            if depth <= 0 {
+                return Err("datos.one_hot: depth debe ser >= 1".to_string());
+            }
+            let depth = depth as usize;
+            let ids: Vec<i64> = match &args[0] {
+                Value::Tensor(tensor) => {
+                    if tensor.ndim() != 1 {
+                        return Err(format!(
+                            "datos.one_hot espera ids 1D, pero la forma es {}",
+                            crate::tensor::format_shape(tensor.shape())
+                        ));
+                    }
+                    let mut ids = Vec::with_capacity(tensor.numel());
+                    for &value in tensor.data() {
+                        if !value.is_finite() || value.fract() != 0.0 {
+                            return Err(format!("datos.one_hot: id inválido {}", value));
+                        }
+                        if value < 0.0 {
+                            return Err(format!("datos.one_hot: id negativo {}", value as i64));
+                        }
+                        ids.push(value as i64);
+                    }
+                    ids
+                }
+                Value::List(items) => {
+                    let mut ids = Vec::with_capacity(items.len());
+                    for item in items {
+                        let id = expect_int(item, "un id de datos.one_hot")?;
+                        if id < 0 {
+                            return Err(format!("datos.one_hot: id negativo {}", id));
+                        }
+                        ids.push(id);
+                    }
+                    ids
+                }
+                other => {
+                    return Err(format!(
+                        "datos.one_hot espera ids como tensor 1D o lista, pero se obtuvo {}",
+                        other.type_name()
+                    ))
+                }
+            };
+            check_shape_limit("datos.one_hot", &[ids.len(), depth])?;
+            let mut data = vec![0.0; ids.len() * depth];
+            for (row, &id) in ids.iter().enumerate() {
+                if id as usize >= depth {
+                    return Err(format!(
+                        "datos.one_hot: id {} fuera de rango para depth {}",
+                        id, depth
+                    ));
+                }
+                data[row * depth + id as usize] = 1.0;
+            }
+            Ok(Value::Tensor(Tensor::new(data, vec![ids.len(), depth])?))
+        }
+        "data.normalizar" => {
+            if args.len() != 1 {
+                return Err("datos.normalizar espera (x)".to_string());
+            }
+            let x = expect_tensor(&args[0], "datos.normalizar: x")?;
+            normalizar(&x)
+        }
+        "data.aplicar" => {
+            if args.len() != 3 {
+                return Err(
+                    "datos.aplicar espera (x, media, desviacion)".to_string()
+                );
+            }
+            let x = expect_tensor(&args[0], "datos.aplicar: x")?;
+            let media = expect_stats_tensor(&args[1], "datos.aplicar: media")?;
+            let desviacion = expect_stats_tensor(&args[2], "datos.aplicar: desviacion")?;
+            Ok(Value::Tensor(aplicar(&x, &media, &desviacion)?))
+        }
+        "data.dataloader" => Err(
+            "datos.dataloader se crea desde el intérprete (una sola forma: datos.dataloader(x, y, tamano[, barajar[, semilla]]))"
+                .to_string(),
+        ),
+        _ => Err(format!(
+            "Función de librería no encontrada: '{}'. Disponibles: data.csv, data.csv_text, data.shuffle, data.split, data.secuencias, data.one_hot, data.normalizar, data.aplicar, data.dataloader",
+            id
+        )),
+    }
+}
+
+fn expect_string(value: &Value, what: &str) -> Result<String, String> {
+    match value {
+        Value::Str(text) => Ok(text.clone()),
+        other => Err(format!(
+            "{} debe ser un string, pero se obtuvo {}",
+            what,
+            other.type_name()
+        )),
+    }
+}
+
+fn expect_tensor(value: &Value, what: &str) -> Result<Tensor, String> {
+    match value {
+        Value::Tensor(tensor) => Ok(tensor.clone()),
+        other => Err(format!(
+            "{} debe ser un tensor, pero se obtuvo {}",
+            what,
+            other.type_name()
+        )),
+    }
+}
+
+fn expect_stats_tensor(value: &Value, what: &str) -> Result<Tensor, String> {
+    match value {
+        Value::Tensor(tensor) => Ok(tensor.clone()),
+        Value::Number(number) => Ok(Tensor::scalar(*number as f64)),
+        Value::Decimal(number) => Ok(Tensor::scalar(*number)),
+        other => Err(format!(
+            "{} debe ser un tensor o un número, pero se obtuvo {}",
+            what,
+            other.type_name()
+        )),
+    }
+}
+
+fn expect_int(value: &Value, what: &str) -> Result<i64, String> {
+    match value {
+        Value::Number(number) => Ok(*number),
+        Value::Decimal(dec)
+            if dec.is_finite()
+                && dec.fract() == 0.0
+                && *dec >= i64::MIN as f64
+                && *dec < 9_223_372_036_854_775_808.0 =>
+        {
+            Ok(*dec as i64)
+        }
+        Value::Decimal(dec) => Err(format!(
+            "{} debe ser un entero de 64 bits, pero se obtuvo {}",
+            what, dec
+        )),
+        other => Err(format!(
+            "{} debe ser un entero, pero se obtuvo {}",
+            what,
+            other.type_name()
+        )),
+    }
+}
+
+fn row_numel(tensor: &Tensor) -> usize {
+    tensor.shape()[1..].iter().product()
+}
+
+pub(crate) fn gather_rows(tensor: &Tensor, rows: &[usize]) -> Result<Tensor, String> {
+    if tensor.ndim() == 0 {
+        return Err("Se esperaba un tensor con filas (al menos 1D)".to_string());
+    }
+    let per_row = row_numel(tensor);
+    let mut shape = tensor.shape().to_vec();
+    shape[0] = rows.len();
+    check_shape_limit("datos", &shape)?;
+    let mut data = Vec::with_capacity(rows.len() * per_row);
+    for &row in rows {
+        if row >= tensor.shape()[0] {
+            return Err(format!(
+                "Fila {} fuera de rango (hay {} filas)",
+                row,
+                tensor.shape()[0]
+            ));
+        }
+        data.extend_from_slice(&tensor.data()[row * per_row..(row + 1) * per_row]);
+    }
+    Tensor::new(data, shape)
+}
+
+pub(crate) fn shuffled_indices(count: usize, seed: u64) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..count).collect();
+    if count <= 1 {
+        return order;
+    }
+    let mut state = if seed == 0 { 0x2545F4914F6CDD1D } else { seed };
+    let mut next_rand = move || {
+        // xorshift64*
+        state ^= state >> 12;
+        state ^= state << 25;
+        state ^= state >> 27;
+        state.wrapping_mul(0x2545F4914F6CDD1D)
+    };
+    for i in (1..count).rev() {
+        let j = (next_rand() % (i as u64 + 1)) as usize;
+        order.swap(i, j);
+    }
+    order
+}
+
+fn check_pair(x: &Tensor, y: &Tensor, func: &str) -> Result<usize, String> {
+    if x.ndim() == 0 || y.ndim() == 0 {
+        return Err(format!("{}: x e y deben tener filas (al menos 1D)", func));
+    }
+    if x.shape()[0] != y.shape()[0] {
+        return Err(format!(
+            "{}: x tiene {} filas pero y tiene {}",
+            func,
+            x.shape()[0],
+            y.shape()[0]
+        ));
+    }
+    Ok(x.shape()[0])
+}
+
+/// Parte un CSV en filas/celdas respetando comillas dobles, comas y
+/// saltos de línea dentro de comillas, y `""` como comilla escapada.
+fn parse_csv_rows(text: &str) -> Result<Vec<Vec<String>>, String> {
+    fn finish_field(row: &mut Vec<String>, field: &mut String, quoted: &mut bool) {
+        let value = if *quoted {
+            field.clone()
+        } else {
+            field.trim().to_string()
+        };
+        row.push(value);
+        field.clear();
+        *quoted = false;
+    }
+
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut chars = text.chars().peekable();
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut row: Vec<String> = Vec::new();
+    let mut field = String::new();
+    let mut in_quotes = false;
+    let mut quoted = false;
+    let mut quote_line = 1usize;
+    let mut line = 1usize;
+
+    while let Some(ch) = chars.next() {
+        if in_quotes {
+            if ch == '"' {
+                if chars.peek() == Some(&'"') {
+                    chars.next();
+                    field.push('"');
+                } else {
+                    in_quotes = false;
+                }
+            } else if ch == '\r' {
+                if chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                field.push('\n');
+                line += 1;
+            } else {
+                if ch == '\n' {
+                    line += 1;
+                }
+                field.push(ch);
+            }
+            continue;
+        }
+        match ch {
+            '"' if field.trim().is_empty() => {
+                field.clear();
+                in_quotes = true;
+                quoted = true;
+                quote_line = line;
+            }
+            ',' => finish_field(&mut row, &mut field, &mut quoted),
+            '\r' => {
+                if chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                finish_field(&mut row, &mut field, &mut quoted);
+                rows.push(std::mem::take(&mut row));
+                line += 1;
+            }
+            '\n' => {
+                finish_field(&mut row, &mut field, &mut quoted);
+                rows.push(std::mem::take(&mut row));
+                line += 1;
+            }
+            other => field.push(other),
+        }
+    }
+    if in_quotes {
+        return Err(format!(
+            "CSV inválido: comilla sin cerrar (empezó en la línea {})",
+            quote_line
+        ));
+    }
+    if !row.is_empty() || !field.is_empty() || quoted {
+        finish_field(&mut row, &mut field, &mut quoted);
+        rows.push(row);
+    }
+    rows.retain(|cells| cells.iter().any(|cell| !cell.trim().is_empty()));
+    Ok(rows)
+}
+
+fn parse_csv_value(text: &str) -> Result<Value, String> {
+    let rows = parse_csv_rows(text)?;
+    if rows.is_empty() {
+        return Err("El CSV está vacío".to_string());
+    }
+    let cols = rows[0].len();
+    if cols < 2 {
+        return Err("El CSV necesita al menos 2 columnas (x..., y)".to_string());
+    }
+    let has_header = rows[0]
+        .iter()
+        .any(|cell| cell.trim().parse::<f64>().is_err());
+    let headers = if has_header {
+        rows[0].join(",")
+    } else {
+        String::new()
+    };
+    let data_rows = if has_header { &rows[1..] } else { &rows[..] };
+    if data_rows.is_empty() {
+        return Err("El CSV no tiene filas de datos".to_string());
+    }
+    let mut x_data: Vec<f64> = Vec::new();
+    let mut y_data: Vec<f64> = Vec::new();
+    for (line_idx, row) in data_rows.iter().enumerate() {
+        if row.len() != cols {
+            return Err(format!(
+                "CSV fila {}: se esperaban {} columnas y hay {}",
+                line_idx + if has_header { 2 } else { 1 },
+                cols,
+                row.len()
+            ));
+        }
+        for (col_idx, cell) in row.iter().enumerate() {
+            let cell_text = cell.trim();
+            let value: f64 = cell_text
+                .parse()
+                .ok()
+                .filter(|v: &f64| v.is_finite())
+                .ok_or_else(|| {
+                    format!(
+                        "CSV fila {} columna {}: '{}' no es un número",
+                        line_idx + if has_header { 2 } else { 1 },
+                        col_idx + 1,
+                        cell
+                    )
+                })?;
+            if col_idx + 1 == cols {
+                y_data.push(value);
+            } else {
+                x_data.push(value);
+            }
+        }
+    }
+    let n = data_rows.len();
+    let x = Tensor::new(x_data, vec![n, cols - 1])?;
+    let y = Tensor::new(y_data, vec![n, 1])?;
+    Ok(Value::Model(vec![
+        ("x".to_string(), Value::Tensor(x)),
+        ("y".to_string(), Value::Tensor(y)),
+        ("filas".to_string(), Value::Number(n as i64)),
+        ("columnas".to_string(), Value::Number(cols as i64)),
+        ("encabezados".to_string(), Value::Str(headers)),
+    ]))
+}
+
+fn load_csv(path: &str) -> Result<Value, String> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| format!("No se pudo leer el CSV '{}': {}", path, e))?;
+    parse_csv_value(&text)
+}
+
+fn shuffle_xy(x: &Tensor, y: &Tensor, seed: i64) -> Result<Value, String> {
+    let rows = check_pair(x, y, "datos.shuffle")?;
+    let order = shuffled_indices(rows, seed as u64);
+    Ok(Value::Model(vec![
+        ("x".to_string(), Value::Tensor(gather_rows(x, &order)?)),
+        ("y".to_string(), Value::Tensor(gather_rows(y, &order)?)),
+        ("filas".to_string(), Value::Number(rows as i64)),
+    ]))
+}
+
+fn slice_rows(tensor: &Tensor, start: usize, end: usize) -> Result<Tensor, String> {
+    let per_row = row_numel(tensor);
+    let data = tensor.data()[start * per_row..end * per_row].to_vec();
+    let mut shape = tensor.shape().to_vec();
+    shape[0] = end - start;
+    Tensor::new(data, shape)
+}
+
+fn split_xy(x: &Tensor, y: &Tensor, fraction: f64) -> Result<Value, String> {
+    let rows = check_pair(x, y, "datos.split")?;
+    if !(fraction > 0.0 && fraction < 1.0) {
+        return Err(format!(
+            "datos.split: la fracción debe estar entre 0 y 1, pero es {}",
+            fraction
+        ));
+    }
+    let train_rows = ((rows as f64) * fraction).floor() as usize;
+    if train_rows == 0 || train_rows >= rows {
+        return Err(format!(
+            "datos.split: la fracción {} deja un conjunto vacío ({} filas)",
+            fraction, rows
+        ));
+    }
+    Ok(Value::Model(vec![
+        (
+            "x_train".to_string(),
+            Value::Tensor(slice_rows(x, 0, train_rows)?),
+        ),
+        (
+            "y_train".to_string(),
+            Value::Tensor(slice_rows(y, 0, train_rows)?),
+        ),
+        (
+            "x_val".to_string(),
+            Value::Tensor(slice_rows(x, train_rows, rows)?),
+        ),
+        (
+            "y_val".to_string(),
+            Value::Tensor(slice_rows(y, train_rows, rows)?),
+        ),
+    ]))
+}
+
+fn secuencias(ids: &Tensor, largo: i64, paso: i64) -> Result<Value, String> {
+    if ids.ndim() != 1 {
+        return Err(format!(
+            "datos.secuencias espera ids 1D, pero la forma es {:?}",
+            ids.shape()
+        ));
+    }
+    if largo < 1 {
+        return Err("datos.secuencias: el largo debe ser >= 1".to_string());
+    }
+    if paso < 1 {
+        return Err("datos.secuencias: el paso debe ser >= 1".to_string());
+    }
+    let largo = largo as usize;
+    let paso = paso as usize;
+    let len = ids.shape()[0];
+    if len <= largo {
+        return Err(format!(
+            "datos.secuencias: hay {} ids pero el largo es {} (no queda siguiente)",
+            len, largo
+        ));
+    }
+    let mut starts: Vec<usize> = Vec::new();
+    let mut start = 0usize;
+    while start + largo < len {
+        starts.push(start);
+        if matches!(start.checked_add(paso), Some(next) if next > start) {
+            start += paso;
+        } else {
+            break;
+        }
+    }
+    if starts.is_empty() {
+        return Err(format!(
+            "datos.secuencias: hay {} ids, largo {} y paso {} (no queda ninguna ventana con siguiente)",
+            len, largo, paso
+        ));
+    }
+    let count = starts.len();
+    // Las ventanas pueden solaparse: count * largo puede superar el límite
+    // de un tensor aunque los ids de entrada sean chicos. Validar antes de
+    // reservar evita intentar asignar memoria gigante.
+    check_shape_limit("datos.secuencias", &[count, largo])?;
+    let mut entradas = Vec::with_capacity(count * largo);
+    let mut salidas = Vec::with_capacity(count);
+    for start in starts {
+        entradas.extend_from_slice(&ids.data()[start..start + largo]);
+        salidas.push(ids.data()[start + largo]);
+    }
+    Ok(Value::Model(vec![
+        (
+            "entradas".to_string(),
+            Value::Tensor(Tensor::new(entradas, vec![count, largo])?),
+        ),
+        (
+            "salidas".to_string(),
+            Value::Tensor(Tensor::new(salidas, vec![count])?),
+        ),
+    ]))
+}
+
+/// Aplica una normalización `(x - media) / desviacion` con broadcast de
+/// las estadísticas por fila (o escalares). Una desviación 0 se trata
+/// como 1 para no dividir por cero.
+fn aplicar(x: &Tensor, media: &Tensor, desviacion: &Tensor) -> Result<Tensor, String> {
+    if x.ndim() == 0 {
+        return Err("datos.aplicar espera un tensor con filas (al menos 1D)".to_string());
+    }
+    let per_row = row_numel(x);
+    if per_row == 0 {
+        return Err("datos.aplicar: las filas de x no pueden estar vacías".to_string());
+    }
+    let stat_value = |tensor: &Tensor, col: usize, what: &str| -> Result<f64, String> {
+        let numel = tensor.numel();
+        if numel == per_row {
+            Ok(tensor.data()[col])
+        } else if numel == 1 {
+            Ok(tensor.data()[0])
+        } else {
+            Err(format!(
+                "datos.aplicar: '{}' tiene {} valores y x tiene {} columnas por fila",
+                what, numel, per_row
+            ))
+        }
+    };
+    let total = x.numel();
+    let mut data = Vec::with_capacity(total);
+    for index in 0..total {
+        let col = index % per_row;
+        let m = stat_value(media, col, "media")?;
+        let d_raw = stat_value(desviacion, col, "desviacion")?;
+        let d = if d_raw == 0.0 { 1.0 } else { d_raw };
+        data.push((x.data()[index] - m) / d);
+    }
+    Tensor::new(data, x.shape().to_vec())
+}
+
+fn normalizar(x: &Tensor) -> Result<Value, String> {
+    if x.ndim() == 0 {
+        return Err("datos.normalizar espera un tensor con filas".to_string());
+    }
+    let per_row = row_numel(x);
+    let rows = x.shape()[0];
+    if rows == 0 {
+        return Err("datos.normalizar espera un tensor con al menos una fila".to_string());
+    }
+    if per_row == 0 {
+        return Err("datos.normalizar: las filas de x no pueden estar vacías".to_string());
+    }
+    let mut media = vec![0.0; per_row];
+    for row_data in x.data().chunks(per_row) {
+        for (mean_value, &value) in media.iter_mut().zip(row_data.iter()) {
+            *mean_value += value;
+        }
+    }
+    for value in media.iter_mut() {
+        *value /= rows as f64;
+    }
+    let mut desviacion = vec![0.0; per_row];
+    for row_data in x.data().chunks(per_row) {
+        for ((dev_value, &value), &mean_value) in
+            desviacion.iter_mut().zip(row_data.iter()).zip(media.iter())
+        {
+            let diff = value - mean_value;
+            *dev_value += diff * diff;
+        }
+    }
+    for value in desviacion.iter_mut() {
+        *value = (*value / rows as f64).sqrt();
+        if *value == 0.0 {
+            *value = 1.0;
+        }
+    }
+    let data: Vec<f64> = x
+        .data()
+        .iter()
+        .enumerate()
+        .map(|(i, v)| (v - media[i % per_row]) / desviacion[i % per_row])
+        .collect();
+    Ok(Value::Model(vec![
+        (
+            "x".to_string(),
+            Value::Tensor(Tensor::new(data, x.shape().to_vec())?),
+        ),
+        (
+            "media".to_string(),
+            Value::Tensor(Tensor::new(media, vec![per_row])?),
+        ),
+        (
+            "desviacion".to_string(),
+            Value::Tensor(Tensor::new(desviacion, vec![per_row])?),
+        ),
+    ]))
+}

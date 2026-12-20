@@ -1,0 +1,16 @@
+// Puente directo a Hugging Face desde AFT.
+// Los nombres de las variables los elegis vos: no hay nombres fijos.
+
+collect hugging_face
+
+let Usuario = "stanfordnlp"
+let Dataset = Usuario + "/imdb"
+let Token = ""
+
+let datos_cargados = charge.dataset(Dataset, Token)
+write(datos_cargados.name)
+write(datos_cargados.author)
+write(datos_cargados.downloads)
+write(datos_cargados.files)
+
+<end>

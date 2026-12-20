@@ -1,0 +1,53 @@
+// Metrics: mide entrenamientos, generaciones y datos sin adivinar a ojo.
+// Uso:
+//   tensorlang examples/metrics.tlang
+
+collect metrics
+
+// --- 1. Perdidas: ventana, perplejidad, gap y mejor paso ---
+let train = [2.4, 1.9, 1.6, 1.4, 1.25, 1.15]
+let val = [2.5, 2.1, 1.9, 1.85, 1.9, 2.0]
+write(metrics.promedio_ventana(train, 3))
+write(metrics.perplejidad(metrics.media(train)) > 3.0)
+write(metrics.gap(metrics.media(val), metrics.media(train)) > 0.2)
+let mejor = metrics.mejor_val(val)
+write(mejor.valor, mejor.paso)
+write(metrics.pendiente(train) < 0.0)
+
+// --- 2. Salud: normas de gradiente (tensores de mentira [3,4] y [0,0]) ---
+let grads = [[3.0, 4.0], [0.0, 0.0]]
+write(metrics.grad_norm(grads))
+write(metrics.norma_tras_clip(5.0, 1.0))
+write(metrics.porcentaje_clip([0.5, 1.0, 2.0], 1.0))
+write(metrics.varianza(train) > 0.0)
+write(metrics.contar_explosiones([1.0, 2.0]))
+
+// --- 3. Rendimiento ---
+write(metrics.tokens_por_segundo(120000, 60.0))
+write(metrics.eta(60.0, 3, 4))
+write(metrics.flops(7168, 100000))
+write(metrics.epocas(2500, 8, 216))
+
+// --- 4. Generacion: exact match, CER, diversidad y nivel de repeticion ---
+let preds = ["hola", "2 + 2 es 4", "la la la"]
+let refs = ["hola", "2 + 2 es 5", "la casa es grande"]
+write(metrics.exact_match(preds, refs) > 0.33 && metrics.exact_match(preds, refs) < 0.34)
+write(metrics.cer(preds[2], refs[2]))
+write(metrics.distinct1(preds[2]))
+write(metrics.tasa_repeticion(preds[2]))
+write(metrics.bleu([preds[0]], [refs[0]]))
+write(metrics.formato_correcto(["Asistente: hola", "hola"], "Asistente:"))
+
+// --- 5. Clasificacion (como en vision): precision/recall/F1 y matriz ---
+let m = metrics.metricas_clasificacion([1, 1, 0, 1, 0], [1, 0, 1, 1, 0], 1)
+write(m.accuracy, m.precision > 0.66)
+write(metrics.matriz_confusion([0, 1, 1, 0], [0, 1, 0, 0], [0, 1]))
+
+// --- 6. Datos: duplicados y fuga train/val ---
+let dup = metrics.duplicados(["a", "b", "a"])
+write(dup.total, dup.unicos, dup.duplicados)
+write(metrics.fuga(["a", "b"], ["a", "c"]).en_ambos)
+
+write("listo")
+
+<end>

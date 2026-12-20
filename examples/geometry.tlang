@@ -1,0 +1,76 @@
+// Geometry: vectores 1D/2D/3D, figuras, transformaciones y cuaterniones.
+// Simple a proposito: puntos como listas [x, y], figuras como Model.
+// Uso:
+//   tensorlang examples/geometry.tlang
+
+collect geometry
+collect vision
+
+// --- 1D: intervalos ---
+let i = geometry.intervalo(8, 2)
+write(i.desde, i.hasta, i.longitud)
+write(geometry.dentro_intervalo(5, i))
+write(geometry.interseccion(i, geometry.intervalo(6, 20)).longitud)
+
+// --- 2D: vectores y figuras ---
+write(geometry.distancia([0, 0], [3, 4]))
+write(geometry.normalizar([3, 4]))
+write(geometry.angulo_entre([1, 0], [0, 1]))
+
+let c = geometry.circulo(4, 4, 2)
+write(c)
+write(geometry.dentro_circulo([5, 4], c))
+write(geometry.dentro_circulo([8, 8], c))
+
+let r = geometry.rectangulo(1, 1, 4, 3)
+write(r.centro, r.area, r.perimetro)
+write(geometry.se_cruzan(r, geometry.rectangulo(3, 2, 4, 3)))
+
+let g = geometry.rotar([2, 0], 90)
+assert(g[0] > -0.001 && g[0] < 0.001)
+assert(g[1] > 1.999 && g[1] < 2.001)
+write("rotar 2D ok")
+
+// Dibujar el circulo en una imagen usando dentro_circulo (puente con vision).
+let img = vision.create(8, 8)
+let mascara = geometry.circulo(4, 4, 2.5)
+let pintados = 0
+for y in 0..8 {
+    for x in 0..8 {
+        when geometry.dentro_circulo([x, y], mascara) {
+            img.set_pixel(x, y, [220, 30, 30])
+            pintados = pintados + 1
+        }
+    }
+}
+write("pixeles del circulo:", pintados)
+write(img.describe())
+
+// --- 3D: esfera y caja ---
+let e = geometry.esfera(0, 0, 0, 3)
+write(e.radio, e.diametro)
+assert(e.volumen > 113.09 && e.volumen < 113.10)
+write(geometry.dentro_esfera([1, 2, 2], e))
+let caja = geometry.caja(0, 0, 0, 2, 3, 4)
+write(caja.volumen, caja.area)
+write(geometry.trasladar(caja, [10, 0, 0]).centro)
+
+// --- Cuaterniones: girar en 3D ---
+let qz90 = geometry.desde_eje_angulo([0, 0, 1], 90)
+let girado = geometry.girar([1, 0, 0], qz90)
+assert(girado[1] > 0.999 && girado[1] < 1.001)
+write("girar (1,0,0) 90 grados sobre Z -> y ~", girado[1])
+
+let qe = geometry.desde_euler(10, 20, 30)
+let eu = geometry.a_euler(qe)
+assert(eu.x > 9.9 && eu.x < 10.1)
+assert(eu.y > 19.9 && eu.y < 20.1)
+assert(eu.z > 29.9 && eu.z < 30.1)
+write("euler ida y vuelta ok")
+
+let mitad = geometry.slerp(geometry.cuaternion(1, 0, 0, 0), qz90, 0.5)
+write("slerp norma:", geometry.q_norma(mitad))
+
+write("listo")
+
+<end>

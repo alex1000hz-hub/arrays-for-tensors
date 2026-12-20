@@ -1,0 +1,42 @@
+// Modelo mini, todo en codigo TensorLang.
+// La info del modelo va en el bloque model { ... } de abajo:
+// name entre comillas, steps, tokens, layers y d_model como numeros.
+// Cambia esos valores y volvelo a ejecutar: el resto usa los campos.
+
+collect tokenizer
+collect transformer
+
+model {
+    name := "atom-mini"
+    steps := 3
+    tokens := 1024
+    layers := 2
+    d_model := 32
+}
+
+// Tokenizer BPE en codigo: entrena con el vocabulario de model.tokens
+let tok = tokenizer.bpe()
+tok.train("hola hola hola mundo mundo atom", model.tokens)
+let ids = tok.encode("hola atom")
+write(tok.decode(ids))
+
+// Transformer forward en codigo, usando los campos del modelo
+let emb = transformer.embedding(tok.vocab_size(), model.d_model)
+let pos = transformer.positional(4, model.d_model)
+let x = transformer.embed(emb, ids) + pos[0]
+
+let wq = transformer.linear_layer(model.d_model, model.d_model)
+let wk = transformer.linear_layer(model.d_model, model.d_model)
+let wv = transformer.linear_layer(model.d_model, model.d_model)
+let wo = transformer.linear_layer(model.d_model, model.d_model)
+let w1 = transformer.linear_layer(model.d_model, 64)
+let w2 = transformer.linear_layer(64, model.d_model)
+
+for step in 0..model.steps {
+    let y = transformer.block(x, wq, wk, wv, wo, w1, w2)
+    write(y.shape)
+}
+
+write(model.name)
+
+<end>

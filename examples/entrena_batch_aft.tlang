@@ -1,0 +1,38 @@
+// Matmul batched (3D+) entrenando: un bloque transformer con lote de
+// 2 secuencias de 2 tokens, pesos var(...) y Adam. La salida pierde
+// contexto entre lotes: cada lote es independiente (como en PyTorch).
+
+collect transformer
+collect paths
+
+let x = [[[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0]], [[0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]]
+let target = [[[1.0, -1.0, 1.0, -1.0], [-1.0, 1.0, -1.0, 1.0]], [[1.0, 1.0, -1.0, -1.0], [-1.0, -1.0, 1.0, 1.0]]]
+
+let wq = linear_var(4, 4)
+let wk = linear_var(4, 4)
+let wv = linear_var(4, 4)
+let wo = linear_var(4, 4)
+let w1 = linear_var(4, 8)
+let w2 = linear_var(8, 4)
+let opt = adam([wq, wk, wv, wo, w1, w2], 0.05)
+
+for step in 0..500 {
+    let y = transformer.block(x, wq, wk, wv, wo, w1, w2)
+    let loss = mse(y, target)
+    when step == 0 {
+        write("loss inicial:", loss)
+    }
+    loss.backward()
+    opt.step()
+    opt.zero_grad()
+}
+
+let y = transformer.block(x, wq, wk, wv, wo, w1, w2)
+write("loss final:", mse(y, target))
+write("shape:", y.shape)
+
+save_params(relative.path(__here__) + "transformer_batch_params.json",
+            [wq, wk, wv, wo, w1, w2])
+write("params guardados en transformer_batch_params.json")
+
+<end>

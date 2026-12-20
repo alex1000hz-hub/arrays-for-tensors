@@ -1,0 +1,93 @@
+// Librería constructors (alias constructores):
+// constructores de configuración con defaults, sobrescritura y validación.
+collect constructors
+
+// 1. Todo por defecto.
+let training = constructors.training()
+let modelo = constructors.model()
+let datos = constructors.data()
+let optimizador = constructors.optimizer()
+let tokenizer = constructors.tokenizer()
+let chat = constructors.chat()
+
+write(constructors.describe(training))
+write(constructors.describe(modelo))
+write(constructors.describe(datos))
+write(constructors.describe(optimizador))
+write(constructors.describe(tokenizer))
+write(constructors.describe(chat))
+
+// 2. Sobrescribir solo lo necesario con un bloque model { ... }.
+model {
+    steps := 800
+    batch_size := 16
+    gradient_accumulation_steps := 2
+    max_seq_len := 64
+    lr := 0.0005
+    lr_scheduler := "cosine"
+}
+let entrenamiento = constructors.training(model)
+
+// 3. Derivar de una configuración existente y cambiar algunos campos.
+model {
+    lr := 0.0001
+    warmup_steps := 50
+}
+let ajustado = constructors.training(entrenamiento, model)
+write(constructors.describe(ajustado))
+
+// 4. Modelo y optimizador.
+model {
+    name := "chat-mini"
+    vocab_size := 512
+    d_model := 64
+    n_layers := 2
+    n_heads := 4
+    dropout := 0.1
+}
+let chico = constructors.model(model)
+model {
+    name := "adamw"
+    lr := 0.0005
+    weight_decay := 0.05
+}
+let opt = constructors.optimizer(model)
+write(constructors.describe(chico))
+write(constructors.describe(opt))
+
+// 5. Datos, tokenizer y formato de chat.
+model {
+    path := "corpus.txt"
+    format := "jsonl"
+    shuffle := true
+    split := 0.8
+}
+let d = constructors.data(model)
+write(constructors.describe(d))
+write(constructors.describe(constructors.data("corpus.txt")))
+
+model {
+    type := "bpe"
+    vocab_size := 512
+    special_tokens := "<pad>, <eos>"
+}
+let tok = constructors.tokenizer(model)
+write(constructors.describe(tok))
+
+model {
+    system_prompt := "Sos un asistente breve."
+    role_format := "user: {user}\nassistant: {assistant}"
+    max_prompt_len := 128
+}
+let chat_cfg = constructors.chat(model)
+write(constructors.describe(chat_cfg))
+
+// 6. Los campos se leen con punto.
+write(ajustado.steps)
+write(ajustado.lr)
+write(chico.d_model)
+write(opt.name)
+write(tok.special_tokens)
+write(chat_cfg.max_prompt_len)
+
+<end>

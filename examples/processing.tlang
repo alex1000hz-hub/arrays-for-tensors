@@ -1,0 +1,55 @@
+// Librería processing: procesos externos al estilo subprocess de Python.
+// Ejecutar con: tensorlang examples/processing.tlang
+collect processing
+
+// 1) Comando de texto: se ejecuta con el shell del sistema (cmd.exe /C o sh -c).
+let r = processing.run("echo hola desde processing")
+write("stdout:", r.stdout)
+write("codigo:", r.returncode)
+write("ok:", r.success)
+write("timeout:", r.timed_out)
+
+// 2) Lista de argumentos (sin shell) armada con processing.argv.
+let py = processing.argv("python", "-c", "import sys; print('python', sys.version_info[0]); print('aviso', file=sys.stderr); sys.exit(3)")
+let r2 = processing.run(py)
+write("stdout:", r2.stdout)
+write("stderr:", r2.stderr)
+write("codigo:", r2.returncode)
+write("ok:", r2.success)
+write("cmd:", r2.cmd)
+
+// 3) Opciones en un Model: input, env, cwd, timeout, check, shell.
+model {
+    input := "hola mundo\n"
+    env := processing.env("SALUDO", "desde-env")
+    cwd := "."
+}
+let eco = processing.run(
+    processing.argv("python", "-c", "import os, sys; print(sys.stdin.read().strip().upper()); print(os.environ['SALUDO']); print(os.getcwd())"),
+    model
+)
+write(eco.stdout)
+
+// check: como run, pero falla con error si el código de salida no es 0.
+let bien = processing.check("echo listo")
+write("check:", bien.returncode)
+
+// output: imprime stdout/stderr en la salida actual y devuelve el resultado.
+let visible = processing.output("echo salida visible")
+write("output:", visible.returncode, visible.success)
+
+// call: deja pasar la salida del proceso y devuelve el código de salida.
+let code = processing.call("echo salida heredada")
+write("call:", code)
+
+// which: ruta del ejecutable en el PATH ("" si no existe).
+write("python:", processing.which("python"))
+
+// timeout: si vence, se mata el proceso y timed_out queda true.
+model {
+    timeout := 0.5
+}
+let lento = processing.run(processing.argv("python", "-c", "import time; time.sleep(5)"), model)
+write("timeout:", lento.timed_out, lento.success)
+
+<end>

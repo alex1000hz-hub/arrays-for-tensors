@@ -1,0 +1,12 @@
+// Librería "computer": solo estas 4 funciones, nada más.
+// collect registra un proxy liviano: no carga nada hasta que
+// accedés a un miembro (computer.gpu, os, etc.).
+
+collect computer
+
+write("SO: " + computer.os())
+write("Procesador: " + computer.processor())
+write("GPU disponible: " + computer.gpu.available())
+write("CUDA disponible: " + computer.cuda.available())
+
+<end>

@@ -1,0 +1,4 @@
+hola|Hola. Soy un modelo pequeño que aprende de un corpus y responde preguntas.
+¿qué haces?|Aprendo de un corpus y respondo preguntas.
+¿cómo entrenas?|Con constructors, paths, un transformer y BPE.
+adiós|Hasta luego.

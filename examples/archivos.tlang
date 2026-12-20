@@ -1,0 +1,81 @@
+// Archivos con open(ruta[, modo]): estilo Python, sin `with`.
+// No hace falta `collect`: `open` es un builtin global.
+// Modos: r (leer), w (escribir, trunca), a (agregar al final),
+// x (crear nuevo; falla si ya existe). Modificadores: t (texto,
+// por defecto), b (binario) y + (leer y escribir).
+// Combinaciones: r+, w+, a+, x+, rb, wb, ab, xb, rb+, wb+, ab+, xb+.
+// El modo se puede escribir sin comillas (r, rb+) o como stringt ("r+").
+
+collect paths
+
+let aqui = relative.path(__here__)
+let carpeta = paths.join(aqui, "archivos_demo")
+paths.mkdir(carpeta)
+
+let ruta_texto = paths.join(carpeta, "notas.txt")
+let ruta_binaria = paths.join(carpeta, "datos.bin")
+let ruta_nueva = paths.join(carpeta, "creado.txt")
+
+// Si quedó de una corrida anterior, sacamos el archivo de x+.
+when paths.exists(ruta_nueva) {
+    paths.remove(ruta_nueva)
+}
+
+// --- Escribir (w): crea el archivo y lo trunca si ya existía.
+let esc = open(ruta_texto, w)
+esc.writelines(["primera linea\n", "segunda linea\n"])
+esc.close()
+write(esc)
+
+// --- Leer (r): write(archivo) muestra el contenido que falta leer.
+let a = open(ruta_texto, r)
+write(a)
+a.seek(0)
+write(a.readline().trim())
+let lineas = a.readlines()
+write(lineas.len)
+write(lineas[0].trim())
+write(a.nombre, a.modo, a.cerrado)
+a.close()
+write(a)
+
+// --- Agregar (a): el cursor arranca al final del archivo.
+let ag = open(ruta_texto, a)
+write(ag.tell())
+ag.write("tercera linea\n")
+ag.close()
+
+let ver = open(ruta_texto, "r")
+write(ver.read())
+ver.close()
+
+// --- Crear nuevo (x+): falla si el archivo ya existe.
+let nuevo = open(ruta_nueva, x+)
+nuevo.write("recien creado\n")
+nuevo.seek(0)
+write(nuevo.read().trim())
+nuevo.close()
+
+// --- Binario (wb+): se lee y escribe una lista de bytes (0..255).
+let bin = open(ruta_binaria, wb+)
+bin.write([72, 105])
+bin.write("!")
+bin.seek(0)
+write(bin.read())
+write(bin.mode, bin.readable(), bin.writable())
+bin.close()
+
+// --- El modo también puede venir en una variable.
+let modo = "rt"
+let v = open(ruta_texto, modo)
+write(v.mode)
+v.close()
+
+// Limpieza: el ejemplo no deja archivos creados.
+paths.remove(ruta_texto)
+paths.remove(ruta_binaria)
+paths.remove(ruta_nueva)
+paths.remove(carpeta)
+write("listo")
+
+<end>
