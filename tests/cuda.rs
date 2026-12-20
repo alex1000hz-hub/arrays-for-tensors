@@ -132,7 +132,13 @@ write("ok")
 "#;
     let output = run_program(&dir, code);
     let stdout = assert_success(&output);
-    for needle in ["cuda compilado:", "disponible:", "activo:", "precision:"] {
+    for needle in [
+        "cuda compilado:",
+        "disponible:",
+        "dispositivos:",
+        "activo:",
+        "precision:",
+    ] {
         assert!(
             stdout.contains(needle),
             "info sin '{}': {:?}",
@@ -204,6 +210,28 @@ write(cuda.enabled())
     let output = run_program_env(&dir, code, &[("TENSORLANG_CUDA", "0")]);
     let stdout = assert_success(&output);
     assert_eq!(stdout, "false\n", "stdout: {:?}", stdout);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn cuda_count_cero_sin_gpu() {
+    // Sin la feature (build por defecto) el conteo es 0 siempre; con
+    // la feature y sin GPU también. Con GPU sería >= 1.
+    let dir = unique_dir("count");
+    let code = "collect cuda\nwrite(cuda.count())\nwrite(cuda.dispositivos())\n";
+    let output = run_program(&dir, code);
+    let stdout = assert_success(&output);
+    let first: i64 = stdout
+        .lines()
+        .next()
+        .unwrap_or("")
+        .trim()
+        .parse()
+        .unwrap_or(-1);
+    assert!(first >= 0, "count debería ser un entero >= 0: {:?}", stdout);
+    if !cfg!(feature = "cuda") {
+        assert_eq!(first, 0, "sin --features cuda el conteo es 0: {:?}", stdout);
+    }
     let _ = fs::remove_dir_all(&dir);
 }
 

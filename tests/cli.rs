@@ -163,3 +163,45 @@ fn help_ok() {
         stdout_of(&output)
     );
 }
+
+#[test]
+fn version_ok() {
+    let output = Command::new(env!("CARGO_BIN_EXE_tensorlang"))
+        .arg("--version")
+        .output()
+        .expect("ejecutar --version");
+    assert!(output.status.success());
+    let stdout = stdout_of(&output);
+    assert!(
+        stdout.starts_with("TensorLang "),
+        "stdout debería empezar con TensorLang: {:?}",
+        stdout
+    );
+    assert!(
+        stdout.contains(env!("CARGO_PKG_VERSION")),
+        "stdout debería traer la version del paquete: {:?}",
+        stdout
+    );
+}
+
+#[test]
+fn run_subcomando_ok() {
+    // `tensorlang run <archivo>` es alias de pasar el archivo directo
+    // (y de `/run` en el modo interactivo).
+    let path = unique_temp_path("run_alias");
+    fs::write(&path, "write(42)\n<end>\n").expect("escribir programa temporal");
+    let output = Command::new(env!("CARGO_BIN_EXE_tensorlang"))
+        .arg("run")
+        .arg(&path)
+        .stdin(Stdio::null())
+        .output()
+        .expect("ejecutar tensorlang run");
+    let _ = fs::remove_file(&path);
+    assert!(
+        output.status.success(),
+        "exit={:?}\nstderr: {:?}",
+        output.status,
+        stderr_of(&output)
+    );
+    assert_eq!(stdout_of(&output), "42\n");
+}

@@ -2622,6 +2622,37 @@ impl<'a> Interpreter<'a> {
         Ok(Value::List(values))
     }
 
+    fn slice_indices_from_exprs(
+        &mut self,
+        start_expr: &Option<Box<Expr>>,
+        end_expr: &Option<Box<Expr>>,
+        step_expr: &Option<Box<Expr>>,
+        len: i64,
+    ) -> Result<Vec<usize>, String> {
+        let start_opt = match start_expr {
+            Some(expr) => {
+                let value = self.eval_expr(expr)?;
+                Some(value_to_int(&value, "el inicio del slice")?)
+            }
+            None => None,
+        };
+        let end_opt = match end_expr {
+            Some(expr) => {
+                let value = self.eval_expr(expr)?;
+                Some(value_to_int(&value, "el fin del slice")?)
+            }
+            None => None,
+        };
+        let step = match step_expr {
+            Some(expr) => {
+                let value = self.eval_expr(expr)?;
+                value_to_int(&value, "el paso del slice")?
+            }
+            None => 1,
+        };
+        slice_indices(len, start_opt, end_opt, step)
+    }
+
     fn eval_index(&mut self, receiver: &Expr, args: &[IndexArg]) -> Result<Value, String> {
         let receiver_value = self.eval_expr(receiver)?;
         if let Value::List(items) = &receiver_value {
@@ -2652,23 +2683,12 @@ impl<'a> Interpreter<'a> {
                     }
                     Ok(items[normalized as usize].clone())
                 }
-                IndexArg::Slice(start_expr, end_expr) => {
-                    let start = match start_expr {
-                        Some(expr) => {
-                            let value = self.eval_expr(expr)?;
-                            normalize_slice_bound(value_to_int(&value, "el inicio del slice")?, len)
-                        }
-                        None => 0,
-                    };
-                    let end = match end_expr {
-                        Some(expr) => {
-                            let value = self.eval_expr(expr)?;
-                            normalize_slice_bound(value_to_int(&value, "el fin del slice")?, len)
-                        }
-                        None => len as usize,
-                    };
-                    let start = start.min(end);
-                    Ok(Value::List(items[start..end].to_vec()))
+                IndexArg::Slice(start_expr, end_expr, step_expr) => {
+                    let indices =
+                        self.slice_indices_from_exprs(start_expr, end_expr, step_expr, len)?;
+                    Ok(Value::List(
+                        indices.iter().map(|&i| items[i].clone()).collect(),
+                    ))
                 }
             };
         }
@@ -2701,23 +2721,10 @@ impl<'a> Interpreter<'a> {
                     }
                     Ok(Value::Str(chars[normalized as usize].to_string()))
                 }
-                IndexArg::Slice(start_expr, end_expr) => {
-                    let start = match start_expr {
-                        Some(expr) => {
-                            let value = self.eval_expr(expr)?;
-                            normalize_slice_bound(value_to_int(&value, "el inicio del slice")?, len)
-                        }
-                        None => 0,
-                    };
-                    let end = match end_expr {
-                        Some(expr) => {
-                            let value = self.eval_expr(expr)?;
-                            normalize_slice_bound(value_to_int(&value, "el fin del slice")?, len)
-                        }
-                        None => len as usize,
-                    };
-                    let start = start.min(end);
-                    let result: String = chars[start..end].iter().collect();
+                IndexArg::Slice(start_expr, end_expr, step_expr) => {
+                    let indices =
+                        self.slice_indices_from_exprs(start_expr, end_expr, step_expr, len)?;
+                    let result: String = indices.iter().map(|&i| chars[i]).collect();
                     check_text_limit("El slice de texto", &result)?;
                     Ok(Value::Str(result))
                 }
@@ -2764,24 +2771,33 @@ impl<'a> Interpreter<'a> {
                     }
                     selections.push(Selection::Index(normalized as usize));
                 }
-                IndexArg::Slice(start_expr, end_expr) => {
-                    let start = match start_expr {
+                IndexArg::Slice(start_expr, end_expr, step_expr) => {
+                    let start_opt = match start_expr {
                         Some(expr) => {
                             let value = self.eval_expr(expr)?;
-                            normalize_slice_bound(value_to_int(&value, "el inicio del slice")?, len)
+                            Some(value_to_int(&value, "el inicio del slice")?)
                         }
-                        None => 0,
+                        None => None,
                     };
-                    let end = match end_expr {
+                    let end_opt = match end_expr {
                         Some(expr) => {
                             let value = self.eval_expr(expr)?;
-                            normalize_slice_bound(value_to_int(&value, "el fin del slice")?, len)
+                            Some(value_to_int(&value, "el fin del slice")?)
                         }
-                        None => len as usize,
+                        None => None,
                     };
+                    let step = match step_expr {
+                        Some(expr) => {
+                            let value = self.eval_expr(expr)?;
+                            value_to_int(&value, "el paso del slice")?
+                        }
+                        None => 1,
+                    };
+                    let indices = slice_indices(len, start_opt, end_opt, step)?;
                     selections.push(Selection::Slice {
-                        start,
-                        len: end.saturating_sub(start),
+                        start: indices.first().copied().unwrap_or(0),
+                        len: indices.len(),
+                        step,
                     });
                 }
             }
@@ -2823,7 +2839,7 @@ impl<'a> Interpreter<'a> {
                 "len" | "length" | "size" => Ok(Value::Number(text.chars().count() as i64)),
                 "vacia" | "empty" => Ok(Value::Bool(text.is_empty())),
                 _ => Err(format!(
-                    "'stringt' no tiene la propiedad '{}'. Propiedades: len, vacia. Métodos: mayusculas, minusculas, trim, split, contains, starts_with, ends_with, replace, repeat, to_number, chars",
+                    "'stringt' no tiene la propiedad '{}'. Propiedades: len, vacia. Métodos: mayusculas, minusculas, trim, split, contains, starts_with, ends_with, replace, repeat, to_number, chars, contar/count",
                     member
                 )),
             },
@@ -2831,7 +2847,7 @@ impl<'a> Interpreter<'a> {
                 "len" | "length" | "size" => Ok(Value::Number(items.len() as i64)),
                 "vacia" | "empty" => Ok(Value::Bool(items.is_empty())),
                 _ => Err(format!(
-                    "'lista' no tiene la propiedad '{}'. Propiedades: len, vacia. Se puede indexar con [i] o [inicio:fin]; métodos: agregar, concatenar, reverso, ordenar, contiene, indice, unir, tomar, saltar, primero, ultimo",
+                    "'lista' no tiene la propiedad '{}'. Propiedades: len, vacia. Se puede indexar con [i] o [inicio:fin:paso]; métodos: agregar, concatenar, reverso, ordenar, contiene, indice, contar, unir, tomar, saltar, primero, ultimo",
                     member
                 )),
             },
@@ -3035,6 +3051,63 @@ fn value_to_int(value: &Value, what: &str) -> Result<i64, String> {
             other.type_name()
         )),
     }
+}
+
+/// Índices de un slice estilo Python sobre una dimensión de largo `len`.
+/// Con `step > 0` el recorrido va de `start` (def. 0) a `end` (def. len)
+/// sin incluir el final; con `step < 0` baja desde `start` (def. len-1)
+/// hasta `end` (def. "antes del primero") sin incluirlo. Los límites
+/// negativos cuentan desde el final y todo se clampea, como hasta ahora.
+fn slice_indices(
+    len: i64,
+    start: Option<i64>,
+    end: Option<i64>,
+    step: i64,
+) -> Result<Vec<usize>, String> {
+    if step == 0 {
+        return Err("El paso del slice no puede ser 0".to_string());
+    }
+    let mut indices = Vec::new();
+    if step > 0 {
+        let from = start.map_or(0, |v| normalize_slice_bound(v, len) as i64);
+        let to = end.map_or(len, |v| normalize_slice_bound(v, len) as i64);
+        let mut at = from;
+        while at < to {
+            indices.push(at as usize);
+            at = match at.checked_add(step) {
+                Some(next) => next,
+                None => break,
+            };
+        }
+    } else {
+        // Para pasos negativos el rango válido es [-1, len-1], donde
+        // -1 significa "antes del primer elemento".
+        let bound = |value: i64| -> i64 {
+            if value < 0 {
+                let shifted = len.saturating_add(value);
+                if shifted < 0 {
+                    -1
+                } else {
+                    shifted
+                }
+            } else if value >= len {
+                len - 1
+            } else {
+                value
+            }
+        };
+        let from = start.map_or(len - 1, bound);
+        let to = end.map_or(-1, bound);
+        let mut at = from;
+        while at > to {
+            indices.push(at as usize);
+            at = match at.checked_add(step) {
+                Some(next) => next,
+                None => break,
+            };
+        }
+    }
+    Ok(indices)
 }
 
 fn normalize_slice_bound(value: i64, len: i64) -> usize {
@@ -3415,6 +3488,16 @@ fn string_method(text: &str, name: &str, args: &[Value]) -> Result<Value, String
             };
             Ok(Value::Number(index))
         }
+        "contar" | "count" => {
+            check_arity(name, args, 1)?;
+            let needle = string_arg(&args[0], name, "el texto a contar")?;
+            if needle.is_empty() {
+                return Err(format!("{}: el texto a contar no puede ser vacío", name));
+            }
+            // Ocurrencias sin solapar, como `str.count` de Python:
+            // "aaa".count("aa") == 1.
+            Ok(Value::Number(text.matches(needle.as_str()).count() as i64))
+        }
         "dividir" | "split" => {
             check_arity(name, args, 1)?;
             let separator = string_arg(&args[0], name, "el separador")?;
@@ -3528,7 +3611,7 @@ fn string_method(text: &str, name: &str, args: &[Value]) -> Result<Value, String
             ))
         }
         _ => Err(format!(
-            "'stringt' no tiene el método '{}'. Métodos: len, vacia, mayusculas/upper, minusculas/lower, sin_espacios/trim, recortar_inicio/trim_start, recortar_fin/trim_end, lineas/lines, indice/index_of, dividir/split, contiene/contains, empieza_con/starts_with, termina_con/ends_with, reemplazar/replace, repetir/repeat, a_numero/to_number, a_lista/chars",
+            "'stringt' no tiene el método '{}'. Métodos: len, vacia, mayusculas/upper, minusculas/lower, sin_espacios/trim, recortar_inicio/trim_start, recortar_fin/trim_end, lineas/lines, indice/index_of, contar/count, dividir/split, contiene/contains, empieza_con/starts_with, termina_con/ends_with, reemplazar/replace, repetir/repeat, a_numero/to_number, a_lista/chars",
             name
         )),
     }
@@ -3693,6 +3776,12 @@ fn list_method(items: &[Value], name: &str, args: &[Value]) -> Result<Value, Str
                 .unwrap_or(-1);
             Ok(Value::Number(index))
         }
+        "contar" | "count" => {
+            check_arity(name, args, 1)?;
+            // Misma igualdad que `contains`/`index_of`.
+            let found = items.iter().filter(|item| *item == &args[0]).count();
+            Ok(Value::Number(found as i64))
+        }
         "unir" | "join" => {
             check_arity(name, args, 1)?;
             let separator = string_arg(&args[0], name, "el separador")?;
@@ -3745,7 +3834,7 @@ fn list_method(items: &[Value], name: &str, args: &[Value]) -> Result<Value, Str
             Ok(items.last().cloned().unwrap_or(Value::Nil))
         }
         _ => Err(format!(
-            "'lista' no tiene el método '{}'. Métodos: agregar/push, insertar/insert, quitar/remove, aplanar/flatten, concatenar/concat, reverso/reverse, ordenar/sort, contiene/contains, indice/index_of, unir/join, tomar/take, saltar/skip, primero/first, ultimo/last. Propiedades: len, vacia",
+            "'lista' no tiene el método '{}'. Métodos: agregar/push, insertar/insert, quitar/remove, aplanar/flatten, concatenar/concat, reverso/reverse, ordenar/sort, contiene/contains, indice/index_of, contar/count, unir/join, tomar/take, saltar/skip, primero/first, ultimo/last. Propiedades: len, vacia",
             name
         )),
     }
@@ -4116,8 +4205,9 @@ fn backward_contributions(
                     };
                     match selection {
                         Some(Selection::Index(i)) => in_index.push(*i),
-                        Some(Selection::Slice { start, .. }) => {
-                            in_index.push(*start + out_index[pos]);
+                        Some(Selection::Slice { start, step, .. }) => {
+                            let at = *start as i64 + out_index[pos] as i64 * *step;
+                            in_index.push(at as usize);
                             pos += 1;
                         }
                         None => {
@@ -4191,6 +4281,18 @@ fn tensor_method(tensor: &Tensor, name: &str, args: &[Value]) -> Result<Value, S
         "transpose" => {
             check_no_args(name, args)?;
             Ok(Value::Tensor(tensor.transpose()))
+        }
+        "contar" | "count" => {
+            check_arity(name, args, 1)?;
+            let target = to_decimal(&args[0]).ok_or_else(|| {
+                format!(
+                    "{}: el valor a contar debe ser un número, pero se obtuvo {}",
+                    name,
+                    args[0].type_name()
+                )
+            })?;
+            let found = tensor.data().iter().filter(|value| **value == target).count();
+            Ok(Value::Number(found as i64))
         }
         "sum" | "mean" | "min" | "max" => {
             let kind = match name {
@@ -4310,7 +4412,7 @@ fn tensor_method(tensor: &Tensor, name: &str, args: &[Value]) -> Result<Value, S
             ]))
         }
         _ => Err(format!(
-            "'tensor' no tiene el método '{}'. Métodos disponibles: reshape, transpose, sum, mean, min, max, abs, sqrt, clone, relu, softmax, argmax, item, detach, summary",
+            "'tensor' no tiene el método '{}'. Métodos disponibles: reshape, transpose, sum, mean, min, max, abs, sqrt, clone, relu, softmax, argmax, item, detach, summary, contar/count",
             name
         )),
     }

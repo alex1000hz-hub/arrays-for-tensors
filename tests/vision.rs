@@ -270,7 +270,7 @@ fn errores_de_vision() {
         ),
         (
             "collect vision\nlet img = vision.load(\"foto.png\")",
-            &["formato de imagen no soportado"],
+            &["PNG sin IHDR"],
         ),
         (
             "collect vision\nlet img = vision.load(\"foto.ppm\")\nwrite(img.pixel(9, 9))",
@@ -320,5 +320,80 @@ fn errores_de_vision() {
             assert_error_contains(&output, needle);
         }
     }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn png_load_y_save_roundtrip() {
+    // PNG RGB 3x2 generado con zlib real (filtros None y Sub).
+    const PNG_RGB_3X2: &[u8] = &[
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 3, 0, 0, 0, 2, 8, 2,
+        0, 0, 0, 18, 22, 241, 77, 0, 0, 0, 20, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 192, 0,
+        198, 140, 92, 34, 114, 16, 0, 0, 49, 51, 3, 239, 38, 196, 119, 32, 0, 0, 0, 0, 73, 69, 78,
+        68, 174, 66, 96, 130,
+    ];
+    let dir = unique_dir("png");
+    fs::create_dir_all(&dir).expect("crear carpeta temporal");
+    fs::write(dir.join("foto.png"), PNG_RGB_3X2).expect("escribir foto.png");
+
+    let code = r#"collect vision
+let img = vision.load("foto.png")
+write(img.ancho, img.alto, img.canales)
+write(img.pixel(2, 0), img.pixel(1, 1))
+write(vision.save(img, "copia.png"))
+let otra = vision.load("copia.png")
+write(otra.pixel(0, 1))
+write("ok")
+"#;
+    let output = run_program(&dir, code);
+    let stdout = assert_success(&output);
+    assert_eq!(
+        stdout, "3 2 3\n[0, 0, 255] [40, 50, 60]\ntrue\n[10, 20, 30]\nok\n",
+        "stdout: {:?}",
+        stdout
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn jpg_load_gris_y_rgb() {
+    // Fixtures baseline reales (Pillow) en tests/fixtures/.
+    let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let gray_path = base
+        .join("jpg_gray_16x16.jpg")
+        .to_string_lossy()
+        .replace('\\', "/");
+    let solid_path = base
+        .join("jpg_solid_16x16.jpg")
+        .to_string_lossy()
+        .replace('\\', "/");
+    let prog_path = base
+        .join("jpg_progressive_16x16.jpg")
+        .to_string_lossy()
+        .replace('\\', "/");
+    let dir = unique_dir("jpg");
+
+    let code = format!(
+        r#"collect vision
+let g = vision.load("{gray_path}")
+write(g.ancho, g.alto, g.canales)
+let centro = g.pixel(8, 8)
+write(centro > 185 && centro < 197)
+let s = vision.load("{solid_path}")
+write(s.pixel(0, 0))
+write("ok")
+"#
+    );
+    let output = run_program(&dir, &code);
+    let stdout = assert_success(&output);
+    assert_eq!(
+        stdout, "16 16 1\ntrue\n[200, 31, 90]\nok\n",
+        "stdout: {:?}",
+        stdout
+    );
+
+    let code = format!("collect vision\nlet p = vision.load(\"{prog_path}\")\nwrite(p.ancho)\n");
+    let output = run_program(&dir, &code);
+    assert_error_contains(&output, "JPEG progresivo todavía no soportado");
     let _ = fs::remove_dir_all(&dir);
 }

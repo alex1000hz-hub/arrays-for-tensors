@@ -31,7 +31,7 @@ fn main() {
                 std::process::exit(1);
             }
         }
-        3 if args[1] == "/run" => {
+        3 if matches!(args[1].as_str(), "/run" | "run") => {
             if let Err(e) = run_file(&args[2]) {
                 eprintln!("{}", e);
                 std::process::exit(1);
@@ -51,7 +51,8 @@ Uso:\n\
   tensorlang                      Modo interactivo: escribi el programa\n\
                                   linea por linea y terminalo con <end>\n\
   tensorlang <archivo.tlang>      Ejecuta un archivo (debe terminar en <end>)\n\
-  tensorlang /run <archivo.tlang>  Igual que pasar el archivo directo\n\
+  tensorlang run <archivo.tlang>   Igual que pasar el archivo directo\n\
+                                   (en el REPL el comando es /run)\n\
   tensorlang --version            Muestra la version\n\
   tensorlang --help               Muestra esta ayuda\n"
 }

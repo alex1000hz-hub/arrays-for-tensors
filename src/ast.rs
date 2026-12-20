@@ -65,7 +65,7 @@ pub enum Expr {
 #[derive(Debug, Clone, PartialEq)]
 pub enum IndexArg {
     Single(Expr),
-    Slice(Option<Box<Expr>>, Option<Box<Expr>>),
+    Slice(Option<Box<Expr>>, Option<Box<Expr>>, Option<Box<Expr>>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

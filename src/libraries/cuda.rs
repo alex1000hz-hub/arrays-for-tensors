@@ -10,6 +10,7 @@
 //! | `cuda.disable()` / `cuda.desactivar()` | `bool` | Desactiva la GPU en runtime; devuelve el nuevo estado |
 //! | `cuda.compiled()` / `cuda.compilado()` | `bool` | El binario se compiló con `--features cuda` |
 //! | `cuda.name()` / `cuda.nombre()` | `stringt` | Nombre del dispositivo (`"Tesla T4"`) o `""` |
+//! | `cuda.count()` / `cuda.dispositivos()` | `number` | Cantidad de dispositivos CUDA detectados |
 //! | `cuda.precision()` / `cuda.precision()` | `stringt` | `"f64"` por defecto, `"f32"` con `TENSORLANG_CUDA_F32=1` |
 //! | `cuda.info()` / `cuda.informacion()` | `stringt` | Resumen multilínea (incluye el último error, si hay) |
 //!
@@ -22,7 +23,7 @@
 use crate::value::Value;
 
 const CUDA_MEMBERS: &str =
-    "available/disponible, enabled/activo, enable/activar, disable/desactivar, compiled/compilado, name/nombre, precision, info/informacion";
+    "available/disponible, enabled/activo, enable/activar, disable/desactivar, compiled/compilado, name/nombre, count/dispositivos, precision, info/informacion";
 
 /// Bindings que registra `collect cuda`.
 ///
@@ -41,6 +42,7 @@ pub fn resolve_member(path: &str, member: &str) -> Result<Value, String> {
         ("cuda", "disable") | ("cuda", "desactivar") => "cuda.disable",
         ("cuda", "compiled") | ("cuda", "compilado") => "cuda.compiled",
         ("cuda", "name") | ("cuda", "nombre") => "cuda.name",
+        ("cuda", "count") | ("cuda", "dispositivos") => "cuda.count",
         ("cuda", "precision") | ("cuda", "precisión") => "cuda.precision",
         ("cuda", "info") | ("cuda", "informacion") | ("cuda", "información") => "cuda.info",
         _ => {
@@ -80,6 +82,7 @@ pub fn call(id: &str, args: &[Value]) -> Result<Value, String> {
         }
         "cuda.compiled" => Ok(Value::Bool(crate::cuda::is_compiled())),
         "cuda.name" => Ok(Value::Str(crate::cuda::device_name())),
+        "cuda.count" => Ok(Value::Number(crate::cuda::device_count())),
         "cuda.precision" => Ok(Value::Str(
             if crate::cuda::f32_mode() {
                 "f32"
@@ -128,6 +131,10 @@ mod tests {
         assert_eq!(
             native_fn(&resolve_member("cuda", "nombre").unwrap()),
             "cuda.name"
+        );
+        assert_eq!(
+            native_fn(&resolve_member("cuda", "dispositivos").unwrap()),
+            "cuda.count"
         );
         let error = resolve_member("cuda", "noexiste").unwrap_err();
         assert!(error.contains("available/disponible"), "error: {}", error);

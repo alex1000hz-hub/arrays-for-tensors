@@ -119,6 +119,7 @@ feature, todo responde `false`/`""` y el cálculo sigue en CPU):
 | `cuda.disable()` / `cuda.desactivar()` | `bool` | Desactiva la GPU en runtime; devuelve el nuevo estado |
 | `cuda.compiled()` / `cuda.compilado()` | `bool` | El binario se compiló con `--features cuda` |
 | `cuda.name()` / `cuda.nombre()` | `stringt` | Nombre del dispositivo (ej. `"Tesla T4"`) o `""` |
+| `cuda.count()` / `cuda.dispositivos()` | `number` | Cantidad de dispositivos CUDA detectados |
 | `cuda.precision()` | `stringt` | `"f64"` por defecto; `"f32"` con `TENSORLANG_CUDA_F32=1` |
 | `cuda.info()` / `cuda.informacion()` | `stringt` | Resumen multilínea, con el último error si lo hubo |
 
@@ -688,14 +689,17 @@ handle `imagen`: se lee con propiedades (`ancho`, `alto`, `canales`,
 `ruta`) y métodos, y se convierte a tensor para alimentar un modelo.
 
 Formatos soportados: **BMP** sin comprimir (24/32 bits), **PPM/PGM**
-(P6/P5 binario y P3/P2 texto) y **PNG** de 8 bits sin entrelazar
-(tipos 0/2/3/4/6, con inflate propio). JPG todavía **no** está soportado:
-dan error claro en vez de fallar feo. Al guardar, la extensión de la ruta
-decide el formato (`.bmp`, `.ppm`, `.pgm`).
+(P6/P5 binario y P3/P2 texto, de 8 y de 16 bits escalados a 8),
+**PNG** de 8 bits con y sin entrelazar Adam7 (tipos 0/2/3/4/6, con
+inflate propio) y **JPEG baseline** secuencial (SOF0, Huffman, gris o
+YCbCr con cualquier muestreo habitual e intervalos RST, decoder
+propio). El JPEG **progresivo** todavía no está soportado: da error
+claro en vez de fallar feo. Al guardar, la extensión de la ruta
+decide el formato (`.bmp`, `.ppm`, `.pgm`, `.png`; guardar JPG no).
 
 | Llamada | Devuelve | Qué hace |
 |---|---|---|
-| `vision.load(ruta)` | `imagen` | Carga un BMP o PPM/PGM |
+| `vision.load(ruta)` | `imagen` | Carga un BMP, PPM/PGM, PNG o JPEG baseline |
 | `vision.create(ancho, alto)` | `imagen` | Imagen negra RGB nueva |
 | `vision.from_tensor(t, ancho, alto[, canales])` | `imagen` | Arma una imagen desde un tensor de bytes 0..255 |
 | `vision.save(img, ruta)` | `bool` | Guarda según la extensión (`.bmp`, `.ppm`, `.pgm`, `.png`) |

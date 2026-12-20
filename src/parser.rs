@@ -733,34 +733,45 @@ impl Parser {
                 if !self.is(&TokenKind::RBracket) {
                     loop {
                         if self.consume_if(&TokenKind::Colon) {
-                            let end = if self.is(&TokenKind::Comma) || self.is(&TokenKind::RBracket)
+                            let end = if self.is(&TokenKind::Comma)
+                                || self.is(&TokenKind::RBracket)
+                                || self.is(&TokenKind::Colon)
                             {
                                 None
                             } else {
                                 Some(Box::new(self.parse_expr()?))
                             };
-                            if self.consume_if(&TokenKind::Colon) {
-                                return Err(self.error(
-                                    "el paso de slice (tercer valor) todavía no se soporta",
-                                ));
-                            }
-                            parts.push(IndexArg::Slice(None, end));
+                            let step = if self.consume_if(&TokenKind::Colon) {
+                                if self.is(&TokenKind::Comma) || self.is(&TokenKind::RBracket) {
+                                    None
+                                } else {
+                                    Some(Box::new(self.parse_expr()?))
+                                }
+                            } else {
+                                None
+                            };
+                            parts.push(IndexArg::Slice(None, end, step));
                         } else {
                             let first = self.parse_expr()?;
                             if self.consume_if(&TokenKind::Colon) {
                                 let end = if self.is(&TokenKind::Comma)
                                     || self.is(&TokenKind::RBracket)
+                                    || self.is(&TokenKind::Colon)
                                 {
                                     None
                                 } else {
                                     Some(Box::new(self.parse_expr()?))
                                 };
-                                if self.consume_if(&TokenKind::Colon) {
-                                    return Err(self.error(
-                                        "el paso de slice (tercer valor) todavía no se soporta",
-                                    ));
-                                }
-                                parts.push(IndexArg::Slice(Some(Box::new(first)), end));
+                                let step = if self.consume_if(&TokenKind::Colon) {
+                                    if self.is(&TokenKind::Comma) || self.is(&TokenKind::RBracket) {
+                                        None
+                                    } else {
+                                        Some(Box::new(self.parse_expr()?))
+                                    }
+                                } else {
+                                    None
+                                };
+                                parts.push(IndexArg::Slice(Some(Box::new(first)), end, step));
                             } else {
                                 parts.push(IndexArg::Single(first));
                             }

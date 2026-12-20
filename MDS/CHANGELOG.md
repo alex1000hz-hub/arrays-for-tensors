@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.3.0 — 2026-12-20
+
+- **Slices con paso**: `[inicio:fin:paso]` en listas, `stringt` y
+  tensores (p. ej. `[::-1]` invierte, `[::2]` saltea). Paso negativo
+  cuenta para atrás estilo Python; paso `0` es error limpio. En
+  tensores el paso también atraviesa el autograd (el backward
+  esparce el gradiente en las mismas posiciones).
+- **`count`/`contar`**: en `stringt` cuenta ocurrencias sin solapar
+  (`"aaa".count("aa")` → 1; texto vacío es error), en listas cuenta
+  elementos iguales al valor, y en tensores elementos iguales al
+  número.
+- **`vision`**: lee **PNG entrelazado (Adam7)**, **PPM/PGM de 16 bits**
+  (binario big-endian y texto, escalados a 8 bits) y **JPEG baseline**
+  (decoder propio: SOF0/Huffman, gris o YCbCr 4:4:4/4:2:2/4:2:0/4:1:1,
+  intervalos de reinicio RST). El JPEG progresivo sigue sin soporte
+  (error claro) y guardar JPG tampoco. Fixtures reales generados con
+  Pillow en `tests/fixtures/` (validados contra Pillow).
+- **`cuda.count()`/`cuda.dispositivos()`**: cantidad de dispositivos
+  CUDA detectados; `cuda.info()` suma la línea `dispositivos:`.
+- **CLI**: `tensorlang run <archivo.tlang>` como alias de pasar el
+  archivo directo (en el REPL sigue siendo `/run`).
+
 ## 1.2.0 — 2026-12-20
 
 - **Soporte CUDA opcional** (`--features cuda`, `cudarc` con

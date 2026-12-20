@@ -387,3 +387,111 @@ fn lista_insertar_quitar_y_aplanar() {
         assert_error_contains(&output, needle);
     }
 }
+
+#[test]
+fn string_index_y_slice() {
+    let output = run_source(
+        "string_index",
+        "write(\"hola\"[1])\nwrite(\"hola\"[-1])\nwrite(\"hola\"[1:3])\nwrite(\"hola\"[:2])\nwrite(\"hola\"[2:])\nwrite(\"ñandú\"[0])\nwrite(\"hola\"[0:99])\n",
+    );
+    assert!(
+        output.status.success(),
+        "exit={:?}\nstdout: {:?}\nstderr: {:?}",
+        output.status,
+        stdout_of(&output),
+        stderr_of(&output)
+    );
+    let stdout = stdout_of(&output);
+    assert_eq!(
+        stdout, "o\na\nol\nho\nla\nñ\nhola\n",
+        "stdout: {:?}",
+        stdout
+    );
+
+    let cases: &[(&str, &str)] = &[
+        (
+            "write(\"hola\"[9])\n",
+            "Índice 9 fuera de rango para un stringt de 4 carácter(es)",
+        ),
+        (
+            "write(\"hola\"[1, 2])\n",
+            "solo admite un índice o un slice",
+        ),
+        ("write(\"hola\"[1.5])\n", "debe ser un número entero"),
+    ];
+    for (source, needle) in cases {
+        let output = run_source("string_index_bad", source);
+        assert_error_contains(&output, needle);
+    }
+}
+
+#[test]
+fn slice_con_paso_en_lista_texto_y_tensor() {
+    let output = run_source(
+        "slice_paso",
+        "let xs = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]\nwrite(xs[::2])\nwrite(xs[::-1])\nwrite(xs[8:2:-2])\nwrite(xs[1:5:2])\nwrite(xs[5::-1])\nwrite(xs[-2::-2])\nlet s = \"abcdefgh\"\nwrite(s[::2])\nwrite(s[::-1])\nwrite(s[5:1:-1])\nlet t = tensor([[1, 2, 3, 4], [5, 6, 7, 8]])\nwrite(t[:, ::2])\nwrite(t[::-1, :])\nlet v = var(tensor([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]))\nlet q = v[:, ::-1].sum()\nq.backward()\nwrite(v.grad)\n",
+    );
+    assert!(
+        output.status.success(),
+        "exit={:?}\nstdout: {:?}\nstderr: {:?}",
+        output.status,
+        stdout_of(&output),
+        stderr_of(&output)
+    );
+    let stdout = stdout_of(&output);
+    assert_eq!(
+        stdout,
+        "[0, 2, 4, 6, 8]\n[9, 8, 7, 6, 5, 4, 3, 2, 1, 0]\n[8, 6, 4]\n[1, 3]\n[5, 4, 3, 2, 1, 0]\n[8, 6, 4, 2, 0]\naceg\nhgfedcba\nfedc\n[[1, 3], [5, 7]]\n[[5, 6, 7, 8], [1, 2, 3, 4]]\n[[1, 1, 1], [1, 1, 1]]\n",
+        "stdout: {:?}",
+        stdout
+    );
+
+    let cases: &[(&str, &str)] = &[
+        (
+            "let xs = [1, 2, 3]\nwrite(xs[::0])\n",
+            "paso del slice no puede ser 0",
+        ),
+        ("write(\"hola\"[::0])\n", "paso del slice no puede ser 0"),
+        (
+            "let t = tensor([[1, 2], [3, 4]])\nwrite(t[::0, :])\n",
+            "paso del slice no puede ser 0",
+        ),
+        (
+            "let xs = [1, 2, 3]\nwrite(xs[::1.5])\n",
+            "debe ser un número entero",
+        ),
+    ];
+    for (source, needle) in cases {
+        let output = run_source("slice_paso_bad", source);
+        assert_error_contains(&output, needle);
+    }
+}
+
+#[test]
+fn contar_en_texto_y_lista() {
+    let output = run_source(
+        "contar",
+        "write(\"hola hola chau\".count(\"hola\"))\nwrite(\"aaa\".contar(\"aa\"))\nwrite(\"hola\".contar(\"z\"))\nwrite([1, 2, 2, 3, 2].count(2))\nlet xs = [1, 2, 2, 3, 2, \"x\"][0:5]\nwrite(xs.count(2))\nwrite([\"a\", \"b\", \"a\"].contar(\"a\"))\nwrite([].count(1))\n",
+    );
+    assert!(
+        output.status.success(),
+        "exit={:?}\nstdout: {:?}\nstderr: {:?}",
+        output.status,
+        stdout_of(&output),
+        stderr_of(&output)
+    );
+    assert_eq!(stdout_of(&output), "2\n1\n0\n3\n3\n2\n0\n");
+
+    let cases: &[(&str, &str)] = &[
+        (
+            "write(\"hola\".count(\"\"))\n",
+            "el texto a contar no puede ser vacío",
+        ),
+        ("write(\"hola\".count(2))\n", "debe ser stringt"),
+        ("write([1].count())\n", "espera 1 argumento"),
+    ];
+    for (source, needle) in cases {
+        let output = run_source("contar_bad", source);
+        assert_error_contains(&output, needle);
+    }
+}

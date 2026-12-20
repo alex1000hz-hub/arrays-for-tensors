@@ -272,13 +272,21 @@ pub fn device_name() -> String {
         .unwrap_or_default()
 }
 
+/// Cantidad de dispositivos CUDA detectados (0 si no hay ninguno usable).
+pub fn device_count() -> i64 {
+    backend()
+        .map(|found| found.device_count() as i64)
+        .unwrap_or(0)
+}
+
 /// Resumen legible para `cuda.info()` y para diagnosticar en Colab.
 pub fn summary() -> String {
     let name = device_name();
     let mut text = format!(
-        "cuda compilado: {}\ndisponible: {}\nactivo: {}\nprecision: {}\ndispositivo: {}",
+        "cuda compilado: {}\ndisponible: {}\ndispositivos: {}\nactivo: {}\nprecision: {}\ndispositivo: {}",
         if is_compiled() { "si" } else { "no" },
         if available() { "si" } else { "no" },
+        device_count(),
         if enabled() { "si" } else { "no" },
         if f32_mode() {
             "f32 (aproximado)"
@@ -608,6 +616,7 @@ mod backend {
         ctx: Arc<CudaContext>,
         stream: Arc<CudaStream>,
         name: String,
+        count: i32,
         precise64: Precision,
         precise32: OnceLock<Option<Precision>>,
     }
@@ -692,6 +701,7 @@ mod backend {
             ctx,
             stream,
             name,
+            count,
             precise64,
             precise32: OnceLock::new(),
         })
@@ -724,6 +734,10 @@ mod backend {
     impl Backend {
         pub fn device_name(&self) -> String {
             self.name.clone()
+        }
+
+        pub fn device_count(&self) -> i32 {
+            self.count
         }
 
         fn precision(&self, f32_mode: bool) -> Result<&Precision, String> {
@@ -986,6 +1000,10 @@ mod backend {
     impl Backend {
         pub fn device_name(&self) -> String {
             String::new()
+        }
+
+        pub fn device_count(&self) -> i32 {
+            0
         }
 
         #[allow(clippy::too_many_arguments)]

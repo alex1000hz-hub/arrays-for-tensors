@@ -27,7 +27,7 @@ pub enum ReduceKind {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Selection {
     Index(usize),
-    Slice { start: usize, len: usize },
+    Slice { start: usize, len: usize, step: i64 },
 }
 
 fn apply_elem(op: ElemOp, left: f64, right: f64) -> Result<f64, String> {
@@ -854,8 +854,16 @@ impl Tensor {
                 };
                 match selection {
                     Some(Selection::Index(i)) => input_index.push(i),
-                    Some(Selection::Slice { start, .. }) => {
-                        input_index.push(start + out_index[pos]);
+                    Some(Selection::Slice { start, step, .. }) => {
+                        let at = start as i64 + out_index[pos] as i64 * step;
+                        if at < 0 || at as usize >= self.shape[dim] {
+                            return Err(format!(
+                                "Índice de slice {} fuera de rango para la forma {}",
+                                at,
+                                format_shape(&self.shape)
+                            ));
+                        }
+                        input_index.push(at as usize);
                         pos += 1;
                     }
                     None => {

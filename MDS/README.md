@@ -13,7 +13,7 @@ regresión): [`plan.md`](plan.md).
 
 - **Los binarios no van en el repo.** GitHub guarda solo el código fuente;
   `tensorlang.exe`, `tensorlang-gui.exe` y las DLLs de GTK van en el
-  **Release v1.0.1** (o los compilás vos: ver `requirements.txt`). No
+  **Release más reciente** (o los compilás vos: ver `requirements.txt`). No
   tienen firma digital, así que algún antivirus puede marcarlos:
   descargalos solo de la página oficial del proyecto o compilá desde
   el código.
@@ -26,8 +26,10 @@ regresión): [`plan.md`](plan.md).
   (1.000.000), texto (1M caracteres), listas (1M ítems), tensores
   (10M elementos) y timeouts en procesos externos. Los errores salen por
   stderr con línea y mensaje, sin panics.
-- **Alcance actual:** CPU en f64, sin GPU; `vision` lee BMP/PPM (PNG/JPG
-  todavía no); los ejemplos de entrenamiento reentrenan en cada corrida.
+- **Alcance actual:** CPU en f64 (con CUDA opcional vía
+  `--features cuda`, ver la sección CUDA); `vision` lee BMP, PPM/PGM,
+  PNG y JPEG baseline (el progresivo todavía no); los ejemplos de
+  entrenamiento reentrenan en cada corrida.
 
 ## Cómo correr un programa
 
@@ -271,13 +273,16 @@ c
   `trim_end`/`recortar_fin`, `lines`/`lineas` (lista de líneas),
   `split`/`dividir`, `contains`/`contiene`, `starts_with`/`empieza_con`,
   `ends_with`/`termina_con`, `index_of`/`indice` (posición en caracteres,
-  `-1` si no está), `replace`/`reemplazar`, `repeat`/`repetir`,
+  `-1` si no está), `count`/`contar` (ocurrencias sin solapar del texto),
+  `replace`/`reemplazar`, `repeat`/`repetir`,
   `to_number`/`a_numero` y `chars`/`a_lista`.
 - Listas: propiedades `len` y `empty`/`vacia`; métodos `push`/`agregar`,
   `insert`/`insertar` (índice `0..=len`), `remove`/`quitar` (acepta
   negativos), `flatten`/`aplanar` (un nivel; conserva los valores sueltos),
   `concat`/`concatenar`, `reverse`/`reverso`, `sort`/`ordenar`,
-  `contains`/`contiene`, `index_of`/`indice`, `join`/`unir`,
+  `contains`/`contiene`, `index_of`/`indice`, `count`/`contar`
+  (cuántos elementos iguales al valor; en un tensor cuenta elementos
+  iguales al número), `join`/`unir`,
   `take`/`tomar`, `skip`/`saltar`, `first`/`primero` y
   `last`/`ultimo`. Los métodos devuelven una lista nueva (no mutan).
 - `for x in ...` acepta listas, tensores 1D y `stringt`; sobre un texto
@@ -573,7 +578,11 @@ Métodos del tokenizer:
 
 Las `List` (por ejemplo `tok.vocab`, `tok.merge_rules()`,
 `paths.list(...).archivos` o `nb.celdas`) se indexan con `[i]` (también
-índices negativos) y `[inicio:fin]` (fin exclusivo), y tienen
+índices negativos), `[inicio:fin]` (fin exclusivo) y
+`[inicio:fin:paso]` (el paso saltea elementos; con paso negativo
+cuenta para atrás, p. ej. `[::-1]` invierte, y paso `0` es error).
+El paso también aplica a slices de `stringt` y de tensores
+(incluido el gradiente en autograd), y tienen
 propiedades `.len` (`.length`/`.size`) y `.vacia`/`.empty`.
 
 Las ids y el tamaño del vocabulario dependen del corpus de entrenamiento:
@@ -655,7 +664,9 @@ Todas se importan con `collect` (proxy lazy) y su detalle está en
   unidad, `C:foo` es relativa (solo `C:/...` es absoluta) y
   `with_extension` no toca carpetas terminadas en `/`.
 - `vision`: imágenes simples, sin dependencias: `load(ruta)` (BMP sin
-  comprimir, PPM/PGM y PNG 8 bits; JPG todavía no), `create(ancho, alto)`,
+  comprimir, PPM/PGM de 8 y 16 bits, PNG 8 bits con y sin entrelazar
+  Adam7, y JPEG baseline; el progresivo todavía no y guardar JPG
+  tampoco), `create(ancho, alto)`,
   `from_tensor(t, ancho, alto[, canales])`, `save(img, ruta)` (según la
   extensión `.bmp`/`.ppm`/`.pgm`/`.png`), `describe(img)` (frase con tamaño,
   brillo, color predominante y bordes), `stats(img)`,
@@ -881,7 +892,7 @@ timeout configurable y matan el proceso ante entradas inválidas o
 vencimiento. El lenguaje incluye métodos integrados de texto y listas
 (`upper`, `split`, `push`, `sort`, `join`, `insert`, `remove`, `flatten`,
 ...) y `for x in lista`, además de `for ... step/paso` y `assert`.
-La suite actual tiene 417 tests pasados, 0 fallidos y 3 ignorados (los
+La suite actual tiene 440 tests pasados, 0 fallidos y 3 ignorados (los
 que requieren red). La fase siguiente es GPU y más piezas de IA; ver
 [docs/ROADMAP_IA.md](docs/ROADMAP_IA.md),
 [docs/VISION.md](docs/VISION.md) y [BASE.md](BASE.md).

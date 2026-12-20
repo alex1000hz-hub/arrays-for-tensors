@@ -3,7 +3,7 @@
 > Estado: **verificada** (CPU; el backend CUDA espera prueba en GPU
 > real, ver la última ronda). Las rondas al final registran resultados
 > reales; la suite completa y `scripts/check.ps1` se ejecutaron por
-> última vez el 2026-12-20: **433 tests pasados, 0 fallidos,
+> última vez el 2026-12-20: **440 tests pasados, 0 fallidos,
 > 3 ignorados** en ambos modos de compilación (con y sin `--features
 > cuda`) y GUI **9/9 PASS** (`RESULTADO: OK`).
 
@@ -1506,6 +1506,51 @@ ejemplos permanentes quedaron en `examples/` y en
   una GPU. La prueba es del usuario en Google Colab (runtime T4)
   con los pasos del README; si algo falla, `cuda.info()` trae el
   error resumido para reportar.
+
+### Release 1.3.0: slice con paso, count, PNG Adam7/PPM16 y JPEG baseline (2026-12-20)
+
+- **Slice con paso** `[inicio:fin:paso]` estilo Python en listas,
+  `stringt` y tensores: `IndexArg::Slice` suma el tercer campo, un
+  helper único (`slice_indices`) concentra la semántica (paso
+  positivo con clampeo como antes; negativo desde el último hasta
+  antes del primero; `0` es error limpio) y `Selection::Slice` lleva
+  `step` para que `Tensor::select` y el backward del autograd
+  esparzan en las mismas posiciones. Tests:
+  `slice_con_paso_en_lista_texto_y_tensor` (incluye gradiente con
+  paso negativo).
+- **`count`/`contar`** en `stringt` (ocurrencias sin solapar; vacío
+  es error), en listas (misma igualdad que `contains`) y en tensores
+  (elementos iguales al número; necesario porque un literal
+  numérico como `[1, 2, 2]` es un tensor 1D, no una lista). Test:
+  `contar_en_texto_y_lista`.
+- **`cuda.count()`/`cuda.dispositivos()`**: reutiliza el conteo de
+  la inicialización del backend (sin llamada nueva a `cudarc`);
+  `cuda.info()` suma `dispositivos:`. Test `cuda_count_cero_sin_gpu`.
+- **CLI**: `tensorlang run <archivo>` como alias de archivo directo
+  (además de `/run` en el REPL). Test `run_subcomando_ok`.
+- **`vision`**: PNG entrelazado **Adam7** (pasadas con filtro propio
+  por pasada y esparcido al buffer final, incluidos grises
+  empaquetados <8 bits), **PPM/PGM de 16 bits** (binario big-endian
+  y texto, escalados a 8) y **JPEG baseline** con decoder propio
+  (SOF0, Huffman canónico reutilizando el del inflate generalizado
+  a 16 bits, DQT/DHT/DRI con RST, IDCT separable f64, muestreos
+  4:4:4/4:2:2/4:2:0/4:1:1 genéricos, YCbCr→RGB o RGB directo). El
+  JPEG progresivo (SOF2) da error claro y guardar JPG no está
+  soportado. Fixtures reales generados con Pillow en
+  `tests/fixtures/` (gris degradado, RGB 4:2:0, sólido 4:4:4,
+  progresivo para el error, y un RST manual codificado a mano con
+  `restart_interval=1`); todos verificados contra Pillow antes de
+  embeberlos, y el decoder coincide en píxeles de control (exacto
+  en gris/sólido/RST; en RGB 4:2:0 difiere solo por el upsampling
+  de croma más simple). Barrido de truncados/mutaciones del fixture
+  sin panics. Unitarios: `png_adam7_rgb_y_gris2`,
+  `jpeg_baseline_gris_rgb_rst_y_errores` (+16 bits dentro de
+  `ppm_binario_y_texto`) e integración `jpg_load_gris_y_rgb`.
+- Versión **1.3.0** en `Cargo.toml`, GUI (`--version`) e instalador;
+  entrada en `CHANGELOG.md`; docs en README (métodos, slices,
+  alcance), `librerias/README.md` (vision/cuda) y el doc del módulo
+  `vision`. Suite: **440 pasados, 0 fallidos, 3 ignorados** en ambos
+  modos de compilación; `clippy -D warnings` limpio en ambos.
 
 
 
