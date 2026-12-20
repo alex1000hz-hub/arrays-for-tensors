@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.3.1 — 2026-12-20
+
+- **Compatibilidad `.note` MathNote ↔ TensorLang, en los dos
+  sentidos:**
+  - La librería `notebooks` acepta al leer el alias de formato
+    `"mathnote"` (el del README viejo de MathNote) además de
+    `"TENSORLANG-NOTE"`, y `strokes`/`procedure` como arreglos JSON
+    (los conserva: trazos serializados y procedimiento numerado en
+    vez de perderse en `""`).
+  - Las notas guardadas por la GUI vieja de MathNote (toda la salida
+    formateada en `result` y `procedure` vacío) se separan al leer:
+    `result`, `procedure`, `numeric` y `engine` quedan como campos
+    del modelo, igual que los devuelve `run.math`.
+  - Al escribir, `numeric`/`engine` del modelo se persisten como
+    claves extra solo si no están vacíos; la GUI de MathNote las
+    ignora y sigue abriendo el archivo (verificado con su loader C
+    real: una nota de TensorLang con esas claves y `result_tensor`
+    carga la primera celda sin error).
+- La GUI de MathNote ahora guarda `result`/`procedure`
+  estructurados del último run del engine en vez de volcar la
+  salida formateada en `result` y dejar `procedure` vacío (y los
+  conserva al re-guardar una nota cargada). Su README describe por
+  fin el formato real (`TENSORLANG-NOTE`, `strokes` como string
+  JSON del lienzo, `procedure` string numerado).
+
 ## 1.3.0 — 2026-12-20
 
 - **Slices con paso**: `[inicio:fin:paso]` en listas, `stringt` y

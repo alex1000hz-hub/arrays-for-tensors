@@ -893,7 +893,7 @@ celdas) y las ejecuta desde AFT, con `collect notebooks`:
 
 | Llamada | Devuelve |
 |---|---|
-| `notebooks.file(ruta, "read")` | Modelo con `title`, `formula`, `strokes`, `result`, `procedure`, `result_tensor`, `created` y `celdas` (los campos de la primera celda en la raíz; `celdas` es la `List` de todas) |
+| `notebooks.file(ruta, "read")` | Modelo con `title`, `formula`, `strokes`, `result`, `procedure`, `numeric`, `engine`, `result_tensor`, `created` y `celdas` (los campos de la primera celda en la raíz; `celdas` es la `List` de todas) |
 | `run.math(nota)` | Modelo con `result`, `procedure` (numerado), `numeric`, `engine`, `formula`, `result_tensor`, `result_number` |
 | `notebooks.file(ruta, "write", nota)` | `true` al guardar la nota en disco (tiene una celda) |
 | `notebooks.file(ruta, "append", nota)` | `true` al agregar una celda al final; crea la nota si no existe y conserva `title`/`created` |
@@ -902,11 +902,25 @@ celdas) y las ejecuta desde AFT, con `collect notebooks`:
 | `notebooks.eval(formula)` | Igual que `run.math` sobre una nota ad hoc con `formula`, sin tocar el disco |
 
 Cada celda es un `Model` con `formula`, `strokes`, `result`,
-`procedure` y `result_tensor`. En `"append"`, si la nota ya existe se
+`procedure`, `numeric`, `engine` y `result_tensor` (`numeric`/`engine`
+solo se escriben en el archivo si no están vacíos; la GUI de MathNote
+los ignora al leer). En `"append"`, si la nota ya existe se
 mantienen su `title` y `created` (solo se completa `title` si estaba
 vacío, y `created` si faltaba); si no existe se crea con el `title` de
 la nota entrante y la fecha actual. Un índice fuera de rango en
 `notebooks.cell` falla con error claro.
+
+Compatibilidad con la GUI de MathNote, en los dos sentidos: al leer
+se acepta `format` `"TENSORLANG-NOTE"` (el que escribe la GUI) o
+`"mathnote"` (el que documentaba su README viejo), `strokes` y
+`procedure` como arreglos JSON (se conservan: los trazos
+serializados y el procedimiento numerado por líneas) y las salidas
+de versiones viejas de la GUI que guardaban todo formateado en
+`result` (`Resultado: ...`, `Procedimiento:`, `Numerico:`, `Motor:`)
+con `procedure` vacío — al leerlas se separan en
+`result`/`procedure`/`numeric`/`engine`. Al escribir siempre sale
+`TENSORLANG-NOTE` con esos campos como strings, que es lo que la
+GUI lee (ella usa la primera celda).
 
 Validaciones al leer: si el JSON trae `version`, debe ser el entero `1`
 (un `"1"` o `1.5` da error `'version' debe ser el número entero 1`); un

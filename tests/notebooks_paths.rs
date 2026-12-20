@@ -479,3 +479,126 @@ fn notebooks_run_math_respeta_timeout_del_engine() {
     );
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn notebooks_lee_formato_mathnote_con_arreglos() {
+    // El README viejo de MathNote documentaba format "mathnote" con
+    // strokes/procedure como arreglos JSON: al leerlos no se pierden.
+    let root = unique_dir("mathnote_arr");
+    let sub = root.join("sub");
+    fs::create_dir_all(&sub).expect("crear subcarpeta");
+    fs::write(
+        sub.join("viejo.note"),
+        r#"{"format":"mathnote","version":1,"title":"viejo","created":"2026-12-15T00:00:00Z","cells":[{"formula":"x^2 - 4 = 0","strokes":[{"x":1,"y":2},{"x":3,"y":4}],"result":"x = -2, x = 2","procedure":["Planteo de la ecuacion","Factorizacion"]}]}"#,
+    )
+    .expect("escribir viejo.note");
+    let code = concat!(
+        "collect paths\n",
+        "collect notebooks\n",
+        "let archivo = relative.path(__here__) + \"viejo.note\"\n",
+        "write(notebooks.count(archivo))\n",
+        "let nb = notebooks.file(archivo, \"read\")\n",
+        "write(nb.formula)\n",
+        "write(nb.result)\n",
+        "write(nb.procedure)\n",
+        "write(nb.strokes.contains(\"\\\"x\\\": 1\"))\n",
+        "<end>\n",
+    );
+    let output = run_program_file(&sub, code);
+    let stdout = assert_success(&output);
+    assert_eq!(
+        stdout,
+        "1\nx^2 - 4 = 0\nx = -2, x = 2\n1. Planteo de la ecuacion\n2. Factorizacion\ntrue\n",
+        "stdout: {:?}",
+        stdout
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn notebooks_separa_salida_formateada_de_mathnote() {
+    // Notas guardadas por la GUI vieja de MathNote: toda la salida
+    // formateada en `result` y procedure vacío. Al leerlas con esta
+    // librería se separan result/procedure/numeric/engine.
+    let root = unique_dir("mathnote_legacy");
+    let sub = root.join("sub");
+    fs::create_dir_all(&sub).expect("crear subcarpeta");
+    fs::write(
+        sub.join("legacy.note"),
+        r#"{"format":"TENSORLANG-NOTE","version":1,"title":"legacy","created":"2026-12-15T00:00:00Z","cells":[{"formula":"x^2 - 4 = 0","strokes":"[]","result":"Resultado: x = -2, x = 2\nProcedimiento:\n1. Planteo\n2. Factorizar\nNumerico: [-2.0, 2.0]\nMotor: sympy 1.14.0 | numpy 2.5.3\n","procedure":""}]}"#,
+    )
+    .expect("escribir legacy.note");
+    let code = concat!(
+        "collect paths\n",
+        "collect notebooks\n",
+        "let archivo = relative.path(__here__) + \"legacy.note\"\n",
+        "let nb = notebooks.file(archivo, \"read\")\n",
+        "write(nb.result)\n",
+        "write(nb.procedure)\n",
+        "write(nb.numeric)\n",
+        "write(nb.engine)\n",
+        "<end>\n",
+    );
+    let output = run_program_file(&sub, code);
+    let stdout = assert_success(&output);
+    assert_eq!(
+        stdout,
+        "x = -2, x = 2\n1. Planteo\n2. Factorizar\n[-2.0, 2.0]\nsympy 1.14.0 | numpy 2.5.3\n",
+        "stdout: {:?}",
+        stdout
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn notebooks_write_preserva_numeric_y_engine() {
+    // Un modelo de run.math (con numeric/engine) va al .note y vuelve:
+    // esas claves extra no rompen el formato TENSORLANG-NOTE.
+    let root = unique_dir("numeric_engine");
+    let sub = root.join("sub");
+    fs::create_dir_all(&sub).expect("crear subcarpeta");
+    let note_path = sub.join("con_num.note");
+    let note_path_str = note_path.to_string_lossy().replace('\\', "/");
+    let code = format!(
+        r#"collect notebooks
+model {{
+    title := "con num"
+    formula := "x^2 - 4 = 0"
+    result := "x = -2, x = 2"
+    procedure := "1. Planteo"
+    numeric := "[-2.0, 2.0]"
+    engine := "sympy 1.14.0"
+}}
+notebooks.file("{note_path_str}", "write", model)
+let nb = notebooks.file("{note_path_str}", "read")
+write(nb.numeric)
+write(nb.engine)
+write(nb.result)
+<end>
+"#
+    );
+    let output = run_program_file(&sub, &code);
+    let stdout = assert_success(&output);
+    assert_eq!(
+        stdout, "[-2.0, 2.0]\nsympy 1.14.0\nx = -2, x = 2\n",
+        "stdout: {:?}",
+        stdout
+    );
+    let saved = fs::read_to_string(&note_path).expect("leer la nota guardada");
+    assert!(
+        saved.contains("\"format\": \"TENSORLANG-NOTE\""),
+        "guardado: {}",
+        saved
+    );
+    assert!(
+        saved.contains("\"numeric\": \"[-2.0, 2.0]\""),
+        "guardado: {}",
+        saved
+    );
+    assert!(
+        saved.contains("\"engine\": \"sympy 1.14.0\""),
+        "guardado: {}",
+        saved
+    );
+    let _ = fs::remove_dir_all(&root);
+}

@@ -744,6 +744,11 @@ Todas se importan con `collect` (proxy lazy) y su detalle está en
   Al leer valida `version` (debe ser el entero `1`) y que
   `result_tensor` sea numérico y rectangular (error claro en vez de
   `nil`); al escribir, los números no finitos se guardan como `null`.
+  Compatible con la GUI de MathNote en los dos sentidos: lee sus
+  notas (incluidas las viejas con la salida formateada en `result`,
+  que separa en `result`/`procedure`/`numeric`/`engine`, y el
+  formato `"mathnote"` con arreglos) y escribe `TENSORLANG-NOTE`
+  que la GUI abre (usa la primera celda).
   `run.math` usa `MATHNOTE_ENGINE`, elige Python con `MATHNOTE_PYTHON`
   (o `AFT_PYTHON`) y respeta `MATHNOTE_TIMEOUT` en segundos (defecto
   60; `0` lo desactiva); si vence, mata el proceso y da error.
@@ -892,7 +897,7 @@ timeout configurable y matan el proceso ante entradas inválidas o
 vencimiento. El lenguaje incluye métodos integrados de texto y listas
 (`upper`, `split`, `push`, `sort`, `join`, `insert`, `remove`, `flatten`,
 ...) y `for x in lista`, además de `for ... step/paso` y `assert`.
-La suite actual tiene 440 tests pasados, 0 fallidos y 3 ignorados (los
+La suite actual tiene 443 tests pasados, 0 fallidos y 3 ignorados (los
 que requieren red). La fase siguiente es GPU y más piezas de IA; ver
 [docs/ROADMAP_IA.md](docs/ROADMAP_IA.md),
 [docs/VISION.md](docs/VISION.md) y [BASE.md](BASE.md).

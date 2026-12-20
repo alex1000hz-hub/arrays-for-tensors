@@ -584,7 +584,146 @@ struct NoteCell {
     strokes: String,
     result: String,
     procedure: String,
+    numeric: String,
+    engine: String,
     result_tensor_json: Option<String>,
+}
+
+/// Texto de un campo de celda que en MathNote puede venir como string
+/// (formato real de la GUI) o, en archivos escritos a mano siguiendo
+/// su README viejo, como arreglo: los elementos de texto se unen con
+/// `\n` y el resto se serializa como JSON en vez de perderse en "".
+fn note_field_text(node: &NoteJson, key: &str) -> String {
+    match note_obj_get(node, key) {
+        Some(NoteJson::Str(text)) => text.clone(),
+        Some(NoteJson::Num(number)) => format_json_number(*number),
+        Some(NoteJson::Arr(items)) => items
+            .iter()
+            .map(|item| match item {
+                NoteJson::Str(text) => text.clone(),
+                NoteJson::Num(number) => format_json_number(*number),
+                other => note_json_to_string(other),
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        Some(other) => note_json_to_string(other),
+        None => String::new(),
+    }
+}
+
+/// Los trazos en la GUI de MathNote son un string con el JSON del
+/// lienzo (`[[x,y],...]`). Si un archivo los trae como arreglo/objeto
+/// JSON de verdad, se conserva serializado tal cual.
+fn note_strokes_text(node: &NoteJson) -> String {
+    match note_obj_get(node, "strokes") {
+        Some(NoteJson::Str(text)) => text.clone(),
+        Some(other) => note_json_to_string(other),
+        None => String::new(),
+    }
+}
+
+/// El procedimiento puede ser un string (formato de la GUI y de esta
+/// librería, ya numerado por líneas) o un arreglo de pasos como el
+/// que devuelve el engine: en ese caso se numera igual que en
+/// `run.math`, salvo pasos que ya traigan su número.
+fn note_procedure_text(node: &NoteJson) -> String {
+    match note_obj_get(node, "procedure") {
+        Some(NoteJson::Str(text)) => text.clone(),
+        Some(NoteJson::Arr(items)) => items
+            .iter()
+            .enumerate()
+            .map(|(index, item)| {
+                let step = match item {
+                    NoteJson::Str(text) => text.clone(),
+                    NoteJson::Num(number) => format_json_number(*number),
+                    other => note_json_to_string(other),
+                };
+                let already_numbered = {
+                    let digits: String =
+                        step.chars().take_while(|ch| ch.is_ascii_digit()).collect();
+                    !digits.is_empty() && step[digits.len()..].starts_with(". ")
+                };
+                if already_numbered {
+                    step
+                } else {
+                    format!("{}. {}", index + 1, step)
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        Some(NoteJson::Num(number)) => format_json_number(*number),
+        Some(other) => note_json_to_string(other),
+        None => String::new(),
+    }
+}
+
+/// Las notas guardadas por versiones viejas de la GUI de MathNote
+/// volcaban toda la salida formateada en `result` y dejaban
+/// `procedure` vacío:
+///
+/// ```text
+/// Resultado: <result>
+/// Procedimiento:
+/// 1. ...
+/// Numerico: <numeric>
+/// Motor: <engine>
+/// ```
+///
+/// o bien `Error: <error>` + procedimiento. Si una celda trae esa
+/// forma, se separa en los campos estructurados equivalentes.
+fn split_legacy_mathnote_output(cell: &mut NoteCell) {
+    if !cell.procedure.is_empty() {
+        return;
+    }
+    let text = cell.result.clone();
+    let first_prefix = text
+        .strip_prefix("Resultado:")
+        .or_else(|| text.strip_prefix("Error:"));
+    let Some(first) = first_prefix else {
+        return;
+    };
+    #[derive(PartialEq)]
+    enum Section {
+        Result,
+        Procedure,
+        Numeric,
+        Engine,
+    }
+    let mut section = Section::Result;
+    let mut saw_marker = false;
+    let first_line = first.lines().next().unwrap_or("");
+    let mut result_lines: Vec<String> = vec![first_line.trim_start().to_string()];
+    let mut procedure_lines: Vec<String> = Vec::new();
+    let mut numeric_lines: Vec<String> = Vec::new();
+    let mut engine_lines: Vec<String> = Vec::new();
+    for line in text.lines().skip(1) {
+        if line == "Procedimiento:" {
+            section = Section::Procedure;
+            saw_marker = true;
+        } else if let Some(value) = line.strip_prefix("Numerico:") {
+            section = Section::Numeric;
+            saw_marker = true;
+            numeric_lines.push(value.trim_start().to_string());
+        } else if let Some(value) = line.strip_prefix("Motor:") {
+            section = Section::Engine;
+            saw_marker = true;
+            engine_lines.push(value.trim_start().to_string());
+        } else {
+            match section {
+                Section::Result => result_lines.push(line.to_string()),
+                Section::Procedure => procedure_lines.push(line.to_string()),
+                Section::Numeric => numeric_lines.push(line.to_string()),
+                Section::Engine => engine_lines.push(line.to_string()),
+            }
+        }
+    }
+    if !saw_marker {
+        return;
+    }
+    cell.result = result_lines.join("\n").trim_end().to_string();
+    cell.procedure = procedure_lines.join("\n").trim_end().to_string();
+    cell.numeric = numeric_lines.join("\n").trim().to_string();
+    cell.engine = engine_lines.join("\n").trim().to_string();
 }
 
 #[derive(Clone)]
@@ -602,13 +741,17 @@ fn parse_note_cell(node: &NoteJson) -> Result<NoteCell, String> {
         Some(NoteJson::Null) | None => None,
         Some(value) => Some(note_json_to_string(value)),
     };
-    Ok(NoteCell {
-        formula: note_field_str(node, "formula"),
-        strokes: note_field_str(node, "strokes"),
-        result: note_field_str(node, "result"),
-        procedure: note_field_str(node, "procedure"),
+    let mut cell = NoteCell {
+        formula: note_field_text(node, "formula"),
+        strokes: note_strokes_text(node),
+        result: note_field_text(node, "result"),
+        procedure: note_procedure_text(node),
+        numeric: note_field_text(node, "numeric"),
+        engine: note_field_text(node, "engine"),
         result_tensor_json,
-    })
+    };
+    split_legacy_mathnote_output(&mut cell);
+    Ok(cell)
 }
 
 fn parse_note_document(text: &str) -> Result<NoteDocument, String> {
@@ -623,9 +766,14 @@ fn parse_note_document(text: &str) -> Result<NoteDocument, String> {
         Some(NoteJson::Str(text)) => text.as_str(),
         _ => "",
     };
-    if format != "TENSORLANG-NOTE" {
+    // La GUI de MathNote escribe TENSORLANG-NOTE; "mathnote" es el
+    // nombre que documentó su README viejo y puede aparecer en
+    // archivos escritos a mano. Se aceptan los dos al leer; al
+    // escribir siempre sale TENSORLANG-NOTE (lo que espera la GUI).
+    if format != "TENSORLANG-NOTE" && format != "mathnote" {
         return Err(
-            "El archivo no es una nota .note válida (format debe ser TENSORLANG-NOTE)".to_string(),
+            "El archivo no es una nota .note válida (format debe ser TENSORLANG-NOTE o mathnote)"
+                .to_string(),
         );
     }
     if let Some(version_node) = note_obj_get(&root, "version") {
@@ -697,6 +845,8 @@ fn cell_model_fields(cell: &NoteCell) -> Result<Vec<(String, Value)>, String> {
         ("strokes".to_string(), Value::Str(cell.strokes.clone())),
         ("result".to_string(), Value::Str(cell.result.clone())),
         ("procedure".to_string(), Value::Str(cell.procedure.clone())),
+        ("numeric".to_string(), Value::Str(cell.numeric.clone())),
+        ("engine".to_string(), Value::Str(cell.engine.clone())),
         ("result_tensor".to_string(), cell_result_tensor(cell)?),
     ])
 }
@@ -709,6 +859,8 @@ fn document_to_value(document: &NoteDocument) -> Result<Value, String> {
             (Some(cell), "strokes") => cell.strokes.clone(),
             (Some(cell), "result") => cell.result.clone(),
             (Some(cell), "procedure") => cell.procedure.clone(),
+            (Some(cell), "numeric") => cell.numeric.clone(),
+            (Some(cell), "engine") => cell.engine.clone(),
             _ => String::new(),
         }
     };
@@ -729,6 +881,8 @@ fn document_to_value(document: &NoteDocument) -> Result<Value, String> {
             "procedure".to_string(),
             Value::Str(first_field("procedure")),
         ),
+        ("numeric".to_string(), Value::Str(first_field("numeric"))),
+        ("engine".to_string(), Value::Str(first_field("engine"))),
         ("result_tensor".to_string(), result_tensor),
         ("created".to_string(), Value::Str(document.created.clone())),
         ("celdas".to_string(), Value::List(celdas)),
@@ -756,6 +910,8 @@ fn cell_from_model(note: &Value) -> (String, NoteCell) {
             strokes: model_field(note, "strokes").unwrap_or("").to_string(),
             result: model_field(note, "result").unwrap_or("").to_string(),
             procedure: model_field(note, "procedure").unwrap_or("").to_string(),
+            numeric: model_field(note, "numeric").unwrap_or("").to_string(),
+            engine: model_field(note, "engine").unwrap_or("").to_string(),
             result_tensor_json: tensor_json,
         },
     )
@@ -838,12 +994,28 @@ fn build_note_json(document: &NoteDocument) -> String {
             Some(json) => format!(",\n        \"result_tensor\": {}", json),
             None => String::new(),
         };
+        // numeric/engine: claves extra que MathNote ignora al leer y
+        // que esta librería sí preserva de un modelo de `run.math`.
+        let mut extra_part = String::new();
+        if !cell.numeric.is_empty() {
+            extra_part.push_str(&format!(
+                ",\n        \"numeric\": \"{}\"",
+                json_escape(&cell.numeric)
+            ));
+        }
+        if !cell.engine.is_empty() {
+            extra_part.push_str(&format!(
+                ",\n        \"engine\": \"{}\"",
+                json_escape(&cell.engine)
+            ));
+        }
         cells_json.push_str(&format!(
-            "    {{\n      \"formula\": \"{}\",\n      \"strokes\": \"{}\",\n      \"result\": \"{}\",\n      \"procedure\": \"{}\"{}\n    }}",
+            "    {{\n      \"formula\": \"{}\",\n      \"strokes\": \"{}\",\n      \"result\": \"{}\",\n      \"procedure\": \"{}\"{}{}\n    }}",
             json_escape(&cell.formula),
             json_escape(&cell.strokes),
             json_escape(&cell.result),
             json_escape(&cell.procedure),
+            extra_part,
             tensor_part
         ));
     }

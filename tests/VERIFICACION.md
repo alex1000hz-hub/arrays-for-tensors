@@ -3,7 +3,7 @@
 > Estado: **verificada** (CPU; el backend CUDA espera prueba en GPU
 > real, ver la última ronda). Las rondas al final registran resultados
 > reales; la suite completa y `scripts/check.ps1` se ejecutaron por
-> última vez el 2026-12-20: **440 tests pasados, 0 fallidos,
+> última vez el 2026-12-20: **443 tests pasados, 0 fallidos,
 > 3 ignorados** en ambos modos de compilación (con y sin `--features
 > cuda`) y GUI **9/9 PASS** (`RESULTADO: OK`).
 
@@ -1551,6 +1551,42 @@ ejemplos permanentes quedaron en `examples/` y en
   alcance), `librerias/README.md` (vision/cuda) y el doc del módulo
   `vision`. Suite: **440 pasados, 0 fallidos, 3 ignorados** en ambos
   modos de compilación; `clippy -D warnings` limpio en ambos.
+
+### Release 1.3.1: compatibilidad .note MathNote ↔ notebooks (2026-12-20)
+
+- Diagnóstico: el formato base ya coincidía (`TENSORLANG-NOTE` v1,
+  campos string), pero la GUI de MathNote al guardar volcaba toda
+  la salida formateada en `result` y dejaba `procedure` vacío, y su
+  README documentaba otro formato (`"mathnote"`, `strokes`/
+  `procedure` como arreglos) que esta librería rechazaba o leía
+  como `""`.
+- TensorLang (`src/libraries/notebooks.rs`): alias de formato
+  `"mathnote"` al leer (al escribir siempre `TENSORLANG-NOTE`),
+  coerción de `strokes` (arreglo/objeto → JSON serializado) y
+  `procedure` (arreglo → líneas numeradas, sin renumerar las que ya
+  lo están), separación de la salida formateada vieja de la GUI
+  (`Resultado:`/`Error:` + `Procedimiento:`/`Numerico:`/`Motor:`)
+  en `result`/`procedure`/`numeric`/`engine`, y persistencia de
+  `numeric`/`engine` como claves extra solo si no están vacíos
+  (la GUI las ignora). Tests nuevos en `tests/notebooks_paths.rs`:
+  `notebooks_lee_formato_mathnote_con_arreglos`,
+  `notebooks_separa_salida_formateada_de_mathnote` y
+  `notebooks_write_preserva_numeric_y_engine` (14/14 en la suite).
+- MathNote (GUI C, `gui/main.c`): campos `last_result`/
+  `last_procedure` con lo estructurado del último run del engine
+  (limpios en «Nuevo», cargados desde el archivo al abrir para no
+  perder el reparto al re-guardar); sin run, guardar vuelve al
+  texto de salida. README de MathNote corregido al formato real.
+- Verificación en cruz con el loader C real de MathNote
+  (`note_load` compilado con MSYS2): una nota TensorLang con dos
+  celdas + `numeric`/`engine`/`result_tensor` carga la primera
+  celda con todos los campos intactos; harness
+  `tests/note_roundtrip.c` PASS; `gui\build.ps1` sin warnings y
+  `gui\smoke.ps1` 12/12 PASS. Batería manual de fórmulas de
+  MathNote (`x^2 - 4 = 0`, `diff(...)`, `Integral(...)`, `∫x² dx`,
+  `√9 + π`, `2x + 3 = 7`, `x² - 4 = 0`, `3(x+1)`, `sqrt(16) + 2^3`
+  y la tensorial con `@`) vía `notebooks.eval`: todas resuelven
+  igual que en el engine de MathNote.
 
 
 
