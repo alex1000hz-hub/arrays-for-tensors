@@ -172,7 +172,8 @@ fn silence_cudarc_load_panics() {
                 .map(String::as_str)
                 .or_else(|| payload.downcast_ref::<&str>().copied())
                 .unwrap_or("");
-            if message.contains("Unable to dynamically load") {
+            if message.contains("Unable to dynamically load") || message.contains("Missing symbol")
+            {
                 return;
             }
             previous(info);
@@ -195,6 +196,14 @@ fn payload_text(payload: Box<dyn std::any::Any + Send>) -> String {
             return "no se encontró la librería NVRTC (libnvrtc)".to_string();
         }
         return "no se encontró la librería del driver de CUDA (libcuda)".to_string();
+    }
+    if let Some(symbol) = text
+        .split("Missing symbol ")
+        .nth(1)
+        .map(|rest| rest.split(':').next().unwrap_or("").trim())
+        .filter(|symbol| !symbol.is_empty())
+    {
+        return format!("el driver no exporta el símbolo {symbol}");
     }
     if text.chars().count() > 240 {
         let short: String = text.chars().take(240).collect();
@@ -1974,6 +1983,10 @@ mod tests {
         let text = payload_text(payload);
         assert!(text.contains("libcuda"), "texto: {}", text);
         assert!(text.len() < 120, "texto: {}", text);
+        let missing: Box<dyn std::any::Any + Send> =
+            Box::new("Missing symbol cuMemGetInfo_v2: GetProcAddress failed".to_string());
+        let text = payload_text(missing);
+        assert!(text.contains("cuMemGetInfo_v2"), "texto: {}", text);
     }
 
     #[test]

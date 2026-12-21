@@ -1686,6 +1686,36 @@ ejemplos permanentes quedaron en `examples/` y en
   todavía en hardware (la prueba sigue siendo la T4 de Colab del
   usuario, ahora con `benchmark_cuda.tlang` como prueba principal).
 
+### Release 1.5.2: símbolo faltante del driver no debe ensuciar ni romper (2026-12-20)
+
+- Probado con el «CUDA engañador» de la VMC (`/cuda`: DLLs falsas
+  `nvcuda`/`nvrtc` que emulan la GPU en CPU ejecutando los kernels
+  conocidos de `src/cuda.rs`), siguiendo su protocolo (arranque,
+  `/info`, una orden por proceso, secuencial):
+  - `22_cuda_dtype_metrics.tlang` (#90, exit 0): con el driver
+    falso, `cuda disponible: true`, `dispositivos: 1`.
+  - `benchmark_cuda.tlang` (#91 exit 1 → #92 exit 0): matmul,
+    elementwise y softmax despacharon al kernel emulado con
+    **diferencia 0** contra CPU en los tres (los tiempos son de
+    emulación en CPU en build debug, no de una GPU real). La #91
+    destapó el bug de abajo y cortó el ejemplo en `cuda.memory()`.
+  - Suite completa con `cargo test --features cuda` bajo el driver
+    falso (#93, exit 0): todos los tests pasan también con la GPU
+    «activa» (los de paridad comparan contra kernels emulados).
+  - `entrena_cuda.tlang` (#94, exit 0): entrena con el matmul por
+    el driver falso, loss 65 → 5.6e-5 con scheduler por escalones.
+- Bug: `cudarc` busca `cuMemGetInfo_v2` y el driver falso solo
+  exportaba `cuMemGetInfo`; la resolución del símbolo entra en
+  panic (atrapado por `run_op`, pero el mensaje ensucia la salida y
+  `cuda.memory()` caía a «sin GPU usable» con GPU falsa presente).
+  Fix en dos lados: el hook de panics de `src/cuda.rs` también
+  silencia «Missing symbol» y `payload_text` lo resume («el driver
+  no exporta el símbolo …»), y el fake driver de la VMC suma el
+  alias `cuMemGetInfo_v2`. Con ambos arreglos el benchmark termina
+  limpio con `memoria GPU usada: 0 | libre == total == 8589934592`.
+- Las DLLs falsas se retiran solas al terminar cada corrida
+  (verificado: no queda `nvcuda.dll` en `target/debug`).
+
 ### Release 1.5.1: fix de metrics.split + verificación VMC de la 1.5.x (2026-12-20)
 
 - Al probar la 1.5.0 en la VMC (secuencial, `/select` + `/run` por

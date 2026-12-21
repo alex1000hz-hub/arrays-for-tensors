@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.5.2 — 2026-12-20
+
+- Robustez del backend CUDA: si el driver no exporta un símbolo que
+  `cudarc` busca (p. ej. `cuMemGetInfo_v2` en drivers viejos o
+  emulados), el panic de carga ahora se silencia y se resume igual
+  que el de librería faltante («el driver no exporta el símbolo …»),
+  y la operación cae a CPU y sigue. Detectado probando con el
+  «CUDA engañador» de la VMC (`/cuda`, GPU falsa en CPU): el
+  benchmark completo corría (diferencias 0 en matmul/elementwise/
+  softmax) pero `cuda.memory()` explotaba al resolver el símbolo.
+  El driver falso de la VMC suma el alias `cuMemGetInfo_v2`.
+
 ## 1.5.1 — 2026-12-20
 
 - Fix de `metrics.split`: acepta también un tensor 1D (un literal
