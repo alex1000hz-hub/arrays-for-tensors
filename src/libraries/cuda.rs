@@ -11,6 +11,7 @@
 //! | `cuda.compiled()` / `cuda.compilado()` | `bool` | El binario se compiló con `--features cuda` |
 //! | `cuda.name()` / `cuda.nombre()` | `stringt` | Nombre del dispositivo (`"Tesla T4"`) o `""` |
 //! | `cuda.count()` / `cuda.dispositivos()` | `number` | Cantidad de dispositivos CUDA detectados |
+//! | `cuda.memory()` / `cuda.memoria()` | `Model` | Memoria GPU en bytes: `usada`, `libre`, `total` (error claro sin GPU) |
 //! | `cuda.precision()` / `cuda.precision()` | `stringt` | `"f64"` por defecto, `"f32"` con `TENSORLANG_CUDA_F32=1` |
 //! | `cuda.info()` / `cuda.informacion()` | `stringt` | Resumen multilínea (incluye el último error, si hay) |
 //!
@@ -23,7 +24,7 @@
 use crate::value::Value;
 
 const CUDA_MEMBERS: &str =
-    "available/disponible, enabled/activo, enable/activar, disable/desactivar, compiled/compilado, name/nombre, count/dispositivos, precision, info/informacion";
+    "available/disponible, enabled/activo, enable/activar, disable/desactivar, compiled/compilado, name/nombre, count/dispositivos, memory/memoria, precision, info/informacion";
 
 /// Bindings que registra `collect cuda`.
 ///
@@ -43,6 +44,7 @@ pub fn resolve_member(path: &str, member: &str) -> Result<Value, String> {
         ("cuda", "compiled") | ("cuda", "compilado") => "cuda.compiled",
         ("cuda", "name") | ("cuda", "nombre") => "cuda.name",
         ("cuda", "count") | ("cuda", "dispositivos") => "cuda.count",
+        ("cuda", "memory") | ("cuda", "memoria") => "cuda.memory",
         ("cuda", "precision") | ("cuda", "precisión") => "cuda.precision",
         ("cuda", "info") | ("cuda", "informacion") | ("cuda", "información") => "cuda.info",
         _ => {
@@ -83,6 +85,20 @@ pub fn call(id: &str, args: &[Value]) -> Result<Value, String> {
         "cuda.compiled" => Ok(Value::Bool(crate::cuda::is_compiled())),
         "cuda.name" => Ok(Value::Str(crate::cuda::device_name())),
         "cuda.count" => Ok(Value::Number(crate::cuda::device_count())),
+        "cuda.memory" => match crate::cuda::memory() {
+            Some(mem) => Ok(Value::Model(vec![
+                ("usada".to_string(), Value::Number(mem.used as i64)),
+                ("libre".to_string(), Value::Number(mem.free as i64)),
+                ("total".to_string(), Value::Number(mem.total as i64)),
+                ("used".to_string(), Value::Number(mem.used as i64)),
+                ("free".to_string(), Value::Number(mem.free as i64)),
+                ("dispositivo".to_string(), Value::Str(crate::cuda::device_name())),
+            ])),
+            None => Err(
+                "cuda.memory: sin GPU usable (compilá con --features cuda y un driver NVIDIA presente)"
+                    .to_string(),
+            ),
+        },
         "cuda.precision" => Ok(Value::Str(
             if crate::cuda::f32_mode() {
                 "f32"
@@ -148,6 +164,10 @@ mod tests {
             return;
         }
         assert_eq!(call("cuda.available", &[]).unwrap(), Value::Bool(false));
+        assert!(
+            call("cuda.memory", &[]).is_err(),
+            "sin GPU, memory debe fallar"
+        );
         assert_eq!(call("cuda.name", &[]).unwrap(), Value::Str(String::new()));
         // disable devuelve un bool (el estado global lo comparten otros
         // tests en paralelo, así que no se afirma el valor exacto acá).

@@ -423,13 +423,22 @@ Salida:
 - `+ - * / **` elemento a elemento, con broadcasting automático
   (escalar, fila o columna), y `@` para matmul — 2D, **batched ND**
   (broadcasting de lotes, ej. `[2, 3, 4] @ [4, 5]`) y punto 1D×1D.
-- Propiedades: `.shape`, `.ndim`, `.numel`, `.dtype`, `.T`.
+- Propiedades: `.shape`, `.ndim`, `.numel`, `.dtype`, `.device`, `.T`.
 - Métodos: `.reshape(...)`, `.transpose()`, `.sum()`, `.mean()`,
   `.min()`, `.max()` (totales o por eje), `.abs()`, `.sqrt()`, `.clone()`,
-  `.relu()`, `.softmax()` y `.summary()`/`.resumen()`, que devuelve un
+  `.relu()`, `.sigmoid()`, `.softmax()` y `.summary()`/`.resumen()`, que devuelve un
   `model` con `shape`, `ndim`, `numel`, `min`, `max` y `mean` (`NaN` si
   está vacío).
-- Constructores: `tensor(x)`, `zeros(2, 3)`, `ones([2, 2])`, `rand(...)`,
+- **dtype y dispositivo:** `tensor(x, f32)` y `.to(f32)`/`.to(f64)`
+  cambian la precisión (f32 redondea los valores; en GPU usa los
+  kernels rápidos de f32, clave en GPUs de consumo donde f64 es
+  lentísimo); `.to("cuda")` mueve el tensor a la GPU (con caché de
+  buffers entre ops) y `.cpu()` lo trae de vuelta. Mezclar un tensor
+  en CUDA con uno en CPU en la misma operación es **error claro**;
+  para operar hay que igualar dispositivos con `.to()`/`.cpu()`.
+  Sin binario `--features cuda` o sin GPU, `.to("cuda")` también
+  falla con error claro (el resto sigue en CPU).
+- Constructores: `tensor(x[, f32|f64|"cuda"|"cpu"])`, `zeros(2, 3)`, `ones([2, 2])`, `rand(...)`,
   `eye(n)`, `arange(...)`.
 - Indexación y slicing: `a[1]`, `a[0, 1]`, `a[:, 1]`, `a[1:]`.
 
@@ -437,9 +446,10 @@ Ejemplos completos y ejecutables: [`examples/tensores.tlang`](examples/tensores.
 (`tensorlang examples/tensores.tlang`) y
 [`examples/transformer.tlang`](examples/transformer.tlang)
 (`tensorlang examples/transformer.tlang`), este último junto con la
-librería `transformer` de la sección siguiente. En esta versión los
-tensores son CPU `decimal` (f64), con autograd (ver **Entrenar**) y sin
-GPU.
+librería `transformer` de la sección siguiente. Por defecto los
+tensores son CPU f64 (`decimal`), con autograd (ver **Entrenar**);
+con `--features cuda` y `.to("cuda")`/`f32` pueden vivir en GPU
+(ver la sección **CUDA**).
 
 ## Entrenar (autograd mínimo)
 
@@ -488,7 +498,7 @@ loss final: 0.0003087902469283718
 - Ops diferenciables: `+ - * / **`, `@`, unario `-`, `.T`,
   `.reshape(...)`, `.sum(...)`, `.mean(...)` (totales o por eje),
   `.abs()`, `.sqrt()`, `.exp()`, `.log()`, `.relu()`, `.gelu()`,
-  `.softmax()`, `.layernorm()` e indexación/slicing — por eso un
+  `.sigmoid()`, `.softmax()`, `.layernorm()` e indexación/slicing — por eso un
   bloque transformer se puede escribir a mano con esas ops y entrenarlo.
 - `sgd_step([params], lr)` y `zero_grad([params])` (o por variable:
   `w.zero_grad()`); también `loss.backward()` / `variable.backward()`.
@@ -496,6 +506,11 @@ loss final: 0.0003087902469283718
   `let opt = adam([W1, b1, W2], 0.05)`, y en el loop
   `opt.step()` / `opt.zero_grad()`. Tercer argumento opcional =
   weight decay (AdamW): `adam([W1], 0.05, 0.01)`.
+  `opt.set_lr(x)` cambia la tasa en caliente (devuelve la anterior;
+  `opt.lr()` la lee) — combinado con los schedulers de la librería
+  `metrics` (`lr_cosine(lr, paso, total)`, `lr_escalones(lr, paso,
+  cada, factor)`) baja la tasa durante el entrenamiento, que es lo
+  que hace falta cuando el loss empieza a subir.
 - `clip_grad([params], max_norm)` recorta la norma global del
   gradiente antes del paso, para que ningún paso explote.
 - `binary_cross_entropy(logits, targets)` calcula la entropía cruzada
@@ -517,15 +532,16 @@ loss final: 0.0003087902469283718
 Ejemplo de red neuronal completa (MLP con Adam) en
 [`examples/entrena_mlp_aft.tlang`](examples/entrena_mlp_aft.tlang).
 
-- **Limitaciones honestas:** CPU/f64 y sin scheduler de learning
-  rate todavía. El bloque nativo `transformer.block(...)` (y
+- **Limitaciones honestas:** por defecto CPU/f64 (GPU y f32 son
+  opt-in con `--features cuda`, ver **CUDA**; `min`/`max` no son
+  diferenciables). El bloque nativo `transformer.block(...)` (y
   `attention`, `linear`, `embed`, más `multihead_attention` y
   `block_multihead`) ya es **diferenciable** cuando sus pesos son
   `var(...)` — se entrena de punta a punta, también con
   lotes (matmul batched ND), ver
   [`examples/entrena_transformer_aft.tlang`](examples/entrena_transformer_aft.tlang) y
   [`examples/entrena_batch_aft.tlang`](examples/entrena_batch_aft.tlang) —
-  pero todavía no hay autograd sobre `min`/`max` ni GPU.
+  pero todavía no hay autograd sobre `min`/`max`.
 
 ## Tokenizer BPE (librería `bpe`)
 
@@ -711,7 +727,11 @@ Todas se importan con `collect` (proxy lazy) y su detalle está en
   sobre listas/tensores: pérdida con ventana, perplejidad, bits por
   carácter/byte, `gap` val−train, accuracy top-1/top-k, entropía y mejor
   paso; salud del gradiente (norma, clip, explosiones NaN/inf, varianza,
-  pendiente) y schedulers (`lr_cosine`, `lr_exponencial`); rendimiento
+  pendiente) y schedulers (`lr_cosine`, `lr_escalones`,
+  `lr_exponencial`, para usar con `opt.set_lr(...)`); `eval(logits,
+  targets)` (loss de entropía cruzada, accuracy y perplejidad de un
+  dataset) y `split(datos, fracción[, semilla])` (reparto
+  train/validación determinista); rendimiento
   (`tokens_por_segundo`, `eta`, `flops`, `epocas`, `tokens_vistos`,
   memoria de parámetros); calidad de generación (`exact_match`, CER/WER,
   BLEU, ROUGE-1/L, distinct-1/2, tasa de repetición, palabras válidas,
@@ -722,7 +742,9 @@ Todas se importan con `collect` (proxy lazy) y su detalle está en
 - `cuda` (opcional, requiere `--features cuda`): estado del backend
   GPU — `available()`/`disponible()`, `enabled()`/`activo()`,
   `enable()`/`activar()`, `disable()`/`desactivar()`, `compiled()`,
-  `name()`/`nombre()`, `precision()` e `info()`; sin la feature todo
+  `name()`/`nombre()`, `count()`/`dispositivos()`,
+  `memory()`/`memoria()` (usada/libre/total), `precision()` e
+  `info()`; sin la feature todo
   responde `false`/`""` y el cálculo sigue en CPU. Ver la sección
   «CUDA» más abajo.
 - `time`: reloj y esperas al estilo de Python: `time.time()` devuelve
@@ -797,23 +819,38 @@ GPU sin cambiar ningún programa:
   (`dynamic-loading` vía `cudarc`): para compilar **no** hace falta
   el toolkit de CUDA, solo Rust. Al correr alcanza con una GPU
   NVIDIA con su driver instalado.
-- Los kernels (matmul tiled, elementwise y reducciones) se compilan
-  en el momento con NVRTC y se despachan desde `@`, `+`, `-`, `*`,
-  `/`, `**`, `sum`/`mean`/`min`/`max` solo cuando el tamaño supera
-  los umbrales (por defecto: 262 144 MACs en matmul, 65 536 elementos
-  en el resto). Lo chico y el broadcasting general siguen en CPU.
+- Los kernels (matmul tiled, elementwise, reducciones, unarias
+  —`relu`/`gelu`/`sigmoid`/`exp`/`log`/`sqrt`/`abs`—, `softmax`,
+  `layernorm` y el paso de Adam) se compilan en el momento con
+  NVRTC y se despachan desde `@`, `+`, `-`, `*`, `/`, `**`,
+  `sum`/`mean`/`min`/`max`, las unarias y `opt.step()` solo cuando
+  el tamaño supera los umbrales (por defecto: 262 144 MACs en
+  matmul, 65 536 elementos en el resto). Lo chico y el
+  broadcasting general siguen en CPU. El backward sale acelerado
+  solo, porque está hecho de esas mismas ops.
+- **Tensores residentes:** `.to("cuda")` marca el tensor para que
+  viva en GPU (su buffer se cachea en el dispositivo entre ops,
+  sin re-subirlo en cada una; la caché se invalida si el tensor se
+  muta, p. ej. en el paso de Adam) y `.cpu()` lo devuelve. Esos
+  tensores fuerzan el despacho sin umbral. Mezclar dispositivos en
+  una operación es error claro —igualá todo con `.to()`/`.cpu()`
+  antes de operar (incluidos pesos y datos del entrenamiento).
 - **Fallback total a CPU**: sin GPU, sin driver, o ante cualquier
   error en el medio, la operación se calcula en CPU con el error
   correcto (p. ej. una división por cero grande sigue dando error,
   nunca `inf` silencioso). La GPU es opt-in también en runtime.
 - Precisión **f64** por defecto (la misma semántica de siempre).
-  Con `TENSORLANG_CUDA_F32=1` los kernels corren en f32 —mucho más
-  rápido en una T4/GeForce, donde el f64 es lento— pero con error de
-  redondeo de f32; conviene para entrenar, no para cálculo exacto.
+  **f32 por tensor**: `tensor(x, f32)` o `.to(f32)` baja la
+  precisión —en GPU de consumo f64 es lentísimo, así que f32 es lo
+  que rinde—, con el redondeo propio de f32 (conviene para
+  entrenar, no para cálculo exacto). También sigue funcionando
+  `TENSORLANG_CUDA_F32=1` como atajo global para tensores f64.
 
 ```bash
 cargo build --release --features cuda
-./target/release/tensorlang examples/cuda.tlang   # CPU vs GPU 512x512
+./target/release/tensorlang examples/cuda.tlang            # CPU vs GPU 512x512
+./target/release/tensorlang examples/benchmark_cuda.tlang  # benchmark grande
+./target/release/tensorlang examples/entrena_cuda.tlang    # entrenar en GPU
 ```
 
 Variables de entorno: `TENSORLANG_CUDA=0` apaga la GPU;
@@ -822,6 +859,8 @@ imprime cada fallback en stderr; `TENSORLANG_CUDA_MIN_MATMUL`,
 `TENSORLANG_CUDA_MIN_ELEM` y `TENSORLANG_CUDA_MIN_REDUCE` ajustan
 los umbrales. Desde el lenguaje, `collect cuda` expone
 `available()`, `enabled()`, `enable()`, `disable()`, `name()`,
+`count()`, `memory()` (memoria usada/libre/total en bytes, para
+no quedarte sin memoria a mitad del entrenamiento),
 `precision()` e `info()` (con alias en español), útil para comparar
 CPU/GPU en el mismo programa. Detalle en
 [`librerias/README.md`](librerias/README.md#cuda) y en
@@ -902,7 +941,7 @@ timeout configurable y matan el proceso ante entradas inválidas o
 vencimiento. El lenguaje incluye métodos integrados de texto y listas
 (`upper`, `split`, `push`, `sort`, `join`, `insert`, `remove`, `flatten`,
 ...) y `for x in lista`, además de `for ... step/paso` y `assert`.
-La suite actual tiene 446 tests pasados, 0 fallidos y 3 ignorados (los
+La suite actual tiene 452 tests pasados, 0 fallidos y 3 ignorados (los
 que requieren red). La fase siguiente es GPU y más piezas de IA; ver
 [docs/ROADMAP_IA.md](docs/ROADMAP_IA.md),
 [docs/VISION.md](docs/VISION.md) y [BASE.md](BASE.md).

@@ -24,6 +24,7 @@ pub enum VarOp {
     Abs,
     Relu,
     Gelu,
+    Sigmoid,
     Sqrt,
     Exp,
     Log,

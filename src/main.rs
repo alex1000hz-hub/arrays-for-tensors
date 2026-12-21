@@ -15,6 +15,26 @@ mod value;
 use std::io::{self, Write};
 
 fn main() {
+    // El intérprete recursa en nativo por cada llamada del lenguaje:
+    // con la pila por defecto de Windows el desborde llegaba antes que
+    // el límite de profundidad propio (MAX_CALL_DEPTH). Se corre en un
+    // hilo con pila grande; si no se puede crear, se sigue inline.
+    match std::thread::Builder::new()
+        .name("tensorlang-main".to_string())
+        .stack_size(64 * 1024 * 1024)
+        .spawn(run_cli)
+    {
+        Ok(handle) => {
+            if handle.join().is_err() {
+                eprintln!("Error interno: el hilo principal terminó en panic");
+                std::process::exit(1);
+            }
+        }
+        Err(_) => run_cli(),
+    }
+}
+
+fn run_cli() {
     let args: Vec<String> = std::env::args().collect();
 
     match args.len() {

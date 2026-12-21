@@ -1,0 +1,70 @@
+// Benchmark CPU vs GPU (CUDA): matmul, elementwise y softmax grandes.
+// Requiere el binario compilado con --features cuda y una GPU NVIDIA:
+//   cargo build --release --features cuda
+//   ./target/release/tensorlang examples/benchmark_cuda.tlang
+// Sin GPU usable explica eso y termina bien (todo cae a CPU).
+collect cuda
+collect time
+
+write(cuda.info())
+
+when cuda.available() {
+    write("dispositivo:", cuda.name(), "| precision:", cuda.precision())
+
+    // Matmul 1024x1024 @ 1024x1024
+    let n = 1024
+    let a = randn(n, n)
+    let b = randn(n, n)
+    let warm = a @ b
+    cuda.disable()
+    let t0 = time.time()
+    let c_cpu = a @ b
+    let t_cpu = time.time() - t0
+    cuda.enable()
+    let t1 = time.time()
+    let c_gpu = a @ b
+    let t_gpu = time.time() - t1
+    write("matmul 1024x1024 CPU (s):", t_cpu)
+    write("matmul 1024x1024 GPU (s):", t_gpu)
+    write("speedup matmul:", t_cpu / t_gpu, "x")
+    write("diferencia matmul:", (c_cpu - c_gpu).abs().sum())
+
+    // Elementwise 2048x2048
+    let x = randn(2048, 2048)
+    let y = randn(2048, 2048)
+    cuda.disable()
+    let t2 = time.time()
+    let p_cpu = x * y + x
+    let t_cpu2 = time.time() - t2
+    cuda.enable()
+    let t3 = time.time()
+    let p_gpu = x * y + x
+    let t_gpu2 = time.time() - t3
+    write("elementwise 2048x2048 CPU (s):", t_cpu2)
+    write("elementwise 2048x2048 GPU (s):", t_gpu2)
+    write("speedup elementwise:", t_cpu2 / t_gpu2, "x")
+    write("diferencia elementwise:", (p_cpu - p_gpu).abs().sum())
+
+    // Softmax sobre el ultimo eje: 512 filas x 1024 columnas
+    let logits = randn(512, 1024)
+    cuda.disable()
+    let t4 = time.time()
+    let s_cpu = logits.softmax()
+    let t_cpu3 = time.time() - t4
+    cuda.enable()
+    let t5 = time.time()
+    let s_gpu = logits.softmax()
+    let t_gpu3 = time.time() - t5
+    write("softmax 512x1024 CPU (s):", t_cpu3)
+    write("softmax 512x1024 GPU (s):", t_gpu3)
+    write("speedup softmax:", t_cpu3 / t_gpu3, "x")
+    write("diferencia softmax:", (s_cpu - s_gpu).abs().sum())
+
+    let mem = cuda.memory()
+    write("memoria GPU usada:", mem.usada, "| libre:", mem.libre, "| total:", mem.total)
+} didnt {
+    write("sin GPU usable: compilá con --features cuda y un driver NVIDIA presente")
+    write("cargo build --release --features cuda")
+}
+
+<end>

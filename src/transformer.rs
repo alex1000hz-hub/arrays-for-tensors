@@ -3,7 +3,7 @@
 //! Todas las funciones trabajan con la API pública de `Tensor` y
 //! devuelven errores en español con las formas involucradas.
 
-use crate::tensor::{check_shape_limit, format_shape, ElemOp, Tensor};
+use crate::tensor::{cast_vec, check_shape_limit, format_shape, ElemOp, Tensor, UnaryKind};
 
 fn make(data: Vec<f64>, shape: Vec<usize>) -> Tensor {
     // Por construcción, `data.len()` siempre es el producto de `shape`.
@@ -137,11 +137,37 @@ pub fn linear(x: &Tensor, weight: &Tensor, bias: Option<&Tensor>) -> Result<Tens
 /// Softmax estable (resta el máximo de cada fila) sobre el último eje.
 pub fn softmax_last(x: &Tensor) -> Tensor {
     if x.ndim() == 0 {
-        return Tensor::scalar(1.0);
+        return Tensor::scalar(1.0).with_meta(
+            x.dtype(),
+            x.device(),
+            crate::tensor::next_tensor_id(),
+        );
     }
     let last = x.shape()[x.ndim() - 1];
     if last == 0 {
         return x.clone();
+    }
+    let rows = x.numel() / last;
+    let result_id = crate::tensor::next_tensor_id();
+    let result_key = if x.device() == crate::tensor::Device::Cuda {
+        Some((result_id, 0))
+    } else {
+        None
+    };
+    if let Some(data) = crate::cuda::try_softmax(
+        x.data(),
+        rows,
+        last,
+        x.dtype(),
+        x.device(),
+        x.gpu_key(),
+        result_key,
+    ) {
+        return make(cast_vec(data, x.dtype()), x.shape().to_vec()).with_meta(
+            x.dtype(),
+            x.device(),
+            result_id,
+        );
     }
     let mut data = Vec::with_capacity(x.numel());
     for chunk in x.data().chunks_exact(last) {
@@ -160,7 +186,7 @@ pub fn softmax_last(x: &Tensor) -> Tensor {
             data.push(e / sum);
         }
     }
-    make(data, x.shape().to_vec())
+    make(cast_vec(data, x.dtype()), x.shape().to_vec()).with_meta(x.dtype(), x.device(), result_id)
 }
 
 /// LayerNorm sobre el último eje, `eps = 1e-5`, sin parámetros afines.
@@ -192,6 +218,31 @@ pub fn layernorm_last_eps(x: &Tensor, eps: f64) -> Result<Tensor, String> {
             format_shape(x.shape())
         ));
     }
+    let rows = x.numel() / last;
+    let result_id = crate::tensor::next_tensor_id();
+    let result_key = if x.device() == crate::tensor::Device::Cuda {
+        Some((result_id, 0))
+    } else {
+        None
+    };
+    if let Some(data) = crate::cuda::try_layernorm(
+        x.data(),
+        rows,
+        last,
+        eps,
+        x.dtype(),
+        x.device(),
+        x.gpu_key(),
+        result_key,
+    ) {
+        return Ok(
+            make(cast_vec(data, x.dtype()), x.shape().to_vec()).with_meta(
+                x.dtype(),
+                x.device(),
+                result_id,
+            ),
+        );
+    }
     let mut data = Vec::with_capacity(x.numel());
     for chunk in x.data().chunks_exact(last) {
         let mean = chunk.iter().sum::<f64>() / last as f64;
@@ -201,7 +252,13 @@ pub fn layernorm_last_eps(x: &Tensor, eps: f64) -> Result<Tensor, String> {
             data.push((v - mean) / denom);
         }
     }
-    Ok(make(data, x.shape().to_vec()))
+    Ok(
+        make(cast_vec(data, x.dtype()), x.shape().to_vec()).with_meta(
+            x.dtype(),
+            x.device(),
+            result_id,
+        ),
+    )
 }
 
 /// Máscara causal aditiva `[n, n]`: `0` en la diagonal y debajo,
@@ -227,13 +284,17 @@ pub fn causal_mask_rect(rows: usize, columns: usize) -> Tensor {
 
 /// GELU con la aproximación tanh.
 pub fn gelu(x: &Tensor) -> Tensor {
-    let c = (2.0 / std::f64::consts::PI).sqrt();
-    x.map(|v| 0.5 * v * (1.0 + (c * (v + 0.044715 * v * v * v)).tanh()))
+    x.unary_op(UnaryKind::Gelu)
 }
 
 /// ReLU elemento a elemento.
 pub fn relu(x: &Tensor) -> Tensor {
-    x.map(|v| if v > 0.0 { v } else { 0.0 })
+    x.unary_op(UnaryKind::Relu)
+}
+
+/// Sigmoide elemento a elemento: `1 / (1 + exp(-x))`, estable.
+pub fn sigmoid(x: &Tensor) -> Tensor {
+    x.unary_op(UnaryKind::Sigmoid)
 }
 
 /// Valida formas de `attention`/`attention_causal` y devuelve `d_k`.

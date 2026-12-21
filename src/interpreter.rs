@@ -5,7 +5,10 @@ use std::io::{self, BufRead, Write};
 use std::rc::Rc;
 
 use crate::ast::{BinOp, Expr, IndexArg, Stmt, UnOp};
-use crate::tensor::{check_shape_limit, format_shape, ElemOp, ReduceKind, Selection, Tensor};
+use crate::tensor::{
+    check_shape_limit, format_shape, DType, Device, ElemOp, ReduceKind, Selection, Tensor,
+    UnaryKind,
+};
 use crate::value::{next_var_id, Value, VarHandle, VarOp, VarState};
 
 /// Como `run`, pero definiendo `__here__` (carpeta del archivo fuente,
@@ -258,17 +261,18 @@ impl<'a> Interpreter<'a> {
             )
         })?;
         let (out, op) = match kind {
-            "neg" => (data.map(|v| -v), VarOp::Neg),
-            "abs" => (data.map(f64::abs), VarOp::Abs),
-            "relu" => (data.map(|v| if v > 0.0 { v } else { 0.0 }), VarOp::Relu),
-            "gelu" => (crate::transformer::gelu(&data), VarOp::Gelu),
+            "neg" => (data.unary_op(UnaryKind::Neg), VarOp::Neg),
+            "abs" => (data.unary_op(UnaryKind::Abs), VarOp::Abs),
+            "relu" => (data.unary_op(UnaryKind::Relu), VarOp::Relu),
+            "gelu" => (data.unary_op(UnaryKind::Gelu), VarOp::Gelu),
+            "sigmoid" => (data.unary_op(UnaryKind::Sigmoid), VarOp::Sigmoid),
             "sqrt" => (data.sqrt()?, VarOp::Sqrt),
-            "exp" => (data.map(f64::exp), VarOp::Exp),
+            "exp" => (data.unary_op(UnaryKind::Exp), VarOp::Exp),
             "log" => {
                 if data.data().iter().any(|v| *v <= 0.0) {
                     return Err("log de un número <= 0".to_string());
                 }
-                (data.map(f64::ln), VarOp::Log)
+                (data.unary_op(UnaryKind::Log), VarOp::Log)
             }
             _ => return Err(format!("Método diferenciable no soportado: '{}'", kind)),
         };
@@ -328,7 +332,12 @@ impl<'a> Interpreter<'a> {
             let mut borrowed = root_handle.borrow_mut();
             let shape = borrowed.data.shape().to_vec();
             let numel = borrowed.data.numel();
-            borrowed.grad = Some(Tensor::new(vec![1.0; numel], shape)?);
+            let (dtype, device) = (borrowed.data.dtype(), borrowed.data.device());
+            borrowed.grad = Some(Tensor::new(vec![1.0; numel], shape)?.with_meta(
+                dtype,
+                device,
+                crate::tensor::next_tensor_id(),
+            ));
         }
 
         for handle in order.iter().rev() {
@@ -409,9 +418,21 @@ impl<'a> Interpreter<'a> {
                 };
                 self.var_reduce(&parent, kind, axis)
             }
-            "abs" | "relu" | "gelu" | "sqrt" | "exp" | "log" => {
+            "abs" | "relu" | "gelu" | "sigmoid" | "sqrt" | "exp" | "log" => {
                 check_no_args(name, args)?;
                 self.var_unary_op(name, &parent)
+            }
+            "to" => {
+                check_arity(name, args, 1)?;
+                let (dtype, device) = parse_to_target(&args[0], data.dtype(), data.device())?;
+                check_cuda_target(device)?;
+                let converted = data.to_dtype_device(dtype, device);
+                Ok(self.make_var(converted, VarOp::Leaf, vec![]))
+            }
+            "cpu" => {
+                check_no_args(name, args)?;
+                let converted = data.to_dtype_device(data.dtype(), Device::Cpu);
+                Ok(self.make_var(converted, VarOp::Leaf, vec![]))
             }
             "softmax" => {
                 let axis = match args.len() {
@@ -503,7 +524,7 @@ impl<'a> Interpreter<'a> {
                 self.value_transpose_last2(&parent)
             }
             _ => Err(format!(
-                "'tensor' variable no tiene el método diferenciable '{}'. Métodos: reshape, transpose, transpose_last2, sum, mean, abs, sqrt, exp, log, relu, gelu, softmax, layernorm, clone, backward, zero_grad, argmax, item, detach",
+                "'tensor' variable no tiene el método diferenciable '{}'. Métodos: reshape, transpose, transpose_last2, sum, mean, abs, sqrt, exp, log, relu, gelu, sigmoid, softmax, layernorm, clone, backward, zero_grad, argmax, item, detach, to, cpu",
                 name
             )),
         }
@@ -557,8 +578,34 @@ impl<'a> Interpreter<'a> {
                 }
                 Ok(Value::Nil)
             }
+            "set_lr" => {
+                check_arity(name, args, 1)?;
+                let new_lr = match &args[0] {
+                    Value::Number(n) => *n as f64,
+                    Value::Decimal(d) => *d,
+                    other => {
+                        return Err(format!(
+                            "set_lr: la tasa debe ser un número, pero se obtuvo {}",
+                            other.type_name()
+                        ))
+                    }
+                };
+                if !new_lr.is_finite() || new_lr <= 0.0 {
+                    return Err(format!(
+                        "set_lr: la tasa debe ser positiva y finita, pero se recibió {}",
+                        new_lr
+                    ));
+                }
+                let old_lr = self.optimizers[index].lr;
+                self.optimizers[index].lr = new_lr;
+                Ok(Value::Decimal(old_lr))
+            }
+            "lr" => {
+                check_no_args(name, args)?;
+                Ok(Value::Decimal(self.optimizers[index].lr))
+            }
             _ => Err(format!(
-                "'optimizer' no tiene el método '{}'. Métodos: step, zero_grad",
+                "'optimizer' no tiene el método '{}'. Métodos: step, zero_grad, set_lr, lr",
                 name
             )),
         }
@@ -653,6 +700,17 @@ impl<'a> Interpreter<'a> {
             Value::Tensor(tensor) => Ok(Value::Tensor(crate::transformer::gelu(tensor))),
             other => Err(format!(
                 "gelu espera un tensor o variable, pero se obtuvo {}",
+                other.type_name()
+            )),
+        }
+    }
+
+    fn value_sigmoid(&mut self, value: &Value) -> Result<Value, String> {
+        match value {
+            Value::Var(_) => self.var_unary_op("sigmoid", value),
+            Value::Tensor(tensor) => Ok(Value::Tensor(tensor.sigmoid())),
+            other => Err(format!(
+                "sigmoid espera un tensor o variable, pero se obtuvo {}",
                 other.type_name()
             )),
         }
@@ -1063,6 +1121,12 @@ impl<'a> Interpreter<'a> {
                     return Err("transformer.gelu espera (x)".to_string());
                 }
                 self.value_gelu(&args[0])
+            }
+            "transformer.sigmoid" => {
+                if args.len() != 1 {
+                    return Err("transformer.sigmoid espera (x)".to_string());
+                }
+                self.value_sigmoid(&args[0])
             }
             "transformer.relu" => {
                 if args.len() != 1 {
@@ -1600,6 +1664,10 @@ impl<'a> Interpreter<'a> {
             Expr::Bool(b) => Ok(Value::Bool(*b)),
             Expr::Var(name) => match self.lookup(name) {
                 Some(value) => Ok(value),
+                // Destinos de `.to(...)` sin comillas: f32, f64, cuda, cpu.
+                None if matches!(name.as_str(), "f32" | "f64" | "cuda" | "cpu") => {
+                    Ok(Value::Str(name.clone()))
+                }
                 None => Err(format!(
                     "Variable no definida: '{}' (se esperaba que existiera)",
                     name
@@ -2873,7 +2941,8 @@ impl<'a> Interpreter<'a> {
                     }
                     "ndim" => Ok(Value::Number(data.ndim() as i64)),
                     "numel" => Ok(Value::Number(data.numel() as i64)),
-                    "dtype" => Ok(Value::Str("decimal".to_string())),
+                    "dtype" => Ok(Value::Str(data.dtype().name().to_string())),
+                    "device" => Ok(Value::Str(data.device().name().to_string())),
                     "T" => Ok(self.make_var(
                         data.transpose(),
                         VarOp::Transpose,
@@ -2887,7 +2956,7 @@ impl<'a> Interpreter<'a> {
                             .unwrap_or_else(|| Tensor::zeros(data.shape().to_vec())),
                     )),
                     _ => Err(format!(
-                        "'tensor' variable no tiene la propiedad '{}'. Propiedades: shape, ndim, numel, dtype, T, grad. Métodos diferenciables: reshape, transpose, sum, mean, abs, sqrt, exp, log, relu, gelu, softmax, layernorm, clone, backward, zero_grad",
+                        "'tensor' variable no tiene la propiedad '{}'. Propiedades: shape, ndim, numel, dtype, device, T, grad. Métodos diferenciables: reshape, transpose, sum, mean, abs, sqrt, exp, log, relu, gelu, sigmoid, softmax, layernorm, clone, backward, zero_grad, to, cpu",
                         member
                     )),
                 }
@@ -2901,10 +2970,11 @@ impl<'a> Interpreter<'a> {
                 }
                 "ndim" => Ok(Value::Number(tensor.ndim() as i64)),
                 "numel" => Ok(Value::Number(tensor.numel() as i64)),
-                "dtype" => Ok(Value::Str("decimal".to_string())),
+                "dtype" => Ok(Value::Str(tensor.dtype().name().to_string())),
+                "device" => Ok(Value::Str(tensor.device().name().to_string())),
                 "T" => Ok(Value::Tensor(tensor.transpose())),
                 _ => Err(format!(
-                    "'tensor' no tiene la propiedad '{}'. Propiedades: shape, ndim, numel, dtype, T. Métodos: reshape, transpose, sum, mean, min, max, abs, sqrt, clone, relu, softmax",
+                    "'tensor' no tiene la propiedad '{}'. Propiedades: shape, ndim, numel, dtype, device, T. Métodos: reshape, transpose, sum, mean, min, max, abs, sqrt, clone, relu, sigmoid, softmax, to, cpu",
                     member
                 )),
             },
@@ -3278,13 +3348,19 @@ fn collect_unique_var_handles(value: &Value, out: &mut Vec<VarHandle>) {
 fn tensor_builtin(name: &str, args: &[Value]) -> Result<Value, String> {
     match name {
         "tensor" => {
-            if args.len() != 1 {
+            if args.is_empty() || args.len() > 2 {
                 return Err(format!(
-                    "tensor espera 1 argumento, pero recibió {}",
+                    "tensor espera 1 o 2 argumentos (valor[, f32|f64|\"cuda\"|\"cpu\"]), pero recibió {}",
                     args.len()
                 ));
             }
-            Ok(Value::Tensor(to_tensor(&args[0])?))
+            let tensor = to_tensor(&args[0])?;
+            if args.len() == 2 {
+                let (dtype, device) = parse_to_target(&args[1], tensor.dtype(), tensor.device())?;
+                check_cuda_target(device)?;
+                return Ok(Value::Tensor(tensor.to_dtype_device(dtype, device)));
+            }
+            Ok(Value::Tensor(tensor))
         }
         "zeros" => Ok(Value::Tensor(Tensor::zeros(shape_from_values(args, name)?))),
         "ones" => Ok(Value::Tensor(Tensor::ones(shape_from_values(args, name)?))),
@@ -3924,12 +4000,17 @@ fn reduce_grad_to_shape(grad: &Tensor, target: &[usize]) -> Result<Tensor, Strin
 }
 
 fn expand_grad(grad: &Tensor, axis: Option<usize>, in_shape: &[usize]) -> Tensor {
+    let stamped = |tensor: Tensor| {
+        tensor.with_meta(grad.dtype(), grad.device(), crate::tensor::next_tensor_id())
+    };
     match axis {
-        None => Tensor::new(
-            vec![grad.data()[0]; in_shape.iter().product()],
-            in_shape.to_vec(),
-        )
-        .unwrap_or_else(|_| grad.clone()),
+        None => stamped(
+            Tensor::new(
+                vec![grad.data()[0]; in_shape.iter().product()],
+                in_shape.to_vec(),
+            )
+            .unwrap_or_else(|_| grad.clone()),
+        ),
         Some(axis) => {
             let total: usize = in_shape.iter().product();
             let mut out = vec![0.0; total];
@@ -3938,7 +4019,7 @@ fn expand_grad(grad: &Tensor, axis: Option<usize>, in_shape: &[usize]) -> Tensor
                 idx.remove(axis);
                 *slot = grad.data()[flat_idx(&idx, grad.shape())];
             }
-            Tensor::new(out, in_shape.to_vec()).unwrap_or_else(|_| grad.clone())
+            stamped(Tensor::new(out, in_shape.to_vec()).unwrap_or_else(|_| grad.clone()))
         }
     }
 }
@@ -4124,6 +4205,11 @@ fn backward_contributions(
             });
             Ok(vec![(0, elem(grad, &factor, ElemOp::Mul)?)])
         }
+        VarOp::Sigmoid => {
+            // `data` ya es sigmoid(entrada): derivada = s * (1 - s).
+            let factor = data.map(|s| s * (1.0 - s));
+            Ok(vec![(0, elem(grad, &factor, ElemOp::Mul)?)])
+        }
         VarOp::Sqrt => {
             let a = parent_data(0);
             let factor = a.map(|v| if v > 0.0 { 0.5 / v.sqrt() } else { 0.0 });
@@ -4218,7 +4304,15 @@ fn backward_contributions(
                 }
                 grad_in[flat_idx(&in_index, in_shape)] += grad.data()[flat];
             }
-            Ok(vec![(0, Tensor::new(grad_in, in_shape.clone())?)])
+            let parent = parent_data(0);
+            Ok(vec![(
+                0,
+                Tensor::new(grad_in, in_shape.clone())?.with_meta(
+                    parent.dtype(),
+                    parent.device(),
+                    crate::tensor::next_tensor_id(),
+                ),
+            )])
         }
         VarOp::Embed(indices) => {
             let table = parent_data(0);
@@ -4270,6 +4364,42 @@ fn backward_contributions(
             )])
         }
     }
+}
+
+/// Destino de `.to(...)` / `tensor(x, ... )`: un dtype (`f32`/`f64`,
+/// también como identifiers sueltos) o un dispositivo (`"cuda"`/`"cpu"`;
+/// `cuda` sin comillas también vale y si la librería está colectada
+/// llega como proxy `Value::Library("cuda")`).
+fn parse_to_target(
+    value: &Value,
+    current_dtype: DType,
+    current_device: Device,
+) -> Result<(DType, Device), String> {
+    let text: Option<String> = match value {
+        Value::Str(s) => Some(s.clone()),
+        Value::Library(s) => Some(s.clone()),
+        _ => None,
+    };
+    match text.as_deref().map(str::to_ascii_lowercase).as_deref() {
+        Some("f32") => Ok((DType::F32, current_device)),
+        Some("f64") => Ok((DType::F64, current_device)),
+        Some("cuda") => Ok((current_dtype, Device::Cuda)),
+        Some("cpu") => Ok((current_dtype, Device::Cpu)),
+        _ => Err(format!(
+            "to: destino no reconocido (usá f32, f64, \"cuda\" o \"cpu\"), pero se obtuvo {}",
+            value
+        )),
+    }
+}
+
+fn check_cuda_target(device: Device) -> Result<(), String> {
+    if device == Device::Cuda && !crate::cuda::available() {
+        return Err(
+            "to(\"cuda\"): no hay GPU usable (compilá con --features cuda y un driver NVIDIA presente)"
+                .to_string(),
+        );
+    }
+    Ok(())
 }
 
 fn tensor_method(tensor: &Tensor, name: &str, args: &[Value]) -> Result<Value, String> {
@@ -4349,6 +4479,22 @@ fn tensor_method(tensor: &Tensor, name: &str, args: &[Value]) -> Result<Value, S
             check_no_args(name, args)?;
             Ok(Value::Tensor(crate::transformer::relu(tensor)))
         }
+        "sigmoid" => {
+            check_no_args(name, args)?;
+            Ok(Value::Tensor(tensor.sigmoid()))
+        }
+        "to" => {
+            check_arity(name, args, 1)?;
+            let (dtype, device) = parse_to_target(&args[0], tensor.dtype(), tensor.device())?;
+            check_cuda_target(device)?;
+            Ok(Value::Tensor(tensor.to_dtype_device(dtype, device)))
+        }
+        "cpu" => {
+            check_no_args(name, args)?;
+            Ok(Value::Tensor(
+                tensor.to_dtype_device(tensor.dtype(), Device::Cpu),
+            ))
+        }
         "softmax" => {
             check_no_args(name, args)?;
             Ok(Value::Tensor(crate::transformer::softmax_last(tensor)))
@@ -4412,7 +4558,7 @@ fn tensor_method(tensor: &Tensor, name: &str, args: &[Value]) -> Result<Value, S
             ]))
         }
         _ => Err(format!(
-            "'tensor' no tiene el método '{}'. Métodos disponibles: reshape, transpose, sum, mean, min, max, abs, sqrt, clone, relu, softmax, argmax, item, detach, summary, contar/count",
+            "'tensor' no tiene el método '{}'. Métodos disponibles: reshape, transpose, sum, mean, min, max, abs, sqrt, clone, relu, sigmoid, softmax, argmax, item, detach, summary, contar/count, to, cpu",
             name
         )),
     }

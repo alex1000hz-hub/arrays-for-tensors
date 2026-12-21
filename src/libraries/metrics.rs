@@ -25,7 +25,7 @@ use std::collections::{HashMap, HashSet};
 use crate::tensor::Tensor;
 use crate::value::Value;
 
-const MEMBERS: &str = "sinh, cosh, tanh, asinh, acosh, atanh, media, promedio_ventana, perplejidad, bits_por_caracter, bits_por_byte, gap, accuracy, accuracy_topk, entropia, mejor_val, grad_norm, norma_tras_clip, porcentaje_clip, norma_pesos, ratio_actualizacion, contar_explosiones, varianza, desviacion, pendiente, lr_cosine, lr_exponencial, pasos_por_segundo, tokens_por_segundo, eta, num_params, memoria_params, tamano_checkpoint, flops, epocas, tokens_vistos, exact_match, accuracy_por_categoria, accuracy_por_longitud, cer, wer, bleu, rouge1, rouge_l, palabras_validas, formato_correcto, longitud_promedio, porcentaje_al_limite, tasa_repeticion, distinct1, distinct2, perplejidad_media, tokens_por_caracter, porcentaje_desconocidos, tokens_por_ejemplo, duplicados, fuga, distribucion_tokens, vocab_usado, error_absoluto_medio, error_relativo_medio, precision, recall, f1, metricas_clasificacion, matriz_confusion, f1_palabras, f1_qa";
+const MEMBERS: &str = "sinh, cosh, tanh, asinh, acosh, atanh, media, promedio_ventana, perplejidad, bits_por_caracter, bits_por_byte, gap, accuracy, accuracy_topk, entropia, mejor_val, grad_norm, norma_tras_clip, porcentaje_clip, norma_pesos, ratio_actualizacion, contar_explosiones, varianza, desviacion, pendiente, lr_cosine, lr_escalones, lr_exponencial, eval, split, pasos_por_segundo, tokens_por_segundo, eta, num_params, memoria_params, tamano_checkpoint, flops, epocas, tokens_vistos, exact_match, accuracy_por_categoria, accuracy_por_longitud, cer, wer, bleu, rouge1, rouge_l, palabras_validas, formato_correcto, longitud_promedio, porcentaje_al_limite, tasa_repeticion, distinct1, distinct2, perplejidad_media, tokens_por_caracter, porcentaje_desconocidos, tokens_por_ejemplo, duplicados, fuga, distribucion_tokens, vocab_usado, error_absoluto_medio, error_relativo_medio, precision, recall, f1, metricas_clasificacion, matriz_confusion, f1_palabras, f1_qa";
 
 // ---------------------------------------------------------------------------
 // Bindings y resolución (proxy lazy)
@@ -71,6 +71,9 @@ pub fn resolve_member(path: &str, member: &str) -> Result<Value, String> {
         ("metrics", "desviacion") | ("metrics", "std") => "metrics.desviacion",
         ("metrics", "pendiente") | ("metrics", "slope") => "metrics.pendiente",
         ("metrics", "lr_cosine") | ("metrics", "cosine_lr") => "metrics.lr_cosine",
+        ("metrics", "lr_escalones") | ("metrics", "lr_step") => "metrics.lr_escalones",
+        ("metrics", "eval") | ("metrics", "evaluar") => "metrics.eval",
+        ("metrics", "split") | ("metrics", "separar") => "metrics.split",
         ("metrics", "lr_exponencial") | ("metrics", "exponential_lr") => "metrics.lr_exponencial",
         ("metrics", "pasos_por_segundo") | ("metrics", "steps_per_second") => {
             "metrics.pasos_por_segundo"
@@ -806,6 +809,149 @@ pub fn call(id: &str, args: &[Value]) -> Result<Value, String> {
                 return Err("metrics.lr_exponencial: el paso debe ser mayor o igual que cero y el factor mayor que cero".to_string());
             }
             Ok(num(lr0 * factor.powf(paso)))
+        }
+        "metrics.lr_escalones" => {
+            expect_arity("metrics.lr_escalones", args, 4)?;
+            let lr0 = value_to_f64(&args[0], "metrics.lr_escalones: el lr inicial")?;
+            let paso = value_to_f64(&args[1], "metrics.lr_escalones: el paso")?;
+            let cada = value_to_f64(&args[2], "metrics.lr_escalones: cada cuántos pasos baja")?;
+            let factor = value_to_f64(&args[3], "metrics.lr_escalones: el factor")?;
+            if paso < 0.0 || cada < 1.0 || factor <= 0.0 {
+                return Err("metrics.lr_escalones: paso >= 0, cada >= 1 y factor > 0".to_string());
+            }
+            let drops = (paso / cada).floor();
+            let result = lr0 * factor.powf(drops);
+            if !result.is_finite() {
+                return Err("metrics.lr_escalones: el resultado desborda".to_string());
+            }
+            Ok(num(result))
+        }
+        "metrics.eval" => {
+            expect_arity("metrics.eval", args, 2)?;
+            let logits = match &args[0] {
+                Value::Tensor(tensor) => tensor.clone(),
+                Value::Var(handle) => handle.borrow().data.clone(),
+                other => {
+                    return Err(format!(
+                        "metrics.eval: los logits deben ser un tensor, pero se obtuvo {}",
+                        other.type_name()
+                    ))
+                }
+            };
+            if logits.ndim() != 2 {
+                return Err(format!(
+                    "metrics.eval: los logits deben ser 2D [ejemplos, vocab], pero la forma es {}",
+                    crate::tensor::format_shape(logits.shape())
+                ));
+            }
+            let (rows, vocab) = (logits.shape()[0], logits.shape()[1]);
+            if rows == 0 || vocab == 0 {
+                return Err("metrics.eval: los logits no pueden estar vacíos".to_string());
+            }
+            let targets = expect_num_list(&args[1], "metrics.eval: los targets")?;
+            if targets.len() != rows {
+                return Err(format!(
+                    "metrics.eval: hay {} targets para {} ejemplos",
+                    targets.len(),
+                    rows
+                ));
+            }
+            let mut total_loss = 0.0;
+            let mut correct = 0usize;
+            for (row, &target_f) in targets.iter().enumerate() {
+                if target_f.fract() != 0.0 || target_f < 0.0 || target_f >= vocab as f64 {
+                    return Err(format!(
+                        "metrics.eval: el target {} ({}) está fuera del rango 0..{}",
+                        row, target_f, vocab
+                    ));
+                }
+                let target = target_f as usize;
+                let slice = &logits.data()[row * vocab..(row + 1) * vocab];
+                let max = slice.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+                let log_sum_exp = max + slice.iter().map(|v| (v - max).exp()).sum::<f64>().ln();
+                total_loss += log_sum_exp - slice[target];
+                let best = slice
+                    .iter()
+                    .enumerate()
+                    .max_by(|(_, a), (_, b)| a.total_cmp(b))
+                    .map(|(index, _)| index)
+                    .unwrap_or(0);
+                if best == target {
+                    correct += 1;
+                }
+            }
+            let loss = total_loss / rows as f64;
+            let perplexity = loss.exp();
+            if !perplexity.is_finite() {
+                return Err("metrics.eval: la perplejidad desborda".to_string());
+            }
+            Ok(Value::Model(vec![
+                ("loss".to_string(), Value::Decimal(loss)),
+                (
+                    "accuracy".to_string(),
+                    Value::Decimal(correct as f64 / rows as f64),
+                ),
+                ("perplejidad".to_string(), Value::Decimal(perplexity)),
+                ("ppl".to_string(), Value::Decimal(perplexity)),
+                ("n".to_string(), Value::Number(rows as i64)),
+                ("vocab".to_string(), Value::Number(vocab as i64)),
+            ]))
+        }
+        "metrics.split" => {
+            if args.len() != 2 && args.len() != 3 {
+                return Err(format!(
+                    "'metrics.split' espera 2 o 3 argumentos (datos, fraccion[, semilla]), pero recibió {}",
+                    args.len()
+                ));
+            }
+            let items = match &args[0] {
+                Value::List(items) => items.clone(),
+                other => {
+                    return Err(format!(
+                        "metrics.split: los datos deben ser una lista, pero se obtuvo {}",
+                        other.type_name()
+                    ))
+                }
+            };
+            let fraction = value_to_f64(&args[1], "metrics.split: la fracción de validación")?;
+            if fraction <= 0.0 || fraction >= 1.0 {
+                return Err(format!(
+                    "metrics.split: la fracción debe estar entre 0 y 1 (se obtuvo {})",
+                    fraction
+                ));
+            }
+            let seed = if args.len() == 3 {
+                expect_count(&args[2], "metrics.split: la semilla")? as u64
+            } else {
+                42
+            };
+            let n = items.len();
+            if n < 2 {
+                return Err("metrics.split: hacen falta al menos 2 elementos".to_string());
+            }
+            let val_len = ((fraction * n as f64).round() as usize).clamp(1, n - 1);
+            // Fisher-Yates determinista con LCG (misma semilla = mismo reparto).
+            let mut order: Vec<usize> = (0..n).collect();
+            let mut state = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            for i in (1..n).rev() {
+                state = state
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                let j = ((state >> 33) as usize) % (i + 1);
+                order.swap(i, j);
+            }
+            let pick = |indices: &[usize]| -> Vec<Value> {
+                indices.iter().map(|&i| items[i].clone()).collect()
+            };
+            Ok(Value::Model(vec![
+                (
+                    "train".to_string(),
+                    Value::List(pick(&order[..n - val_len])),
+                ),
+                ("val".to_string(), Value::List(pick(&order[n - val_len..]))),
+                ("total".to_string(), Value::Number(n as i64)),
+                ("val_frac".to_string(), Value::Decimal(fraction)),
+            ]))
         }
         "metrics.pasos_por_segundo" => {
             expect_arity("metrics.pasos_por_segundo", args, 2)?;
@@ -1664,6 +1810,33 @@ mod tests {
             ),
             0.0
         ));
+        // lr por escalones: baja a la mitad cada 100 pasos
+        assert!(approx(
+            call_num(
+                "metrics.lr_escalones",
+                &[num(0.1), Value::Number(99), Value::Number(100), num(0.5)]
+            ),
+            0.1
+        ));
+        assert!(approx(
+            call_num(
+                "metrics.lr_escalones",
+                &[num(0.1), Value::Number(100), Value::Number(100), num(0.5)]
+            ),
+            0.05
+        ));
+        assert!(approx(
+            call_num(
+                "metrics.lr_escalones",
+                &[num(0.1), Value::Number(250), Value::Number(100), num(0.5)]
+            ),
+            0.025
+        ));
+        assert!(call(
+            "metrics.lr_escalones",
+            &[num(0.1), Value::Number(0), Value::Number(0), num(0.5)]
+        )
+        .is_err());
         // rendimiento
         assert!(approx(
             call_num(
@@ -1712,6 +1885,91 @@ mod tests {
             call_num("metrics.memoria_params", &[params()]),
             24.0
         ));
+    }
+
+    #[test]
+    fn eval_y_split() {
+        // eval: logits perfectos [2,0]/[0,2] con targets [0,1]
+        let logits = Value::Tensor(Tensor::new(vec![2.0, 0.0, 0.0, 2.0], vec![2, 2]).unwrap());
+        let targets = Value::List(vec![Value::Number(0), Value::Number(1)]);
+        match call("metrics.eval", &[logits, targets]).unwrap() {
+            Value::Model(fields) => {
+                let get = |key: &str| -> f64 {
+                    fields
+                        .iter()
+                        .find(|(k, _)| k == key)
+                        .and_then(|(_, v)| match v {
+                            Value::Decimal(d) => Some(*d),
+                            Value::Number(n) => Some(*n as f64),
+                            _ => None,
+                        })
+                        .unwrap_or(f64::NAN)
+                };
+                // loss = -ln(e^2/(e^2+1)) ≈ 0.1269; accuracy 1; ppl = e^loss
+                assert!(
+                    approx(get("loss"), 0.1269280110429725),
+                    "loss={}",
+                    get("loss")
+                );
+                assert!(approx(get("accuracy"), 1.0));
+                assert!(approx(get("perplejidad"), 1.1353352832366127));
+                assert_eq!(get("n"), 2.0);
+            }
+            other => panic!("se esperaba Model, se obtuvo {}", other.type_name()),
+        }
+        // eval con target fuera de rango y con forma inválida: error claro
+        let logits2 = Value::Tensor(Tensor::new(vec![1.0, 0.0], vec![1, 2]).unwrap());
+        let bad = Value::List(vec![Value::Number(5)]);
+        assert!(call("metrics.eval", &[logits2, bad]).is_err());
+        let flat = Value::Tensor(Tensor::new(vec![1.0, 0.0], vec![2]).unwrap());
+        let ok = Value::List(vec![Value::Number(0)]);
+        assert!(call("metrics.eval", &[flat, ok]).is_err());
+
+        // split: 10 elementos, 30% validación -> 7 train + 3 val, sin repetir
+        let datos = Value::List((0i64..10).map(Value::Number).collect());
+        let run_split = |seed: i64| -> (Vec<i64>, Vec<i64>) {
+            match call(
+                "metrics.split",
+                &[datos.clone(), num(0.3), Value::Number(seed)],
+            )
+            .unwrap()
+            {
+                Value::Model(fields) => {
+                    let list_of = |key: &str| -> Vec<i64> {
+                        fields
+                            .iter()
+                            .find(|(k, _)| k == key)
+                            .and_then(|(_, v)| match v {
+                                Value::List(items) => Some(
+                                    items
+                                        .iter()
+                                        .filter_map(|item| match item {
+                                            Value::Number(n) => Some(*n),
+                                            _ => None,
+                                        })
+                                        .collect(),
+                                ),
+                                _ => None,
+                            })
+                            .unwrap_or_default()
+                    };
+                    (list_of("train"), list_of("val"))
+                }
+                other => panic!("se esperaba Model, se obtuvo {}", other.type_name()),
+            }
+        };
+        let (train, val) = run_split(42);
+        assert_eq!(train.len(), 7);
+        assert_eq!(val.len(), 3);
+        let mut all: Vec<i64> = train.iter().chain(val.iter()).copied().collect();
+        all.sort_unstable();
+        assert_eq!(all, (0i64..10).collect::<Vec<_>>());
+        // Misma semilla = mismo reparto
+        assert_eq!(run_split(42), (train.clone(), val.clone()));
+        // Fracción inválida y lista de 1: error claro
+        assert!(call("metrics.split", &[datos, num(1.5)]).is_err());
+        let uno = Value::List(vec![Value::Number(1)]);
+        assert!(call("metrics.split", &[uno, num(0.5)]).is_err());
     }
 
     #[test]

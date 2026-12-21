@@ -1,0 +1,47 @@
+// Entrenar con CUDA: el mismo codigo corre en CPU o GPU solo.
+// Con el binario compilado con --features cuda, los matmul grandes
+// (como X @ W de abajo) van a la GPU automaticamente; sin GPU
+// usable, cae a CPU y entrena igual.
+// Uso: cargo build --release --features cuda
+//      ./target/release/tensorlang examples/entrena_cuda.tlang  (en Colab)
+collect cuda
+collect time
+collect metrics
+
+write(cuda.info())
+when cuda.available() {
+    write("usando GPU:", cuda.name(), "| dispositivos:", cuda.count())
+} didnt {
+    write("sin GPU usable: entrenando en CPU")
+    write("(para GPU: cargo build --release --features cuda + driver NVIDIA)")
+}
+cuda.enable()
+
+// Datos sinteticos: Y = X @ Wtrue + btrue, para 512 ejemplos.
+let X = randn(512, 64)
+let Wtrue = randn(64, 16)
+let btrue = randn(16)
+let Y = X @ Wtrue + btrue
+
+// Modelo: arranca en ceros y aprende Wtrue/btrue desde cero.
+let W = var(zeros(64, 16))
+let b = var(zeros(16))
+let opt = adam([W, b], 0.05)
+
+let inicio = time.time()
+for step in 0..200 {
+    // Scheduler por escalones: la tasa baja a la mitad cada 100 pasos.
+    opt.set_lr(metrics.lr_escalones(0.05, step, 100, 0.5))
+    let pred = X @ W + b
+    let loss = mse(pred, Y)
+    when step % 50 == 0 {
+        write("paso", step, "| loss:", loss, "| lr:", opt.lr())
+    }
+    loss.backward()
+    opt.step()
+    opt.zero_grad()
+}
+write("tiempo de entrenamiento (s):", time.time() - inicio)
+write("loss final:", mse(X @ W + b, Y))
+
+<end>

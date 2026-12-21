@@ -1,5 +1,44 @@
 # Changelog
 
+## 1.5.0 — 2026-12-20
+
+- **f32 como dtype de verdad**: `tensor(x, f32)` y `.to(f32)`/`.to(f64)`
+  (también con `f32`/`f64` sin comillas). Los valores de un tensor f32
+  quedan redondeados a precisión simple y sus ops usan kernels f32 en
+  GPU —en GPU de consumo f64 es lentísimo, así que f32 es el camino
+  rápido para entrenar. `TENSORLANG_CUDA_F32=1` sigue como atajo global.
+  La propiedad `.dtype` ahora devuelve `"f64"`/`"f32"` (antes `"decimal"`).
+- **Tensores residentes en GPU**: `.to("cuda")` y `.cpu()` (también en
+  variables, como hoja nueva), con propiedad `.device`. El buffer del
+  tensor se cachea en el dispositivo entre ops (clave id+versión; mutar
+  el tensor invalida su entrada) y esos tensores fuerzan el despacho
+  sin umbral. Mezclar CPU y CUDA en una operación es error claro.
+  `.to("cuda")` sin GPU usable falla con error claro en vez de
+  prometer una residencia imposible.
+- **Más ops en GPU**: kernel unario (neg/abs/relu/gelu/sqrt/exp/log/
+  **sigmoid**), `softmax` y `layernorm` por filas, y el **paso de Adam**
+  completo (`tl_adam`, con decay desacoplado). Como el backward está
+  hecho de esas ops, también sale acelerado.
+- **`cuda.memory()`** (+ alias `memoria()`): memoria GPU
+  usada/libre/total en bytes para no quedarte sin memoria a mitad del
+  entrenamiento. `cuda.disable()` ya existía para comparar CPU/GPU.
+- **`opt.set_lr(x)`** (devuelve la tasa anterior; `opt.lr()` la lee) y
+  scheduler por escalones `metrics.lr_escalones(lr, paso, cada, factor)`
+  (el coseno `lr_cosine` ya existía): `opt.set_lr(metrics.lr_escalones(0.05, step, 100, 0.5))`
+  en el loop alcanza.
+- **`.sigmoid()`** en tensores y variables (diferenciable:
+  derivada `s·(1−s)`) y `transformer.sigmoid(x)`.
+- **`metrics`**: `eval(logits, targets)` (loss de entropía cruzada,
+  accuracy y perplejidad en una pasada) y `split(datos, fracción[, semilla])`
+  (train/validación determinista). `ppl`/`bpc` ya eran alias de
+  `perplejidad`/`bits_por_caracter`; se suma `bpb`.
+- **Ejemplos nuevos**: `examples/benchmark_cuda.tlang` (matmul/
+  elementwise/softmax grandes CPU vs GPU con tiempos y speedup) y
+  `examples/entrena_cuda.tlang` (entrenamiento completo con scheduler).
+- Fix de estabilidad: el CLI ahora corre en un hilo con pila de 64 MB
+  (los frames crecieron con los campos nuevos y la recursión infinita
+  desbordaba la pila antes de llegar al límite de profundidad 25).
+
 ## 1.4.0 — 2026-12-20
 
 - **Formato plano dividido `.note` + `.resh`** (en TensorLang y en

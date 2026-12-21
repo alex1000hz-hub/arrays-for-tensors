@@ -120,6 +120,7 @@ feature, todo responde `false`/`""` y el cálculo sigue en CPU):
 | `cuda.compiled()` / `cuda.compilado()` | `bool` | El binario se compiló con `--features cuda` |
 | `cuda.name()` / `cuda.nombre()` | `stringt` | Nombre del dispositivo (ej. `"Tesla T4"`) o `""` |
 | `cuda.count()` / `cuda.dispositivos()` | `number` | Cantidad de dispositivos CUDA detectados |
+| `cuda.memory()` / `cuda.memoria()` | `Model` | Memoria GPU en bytes: `usada`, `libre`, `total` (más `used`/`free` y `dispositivo`); error claro sin GPU |
 | `cuda.precision()` | `stringt` | `"f64"` por defecto; `"f32"` con `TENSORLANG_CUDA_F32=1` |
 | `cuda.info()` / `cuda.informacion()` | `stringt` | Resumen multilínea, con el último error si lo hubo |
 
@@ -145,14 +146,22 @@ when cuda.available() {
 ```
 
 Cómo funciona: **ningún programa necesita llamar a `cuda`** para
-acelerar. `Tensor::matmul`, `Tensor::elementwise` y `Tensor::reduce`
-despachan a kernels NVRTC (`cudarc`, `dynamic-loading`: el toolkit no
-hace falta para compilar) solo cuando el trabajo supera los umbrales
-y la GPU está activa; cualquier fallo (sin dispositivo, sin driver,
-error de kernel) cae a CPU en silencio, salvo `TENSORLANG_CUDA_DEBUG=1`
-que además lo imprime. La precisión es f64 salvo
-`TENSORLANG_CUDA_F32=1`, que usa kernels f32 (más rápidos en
-T4/GeForce, aproximados). Umbrales configurables con
+acelerar. `Tensor::matmul`, `Tensor::elementwise`, `Tensor::reduce`,
+las unarias (`relu`/`gelu`/`sigmoid`/`exp`/`log`/`sqrt`/`abs`/`neg`),
+`softmax`, `layernorm` y el paso de Adam despachan a kernels NVRTC
+(`cudarc`, `dynamic-loading`: el toolkit no hace falta para compilar)
+solo cuando el trabajo supera los umbrales y la GPU está activa;
+cualquier fallo (sin dispositivo, sin driver, error de kernel) cae a
+CPU en silencio, salvo `TENSORLANG_CUDA_DEBUG=1` que además lo imprime.
+
+**dtype y residencia:** `tensor(x, f32)` / `.to(f32)` bajan la
+precisión a f32 (kernels f32, mucho más rápidos en GPU de consumo;
+redondeo propio de f32) y `.to("cuda")` / `.cpu()` mueven el tensor
+de dispositivo: el buffer queda cacheado en la GPU entre ops (clave
+id+versión, se invalida al mutar) y esos tensores fuerzan el despacho
+sin umbral. Mezclar CPU y CUDA en una op es error claro. La precisión
+por defecto sigue siendo f64 (`TENSORLANG_CUDA_F32=1` también fuerza
+f32 global, como antes). Umbrales configurables con
 `TENSORLANG_CUDA_MIN_MATMUL` (def. `262144`), `TENSORLANG_CUDA_MIN_ELEM`
 y `TENSORLANG_CUDA_MIN_REDUCE` (def. `65536`); `TENSORLANG_CUDA=0`
 apaga todo desde el entorno. Ejemplo completo:
@@ -265,6 +274,7 @@ carga lo que se usa. Todas las funciones devuelven un tensor.
 | `transformer.layernorm(x)` | tensor | Normalización por capas de `x` (con `eps` por defecto `1e-5`) |
 | `transformer.layernorm(x, eps)` | tensor | Igual, con `eps` positivo elegido por vos (validado) |
 | `transformer.gelu(x)` | tensor | Activación GELU |
+| `transformer.sigmoid(x)` | tensor | Activación sigmoide `1/(1+exp(-x))` (también `.sigmoid()` en tensores y **diferenciable** en variables) |
 | `transformer.relu(x)` | tensor | Activación ReLU |
 | `transformer.attention(q, k, v)` | tensor | Atención entre consultas `q`, claves `k` y valores `v` |
 | `transformer.attention_causal(q, k, v)` | tensor | Atención causal: cada posición solo mira posiciones `<=` a la suya |
@@ -864,8 +874,8 @@ calcula sobre esos valores. Las pérdidas van en nats (log natural).
 
 | Bloque | Funciones |
 |---|---|
-| Pérdida y predicción | `media`, `promedio_ventana(valores, n)`, `perplejidad(loss)` = e^loss, `bits_por_caracter(loss)`, `bits_por_byte(loss, caracteres, bytes)`, `gap(val, train)`, `accuracy(preds, reales)`, `accuracy_topk(ranked, reales, k)`, `entropia(probs)`, `mejor_val(losses)` → `Model{valor, paso}` |
-| Salud del entrenamiento | `grad_norm(params)`, `norma_pesos(params)`, `num_params(params)`, `memoria_params(params)` (8 bytes por parámetro), `norma_tras_clip(norm, clip)`, `porcentaje_clip(normas, clip)`, `ratio_actualizacion(deltas, pesos)`, `contar_explosiones(valores)` (NaN/inf), `varianza`, `desviacion`, `pendiente` (regresión lineal), `lr_cosine(lr0, paso, total)`, `lr_exponencial(lr0, paso, factor)` |
+| Pérdida y predicción | `media`, `promedio_ventana(valores, n)`, `perplejidad(loss)` = e^loss (alias `ppl`), `bits_por_caracter(loss)` (alias `bpc`), `bits_por_byte(loss, caracteres, bytes)` (alias `bpb`), `gap(val, train)`, `accuracy(preds, reales)`, `accuracy_topk(ranked, reales, k)`, `entropia(probs)`, `mejor_val(losses)` → `Model{valor, paso}`, `eval(logits, targets)` → `Model{loss, accuracy, perplejidad, n}` (evaluate un dataset de una pasada), `split(datos, fraccion[, semilla])` → `Model{train, val}` (reparto determinista para validación) |
+| Salud del entrenamiento | `grad_norm(params)`, `norma_pesos(params)`, `num_params(params)`, `memoria_params(params)` (8 bytes por parámetro), `norma_tras_clip(norm, clip)`, `porcentaje_clip(normas, clip)`, `ratio_actualizacion(deltas, pesos)`, `contar_explosiones(valores)` (NaN/inf), `varianza`, `desviacion`, `pendiente` (regresión lineal), `lr_cosine(lr0, paso, total)`, `lr_escalones(lr0, paso, cada, factor)`, `lr_exponencial(lr0, paso, factor)` (los schedulers devuelven la tasa del paso: se aplican con `opt.set_lr(...)`) |
 | Rendimiento | `pasos_por_segundo`, `tokens_por_segundo`, `eta(segundos, paso, total)`, `tamano_checkpoint(params)`, `flops(num_params, tokens)` = 6·N·T, `epocas(pasos, batch, ejemplos)`, `tokens_vistos(pasos, batch, largo)` |
 | Generación | `exact_match(preds, refs)`, `accuracy_por_categoria(cats, ok)` → `Model` por categoría, `accuracy_por_longitud(largos, ok)` → `corta`/`media`/`larga`, `cer`/`wer` (distancia de edición), `bleu` (corpus, sin suavizado), `rouge1`, `rouge_l`, `palabras_validas(texto, vocab)`, `formato_correcto(textos, prefijo)`, `longitud_promedio`, `porcentaje_al_limite(textos, limite)`, `tasa_repeticion` (bigramas), `distinct1`, `distinct2`, `perplejidad_media(losses)` |
 | Datos y tokenizer | `tokens_por_caracter(tokens, caracteres)`, `porcentaje_desconocidos(ids, vocab)`, `tokens_por_ejemplo(largos)` → `min`/`max`/`promedio`, `duplicados(textos)` → `total`/`unicos`/`duplicados`, `fuga(train, val)` → `en_ambos`/`fraccion_val`, `distribucion_tokens(ids, vocab)` → tensor de conteos, `vocab_usado(ids)` |

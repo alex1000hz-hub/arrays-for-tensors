@@ -39,7 +39,7 @@
 use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-use crate::tensor::{ElemOp, ReduceKind};
+use crate::tensor::{DType, Device, ElemOp, ReduceKind, UnaryKind};
 
 /// Trabajo mínimo (MACs) por defecto para mandar un matmul a la GPU.
 pub const DEFAULT_MIN_MATMUL: u64 = 262_144;
@@ -279,6 +279,24 @@ pub fn device_count() -> i64 {
         .unwrap_or(0)
 }
 
+/// Resultado de un paso de Adam en GPU: (parámetro, m, v) actualizados.
+pub type AdamOutput = (Vec<f64>, Vec<f64>, Vec<f64>);
+
+/// Memoria de la GPU en bytes (usada/libre/total).
+#[derive(Debug, Clone, Copy)]
+pub struct MemoryInfo {
+    pub used: u64,
+    pub free: u64,
+    pub total: u64,
+}
+
+/// Memoria actual del dispositivo (`cuda.memory()`), o `None` si no
+/// hay ninguno usable.
+pub fn memory() -> Option<MemoryInfo> {
+    let found = backend()?;
+    run_op("memory", || found.memory())
+}
+
 /// Resumen legible para `cuda.info()` y para diagnosticar en Colab.
 pub fn summary() -> String {
     let name = device_name();
@@ -339,6 +357,26 @@ fn elem_op_code(op: ElemOp) -> i32 {
     }
 }
 
+fn unary_kind_code(kind: UnaryKind) -> i32 {
+    match kind {
+        UnaryKind::Neg => 0,
+        UnaryKind::Abs => 1,
+        UnaryKind::Relu => 2,
+        UnaryKind::Exp => 3,
+        UnaryKind::Log => 4,
+        UnaryKind::Sqrt => 5,
+        UnaryKind::Sigmoid => 6,
+        UnaryKind::Gelu => 7,
+    }
+}
+
+/// ¿Se usan los kernels f32 para este resultado? Sí si el dtype del
+/// resultado es f32 (`tensor(x, f32)`, `.to(f32)`) o, por compatibilidad
+/// con la 1.2.0, si `TENSORLANG_CUDA_F32=1` y el dtype es f64.
+fn use_f32(result_dtype: DType) -> bool {
+    result_dtype == DType::F32 || config().f32_mode
+}
+
 fn reduce_kind_code(kind: ReduceKind) -> i32 {
     match kind {
         ReduceKind::Sum => 0,
@@ -369,6 +407,7 @@ fn elem_risky(op: ElemOp, left: &[f64], right: &[f64]) -> bool {
 /// Matmul en GPU. `batches` son (offset_a, offset_b, offset_out) por
 /// lote, ya resueltos por el llamador (incluye broadcasting de batch).
 /// Devuelve `None` si no aplica o si algo falló (el llamador sigue en CPU).
+#[allow(clippy::too_many_arguments)]
 pub fn try_matmul(
     a: &[f64],
     b: &[f64],
@@ -376,6 +415,11 @@ pub fn try_matmul(
     rows: usize,
     inner: usize,
     cols: usize,
+    result_dtype: DType,
+    device: Device,
+    a_key: Option<(u64, u32)>,
+    b_key: Option<(u64, u32)>,
+    result_key: Option<(u64, u32)>,
 ) -> Option<Vec<f64>> {
     if !enabled() || rows == 0 || inner == 0 || cols == 0 || batches.is_empty() {
         return None;
@@ -384,19 +428,34 @@ pub fn try_matmul(
     if rows.div_ceil(16) > 65_535 {
         return None;
     }
-    let work = (batches.len() as u128) * (rows as u128) * (inner as u128) * (cols as u128);
-    if work < config().min_matmul as u128 {
-        return None;
+    // Un tensor que vive en CUDA fuerza el despacho sin umbral.
+    if device != Device::Cuda {
+        let work = (batches.len() as u128) * (rows as u128) * (inner as u128) * (cols as u128);
+        if work < config().min_matmul as u128 {
+            return None;
+        }
     }
     let found = backend()?;
     run_op("matmul", || {
-        found.matmul(a, b, batches, rows, inner, cols, f32_mode())
+        found.matmul(
+            a,
+            b,
+            batches,
+            rows,
+            inner,
+            cols,
+            use_f32(result_dtype),
+            a_key,
+            b_key,
+            result_key,
+        )
     })
 }
 
 /// Elementwise binario en GPU si el modo de broadcasting es de los
 /// soportados y el tamaño supera el umbral. `cols` solo se usa en los
 /// modos `*Row` (largo del vector que se repite).
+#[allow(clippy::too_many_arguments)]
 pub fn try_elementwise(
     a: &[f64],
     b: &[f64],
@@ -404,8 +463,13 @@ pub fn try_elementwise(
     cols: usize,
     mode: ElemMode,
     op: ElemOp,
+    result_dtype: DType,
+    device: Device,
+    a_key: Option<(u64, u32)>,
+    b_key: Option<(u64, u32)>,
+    result_key: Option<(u64, u32)>,
 ) -> Option<Vec<f64>> {
-    if !enabled() || numel == 0 || numel < config().min_elem as usize {
+    if !enabled() || numel == 0 || (device != Device::Cuda && numel < config().min_elem as usize) {
         return None;
     }
     if matches!(mode, ElemMode::RightRow | ElemMode::LeftRow) && cols == 0 {
@@ -416,32 +480,59 @@ pub fn try_elementwise(
     }
     let found = backend()?;
     run_op("elementwise", || {
-        found.elementwise(a, b, numel, cols, mode.code(), elem_op_code(op), f32_mode())
+        found.elementwise(
+            a,
+            b,
+            numel,
+            cols,
+            mode.code(),
+            elem_op_code(op),
+            use_f32(result_dtype),
+            a_key,
+            b_key,
+            result_key,
+        )
     })
 }
 
 /// Reducción completa (sum/mean/min/max de todo el tensor) en GPU.
-pub fn try_reduce_all(data: &[f64], kind: ReduceKind) -> Option<f64> {
-    if !enabled() || data.is_empty() || data.len() < config().min_reduce as usize {
+pub fn try_reduce_all(
+    data: &[f64],
+    kind: ReduceKind,
+    result_dtype: DType,
+    device: Device,
+    in_key: Option<(u64, u32)>,
+) -> Option<f64> {
+    if !enabled()
+        || data.is_empty()
+        || (device != Device::Cuda && data.len() < config().min_reduce as usize)
+    {
         return None;
     }
     let found = backend()?;
     run_op("reduce_all", || {
-        found.reduce_all(data, reduce_kind_code(kind), f32_mode())
+        found.reduce_all(data, reduce_kind_code(kind), use_f32(result_dtype), in_key)
     })
     .and_then(|values| values.first().copied())
 }
 
 /// Reducción sobre un eje en GPU: `outer` planos de `inner` columnas,
 /// reduciendo `n` valores por salida.
+#[allow(clippy::too_many_arguments)]
 pub fn try_reduce_axis(
     data: &[f64],
     outer: usize,
     n: usize,
     inner: usize,
     kind: ReduceKind,
+    result_dtype: DType,
+    device: Device,
+    in_key: Option<(u64, u32)>,
 ) -> Option<Vec<f64>> {
-    if !enabled() || data.is_empty() || data.len() < config().min_reduce as usize {
+    if !enabled()
+        || data.is_empty()
+        || (device != Device::Cuda && data.len() < config().min_reduce as usize)
+    {
         return None;
     }
     if outer == 0 || n == 0 || inner == 0 {
@@ -449,7 +540,145 @@ pub fn try_reduce_axis(
     }
     let found = backend()?;
     run_op("reduce_axis", || {
-        found.reduce_axis(data, outer, n, inner, reduce_kind_code(kind), f32_mode())
+        found.reduce_axis(
+            data,
+            outer,
+            n,
+            inner,
+            reduce_kind_code(kind),
+            use_f32(result_dtype),
+            in_key,
+        )
+    })
+}
+
+/// Operación unaria en GPU (neg/abs/relu/gelu/sqrt/exp/log/sigmoid).
+#[allow(clippy::too_many_arguments)]
+pub fn try_unary(
+    data: &[f64],
+    kind: UnaryKind,
+    dtype: DType,
+    device: Device,
+    in_key: Option<(u64, u32)>,
+    result_key: Option<(u64, u32)>,
+) -> Option<Vec<f64>> {
+    if !enabled()
+        || data.is_empty()
+        || (device != Device::Cuda && data.len() < config().min_elem as usize)
+    {
+        return None;
+    }
+    // sqrt/log se validan en CPU antes de despachar (error limpio).
+    if kind == UnaryKind::Log && data.iter().any(|v| *v <= 0.0) {
+        return None;
+    }
+    if kind == UnaryKind::Sqrt && data.iter().any(|v| *v < 0.0) {
+        return None;
+    }
+    let found = backend()?;
+    run_op("unary", || {
+        found.unary(
+            data,
+            unary_kind_code(kind),
+            use_f32(dtype),
+            in_key,
+            result_key,
+        )
+    })
+}
+
+/// Softmax sobre el último eje (`rows` filas de `cols`), en GPU.
+#[allow(clippy::too_many_arguments)]
+pub fn try_softmax(
+    data: &[f64],
+    rows: usize,
+    cols: usize,
+    dtype: DType,
+    device: Device,
+    in_key: Option<(u64, u32)>,
+    result_key: Option<(u64, u32)>,
+) -> Option<Vec<f64>> {
+    if !enabled()
+        || data.is_empty()
+        || rows == 0
+        || cols == 0
+        || (device != Device::Cuda && data.len() < config().min_elem as usize)
+    {
+        return None;
+    }
+    let found = backend()?;
+    run_op("softmax", || {
+        found.softmax(data, rows, cols, use_f32(dtype), in_key, result_key)
+    })
+}
+
+/// LayerNorm sobre el último eje (sin afines), en GPU.
+#[allow(clippy::too_many_arguments)]
+pub fn try_layernorm(
+    data: &[f64],
+    rows: usize,
+    cols: usize,
+    eps: f64,
+    dtype: DType,
+    device: Device,
+    in_key: Option<(u64, u32)>,
+    result_key: Option<(u64, u32)>,
+) -> Option<Vec<f64>> {
+    if !enabled()
+        || data.is_empty()
+        || rows == 0
+        || cols == 0
+        || (device != Device::Cuda && data.len() < config().min_elem as usize)
+    {
+        return None;
+    }
+    let found = backend()?;
+    run_op("layernorm", || {
+        found.layernorm(data, rows, cols, eps, use_f32(dtype), in_key, result_key)
+    })
+}
+
+/// Un paso de AdamW completo en GPU: devuelve (param, m, v) actualizados
+/// listos para guardar en el host. Lo usa `Tensor::adam_update`.
+#[allow(clippy::too_many_arguments)]
+pub fn try_adam(
+    data: &[f64],
+    grad: &[f64],
+    m: &[f64],
+    v: &[f64],
+    lr: f64,
+    weight_decay: f64,
+    beta1: f64,
+    beta2: f64,
+    bias1: f64,
+    bias2: f64,
+    dtype: DType,
+    device: Device,
+) -> Option<AdamOutput> {
+    if !enabled()
+        || data.is_empty()
+        || grad.len() != data.len()
+        || m.len() != data.len()
+        || v.len() != data.len()
+        || (device != Device::Cuda && data.len() < config().min_elem as usize)
+    {
+        return None;
+    }
+    let found = backend()?;
+    run_op("adam", || {
+        found.adam(
+            data,
+            grad,
+            m,
+            v,
+            lr,
+            weight_decay,
+            beta1,
+            beta2,
+            bias1,
+            bias2,
+            use_f32(dtype),
+        )
     })
 }
 
@@ -571,6 +800,88 @@ extern "C" __global__ void tl_reduce_all(const tl_scalar* in, tl_scalar* out,
         out[0] = result;
     }
 }
+
+extern "C" __global__ void tl_unary(const tl_scalar* in, tl_scalar* out,
+                                    int n, int kind) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    double v = (double)in[i];
+    double r;
+    if (kind == 0) r = -v;
+    else if (kind == 1) r = fabs(v);
+    else if (kind == 2) r = v > 0.0 ? v : 0.0;
+    else if (kind == 3) r = exp(v);
+    else if (kind == 4) r = log(v);
+    else if (kind == 5) r = sqrt(v);
+    else if (kind == 6) {
+        if (v >= 0.0) r = 1.0 / (1.0 + exp(-v));
+        else { double e = exp(v); r = e / (1.0 + e); }
+    } else {
+        r = 0.5 * v * (1.0 + tanh(0.7978845608028654 * (v + 0.044715 * v * v * v)));
+    }
+    out[i] = (tl_scalar)r;
+}
+
+extern "C" __global__ void tl_softmax_rows(const tl_scalar* in, tl_scalar* out,
+                                           int rows, int cols) {
+    int row = blockIdx.x * blockDim.x + threadIdx.x;
+    if (row >= rows) return;
+    const tl_scalar* src = in + row * cols;
+    tl_scalar* dst = out + row * cols;
+    tl_scalar mx = src[0];
+    for (int j = 1; j < cols; ++j) {
+        if (src[j] > mx) mx = src[j];
+    }
+    double sum = 0.0;
+    for (int j = 0; j < cols; ++j) {
+        double e = exp((double)(src[j] - mx));
+        dst[j] = (tl_scalar)e;
+        sum += e;
+    }
+    for (int j = 0; j < cols; ++j) {
+        dst[j] = (tl_scalar)((double)dst[j] / sum);
+    }
+}
+
+extern "C" __global__ void tl_layernorm_rows(const tl_scalar* in, tl_scalar* out,
+                                             int rows, int cols, double eps) {
+    int row = blockIdx.x * blockDim.x + threadIdx.x;
+    if (row >= rows) return;
+    const tl_scalar* src = in + row * cols;
+    tl_scalar* dst = out + row * cols;
+    double mean = 0.0;
+    for (int j = 0; j < cols; ++j) mean += (double)src[j];
+    mean /= (double)cols;
+    double var = 0.0;
+    for (int j = 0; j < cols; ++j) {
+        double d = (double)src[j] - mean;
+        var += d * d;
+    }
+    var /= (double)cols;
+    double denom = sqrt(var + eps);
+    for (int j = 0; j < cols; ++j) {
+        dst[j] = (tl_scalar)(((double)src[j] - mean) / denom);
+    }
+}
+
+extern "C" __global__ void tl_adam(tl_scalar* param, const tl_scalar* grad,
+                                   tl_scalar* m, tl_scalar* v, int n,
+                                   double lr, double wd, double b1, double b2,
+                                   double bias1, double bias2) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    double p = (double)param[i];
+    double g = (double)grad[i];
+    p -= lr * wd * p;
+    double mm = b1 * (double)m[i] + (1.0 - b1) * g;
+    double vv = b2 * (double)v[i] + (1.0 - b2) * g * g;
+    m[i] = (tl_scalar)mm;
+    v[i] = (tl_scalar)vv;
+    double m_hat = mm / bias1;
+    double v_hat = vv / bias2;
+    p -= lr * m_hat / (sqrt(v_hat) + 1e-8);
+    param[i] = (tl_scalar)p;
+}
 "#;
 
 #[cfg_attr(not(feature = "cuda"), allow(dead_code))]
@@ -597,7 +908,8 @@ fn kernel_src(ty: &str) -> String {
 
 #[cfg(feature = "cuda")]
 mod backend {
-    use std::sync::{Arc, OnceLock};
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex, OnceLock};
 
     use cudarc::driver::{
         CudaContext, CudaFunction, CudaSlice, CudaStream, DeviceRepr, LaunchConfig, PushKernelArg,
@@ -610,6 +922,18 @@ mod backend {
         elementwise: CudaFunction,
         reduce_axis: CudaFunction,
         reduce_all: CudaFunction,
+        unary: CudaFunction,
+        softmax: CudaFunction,
+        layernorm: CudaFunction,
+        adam: CudaFunction,
+    }
+
+    /// Buffer que ya vive en la GPU, cacheado por (id, versión, dtype)
+    /// de un tensor `.to("cuda")`: reutilizarlo evita re-subir el mismo
+    /// tensor (p. ej. los datos X) en cada op del entrenamiento.
+    enum CachedSlice {
+        F64(CudaSlice<f64>),
+        F32(CudaSlice<f32>),
     }
 
     pub struct Backend {
@@ -619,14 +943,20 @@ mod backend {
         count: i32,
         precise64: Precision,
         precise32: OnceLock<Option<Precision>>,
+        cache: Mutex<HashMap<(u64, u32, u8), CachedSlice>>,
     }
 
     trait Scalar: DeviceRepr + ValidAsZeroBits + Copy {
+        const CODE: u8;
         fn from_host(value: f64) -> Option<Self>;
         fn to_host(self) -> f64;
+        fn to_cached(slice: CudaSlice<Self>) -> CachedSlice;
+        fn from_cached(entry: &CachedSlice) -> Option<&CudaSlice<Self>>;
     }
 
     impl Scalar for f64 {
+        const CODE: u8 = 0;
+
         fn from_host(value: f64) -> Option<Self> {
             Some(value)
         }
@@ -634,9 +964,22 @@ mod backend {
         fn to_host(self) -> f64 {
             self
         }
+
+        fn to_cached(slice: CudaSlice<Self>) -> CachedSlice {
+            CachedSlice::F64(slice)
+        }
+
+        fn from_cached(entry: &CachedSlice) -> Option<&CudaSlice<Self>> {
+            match entry {
+                CachedSlice::F64(slice) => Some(slice),
+                CachedSlice::F32(_) => None,
+            }
+        }
     }
 
     impl Scalar for f32 {
+        const CODE: u8 = 1;
+
         fn from_host(value: f64) -> Option<Self> {
             let cast = value as f32;
             if value.is_finite() && !cast.is_finite() {
@@ -648,6 +991,17 @@ mod backend {
 
         fn to_host(self) -> f64 {
             self as f64
+        }
+
+        fn to_cached(slice: CudaSlice<Self>) -> CachedSlice {
+            CachedSlice::F32(slice)
+        }
+
+        fn from_cached(entry: &CachedSlice) -> Option<&CudaSlice<Self>> {
+            match entry {
+                CachedSlice::F32(slice) => Some(slice),
+                CachedSlice::F64(_) => None,
+            }
         }
     }
 
@@ -683,6 +1037,10 @@ mod backend {
             elementwise: load("tl_elementwise")?,
             reduce_axis: load("tl_reduce_axis")?,
             reduce_all: load("tl_reduce_all")?,
+            unary: load("tl_unary")?,
+            softmax: load("tl_softmax_rows")?,
+            layernorm: load("tl_layernorm_rows")?,
+            adam: load("tl_adam")?,
         })
     }
 
@@ -704,6 +1062,7 @@ mod backend {
             count,
             precise64,
             precise32: OnceLock::new(),
+            cache: Mutex::new(HashMap::new()),
         })
     }
 
@@ -753,6 +1112,61 @@ mod backend {
             }
         }
 
+        /// Memoria del dispositivo: (usada, libre, total) en bytes.
+        pub fn memory(&self) -> Result<super::MemoryInfo, String> {
+            let (free, total) = self
+                .ctx
+                .mem_get_info()
+                .map_err(|error| format!("cuda: cuMemGetInfo falló: {error:?}"))?;
+            Ok(super::MemoryInfo {
+                used: (total - free) as u64,
+                free: free as u64,
+                total: total as u64,
+            })
+        }
+
+        /// Buffer de entrada: si el tensor tiene clave de caché y ya
+        /// está en GPU, se reutiliza (copia dispositivo→dispositivo);
+        /// si no, se sube desde el host y queda cacheado.
+        fn input_slice<T: Scalar>(
+            &self,
+            data: &[f64],
+            key: Option<(u64, u32)>,
+        ) -> Result<CudaSlice<T>, String> {
+            if let Some((id, version)) = key {
+                let hit = {
+                    let cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+                    cache
+                        .get(&(id, version, T::CODE))
+                        .and_then(T::from_cached)
+                        .map(|cached| self.stream.clone_dtod(cached))
+                };
+                if let Some(hit) = hit {
+                    return hit.map_err(|error| format!("cuda: copia en GPU falló: {error:?}"));
+                }
+            }
+            let uploaded = to_device::<T>(&self.stream, data)?;
+            if let Some((id, version)) = key {
+                let cached = self
+                    .stream
+                    .clone_dtod(&uploaded)
+                    .map_err(|error| format!("cuda: copia en GPU falló: {error:?}"))?;
+                self.cache_result(Some((id, version)), cached);
+            }
+            Ok(uploaded)
+        }
+
+        fn cache_result<T: Scalar>(&self, key: Option<(u64, u32)>, slice: CudaSlice<T>) {
+            let Some((id, version)) = key else {
+                return;
+            };
+            let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+            if cache.len() >= 64 {
+                cache.clear();
+            }
+            cache.insert((id, version, T::CODE), T::to_cached(slice));
+        }
+
         #[allow(clippy::too_many_arguments)]
         pub fn matmul(
             &self,
@@ -763,12 +1177,37 @@ mod backend {
             inner: usize,
             cols: usize,
             f32_mode: bool,
+            a_key: Option<(u64, u32)>,
+            b_key: Option<(u64, u32)>,
+            result_key: Option<(u64, u32)>,
         ) -> Result<Vec<f64>, String> {
             let precision = self.precision(f32_mode)?;
             if f32_mode {
-                self.matmul_typed::<f32>(&precision.matmul, a, b, batches, rows, inner, cols)
+                self.matmul_typed::<f32>(
+                    &precision.matmul,
+                    a,
+                    b,
+                    batches,
+                    rows,
+                    inner,
+                    cols,
+                    a_key,
+                    b_key,
+                    result_key,
+                )
             } else {
-                self.matmul_typed::<f64>(&precision.matmul, a, b, batches, rows, inner, cols)
+                self.matmul_typed::<f64>(
+                    &precision.matmul,
+                    a,
+                    b,
+                    batches,
+                    rows,
+                    inner,
+                    cols,
+                    a_key,
+                    b_key,
+                    result_key,
+                )
             }
         }
 
@@ -782,9 +1221,12 @@ mod backend {
             rows: usize,
             inner: usize,
             cols: usize,
+            a_key: Option<(u64, u32)>,
+            b_key: Option<(u64, u32)>,
+            result_key: Option<(u64, u32)>,
         ) -> Result<Vec<f64>, String> {
-            let a_dev = to_device::<T>(&self.stream, a)?;
-            let b_dev = to_device::<T>(&self.stream, b)?;
+            let a_dev = self.input_slice::<T>(a, a_key)?;
+            let b_dev = self.input_slice::<T>(b, b_key)?;
             let total = batches.len() * rows * cols;
             let mut out_dev = self
                 .stream
@@ -816,7 +1258,15 @@ mod backend {
                 unsafe { builder.launch(cfg) }
                     .map_err(|error| format!("cuda: el kernel de matmul falló: {error:?}"))?;
             }
-            from_device::<T>(&self.stream, &out_dev)
+            let host = from_device::<T>(&self.stream, &out_dev)?;
+            if result_key.is_some() {
+                let cached = self
+                    .stream
+                    .clone_dtod(&out_dev)
+                    .map_err(|error| format!("cuda: copia en GPU falló: {error:?}"))?;
+                self.cache_result(result_key, cached);
+            }
+            Ok(host)
         }
 
         #[allow(clippy::too_many_arguments)]
@@ -829,12 +1279,37 @@ mod backend {
             mode: i32,
             op: i32,
             f32_mode: bool,
+            a_key: Option<(u64, u32)>,
+            b_key: Option<(u64, u32)>,
+            result_key: Option<(u64, u32)>,
         ) -> Result<Vec<f64>, String> {
             let precision = self.precision(f32_mode)?;
             if f32_mode {
-                self.elementwise_typed::<f32>(&precision.elementwise, a, b, numel, cols, mode, op)
+                self.elementwise_typed::<f32>(
+                    &precision.elementwise,
+                    a,
+                    b,
+                    numel,
+                    cols,
+                    mode,
+                    op,
+                    a_key,
+                    b_key,
+                    result_key,
+                )
             } else {
-                self.elementwise_typed::<f64>(&precision.elementwise, a, b, numel, cols, mode, op)
+                self.elementwise_typed::<f64>(
+                    &precision.elementwise,
+                    a,
+                    b,
+                    numel,
+                    cols,
+                    mode,
+                    op,
+                    a_key,
+                    b_key,
+                    result_key,
+                )
             }
         }
 
@@ -848,9 +1323,12 @@ mod backend {
             cols: usize,
             mode: i32,
             op: i32,
+            a_key: Option<(u64, u32)>,
+            b_key: Option<(u64, u32)>,
+            result_key: Option<(u64, u32)>,
         ) -> Result<Vec<f64>, String> {
-            let a_dev = to_device::<T>(&self.stream, a)?;
-            let b_dev = to_device::<T>(&self.stream, b)?;
+            let a_dev = self.input_slice::<T>(a, a_key)?;
+            let b_dev = self.input_slice::<T>(b, b_key)?;
             let mut out_dev = self
                 .stream
                 .alloc_zeros::<T>(numel)
@@ -871,9 +1349,18 @@ mod backend {
             builder.arg(&op);
             unsafe { builder.launch(cfg) }
                 .map_err(|error| format!("cuda: el kernel elementwise falló: {error:?}"))?;
-            from_device::<T>(&self.stream, &out_dev)
+            let host = from_device::<T>(&self.stream, &out_dev)?;
+            if result_key.is_some() {
+                let cached = self
+                    .stream
+                    .clone_dtod(&out_dev)
+                    .map_err(|error| format!("cuda: copia en GPU falló: {error:?}"))?;
+                self.cache_result(result_key, cached);
+            }
+            Ok(host)
         }
 
+        #[allow(clippy::too_many_arguments)]
         pub fn reduce_axis(
             &self,
             data: &[f64],
@@ -882,6 +1369,7 @@ mod backend {
             inner: usize,
             kind: i32,
             f32_mode: bool,
+            in_key: Option<(u64, u32)>,
         ) -> Result<Vec<f64>, String> {
             let precision = self.precision(f32_mode)?;
             let total = outer * inner;
@@ -894,6 +1382,7 @@ mod backend {
                     inner,
                     kind,
                     total,
+                    in_key,
                 )
             } else {
                 self.reduce_axis_typed::<f64>(
@@ -904,6 +1393,7 @@ mod backend {
                     inner,
                     kind,
                     total,
+                    in_key,
                 )
             }
         }
@@ -918,8 +1408,9 @@ mod backend {
             inner: usize,
             kind: i32,
             total: usize,
+            in_key: Option<(u64, u32)>,
         ) -> Result<Vec<f64>, String> {
-            let in_dev = to_device::<T>(&self.stream, data)?;
+            let in_dev = self.input_slice::<T>(data, in_key)?;
             let mut out_dev = self
                 .stream
                 .alloc_zeros::<T>(total)
@@ -951,12 +1442,13 @@ mod backend {
             data: &[f64],
             kind: i32,
             f32_mode: bool,
+            in_key: Option<(u64, u32)>,
         ) -> Result<Vec<f64>, String> {
             let precision = self.precision(f32_mode)?;
             if f32_mode {
-                self.reduce_all_typed::<f32>(&precision.reduce_all, data, kind)
+                self.reduce_all_typed::<f32>(&precision.reduce_all, data, kind, in_key)
             } else {
-                self.reduce_all_typed::<f64>(&precision.reduce_all, data, kind)
+                self.reduce_all_typed::<f64>(&precision.reduce_all, data, kind, in_key)
             }
         }
 
@@ -965,8 +1457,9 @@ mod backend {
             func: &CudaFunction,
             data: &[f64],
             kind: i32,
+            in_key: Option<(u64, u32)>,
         ) -> Result<Vec<f64>, String> {
-            let in_dev = to_device::<T>(&self.stream, data)?;
+            let in_dev = self.input_slice::<T>(data, in_key)?;
             let mut out_dev = self
                 .stream
                 .alloc_zeros::<T>(1)
@@ -985,6 +1478,283 @@ mod backend {
             unsafe { builder.launch(cfg) }
                 .map_err(|error| format!("cuda: el kernel de reducción falló: {error:?}"))?;
             from_device::<T>(&self.stream, &out_dev)
+        }
+
+        pub fn unary(
+            &self,
+            data: &[f64],
+            kind: i32,
+            f32_mode: bool,
+            in_key: Option<(u64, u32)>,
+            result_key: Option<(u64, u32)>,
+        ) -> Result<Vec<f64>, String> {
+            let precision = self.precision(f32_mode)?;
+            if f32_mode {
+                self.unary_typed::<f32>(&precision.unary, data, kind, in_key, result_key)
+            } else {
+                self.unary_typed::<f64>(&precision.unary, data, kind, in_key, result_key)
+            }
+        }
+
+        fn unary_typed<T: Scalar>(
+            &self,
+            func: &CudaFunction,
+            data: &[f64],
+            kind: i32,
+            in_key: Option<(u64, u32)>,
+            result_key: Option<(u64, u32)>,
+        ) -> Result<Vec<f64>, String> {
+            let in_dev = self.input_slice::<T>(data, in_key)?;
+            let mut out_dev = self
+                .stream
+                .alloc_zeros::<T>(data.len())
+                .map_err(|error| format!("cuda: alloc en GPU falló: {error:?}"))?;
+            let n_i = as_i32(data.len(), "elementos")?;
+            let cfg = LaunchConfig {
+                grid_dim: (as_u32(data.len().div_ceil(256), "el grid")?, 1, 1),
+                block_dim: (256, 1, 1),
+                shared_mem_bytes: 0,
+            };
+            let mut builder = self.stream.launch_builder(func);
+            builder.arg(&in_dev);
+            builder.arg(&mut out_dev);
+            builder.arg(&n_i);
+            builder.arg(&kind);
+            unsafe { builder.launch(cfg) }
+                .map_err(|error| format!("cuda: el kernel unario falló: {error:?}"))?;
+            let host = from_device::<T>(&self.stream, &out_dev)?;
+            if result_key.is_some() {
+                let cached = self
+                    .stream
+                    .clone_dtod(&out_dev)
+                    .map_err(|error| format!("cuda: copia en GPU falló: {error:?}"))?;
+                self.cache_result(result_key, cached);
+            }
+            Ok(host)
+        }
+
+        pub fn softmax(
+            &self,
+            data: &[f64],
+            rows: usize,
+            cols: usize,
+            f32_mode: bool,
+            in_key: Option<(u64, u32)>,
+            result_key: Option<(u64, u32)>,
+        ) -> Result<Vec<f64>, String> {
+            let precision = self.precision(f32_mode)?;
+            if f32_mode {
+                self.softmax_typed::<f32>(&precision.softmax, data, rows, cols, in_key, result_key)
+            } else {
+                self.softmax_typed::<f64>(&precision.softmax, data, rows, cols, in_key, result_key)
+            }
+        }
+
+        fn softmax_typed<T: Scalar>(
+            &self,
+            func: &CudaFunction,
+            data: &[f64],
+            rows: usize,
+            cols: usize,
+            in_key: Option<(u64, u32)>,
+            result_key: Option<(u64, u32)>,
+        ) -> Result<Vec<f64>, String> {
+            let in_dev = self.input_slice::<T>(data, in_key)?;
+            let mut out_dev = self
+                .stream
+                .alloc_zeros::<T>(data.len())
+                .map_err(|error| format!("cuda: alloc en GPU falló: {error:?}"))?;
+            let (rows_i, cols_i) = (as_i32(rows, "filas")?, as_i32(cols, "columnas")?);
+            let cfg = LaunchConfig {
+                grid_dim: (as_u32(rows.div_ceil(256), "el grid")?, 1, 1),
+                block_dim: (256, 1, 1),
+                shared_mem_bytes: 0,
+            };
+            let mut builder = self.stream.launch_builder(func);
+            builder.arg(&in_dev);
+            builder.arg(&mut out_dev);
+            builder.arg(&rows_i);
+            builder.arg(&cols_i);
+            unsafe { builder.launch(cfg) }
+                .map_err(|error| format!("cuda: el kernel de softmax falló: {error:?}"))?;
+            let host = from_device::<T>(&self.stream, &out_dev)?;
+            if result_key.is_some() {
+                let cached = self
+                    .stream
+                    .clone_dtod(&out_dev)
+                    .map_err(|error| format!("cuda: copia en GPU falló: {error:?}"))?;
+                self.cache_result(result_key, cached);
+            }
+            Ok(host)
+        }
+
+        #[allow(clippy::too_many_arguments)]
+        pub fn layernorm(
+            &self,
+            data: &[f64],
+            rows: usize,
+            cols: usize,
+            eps: f64,
+            f32_mode: bool,
+            in_key: Option<(u64, u32)>,
+            result_key: Option<(u64, u32)>,
+        ) -> Result<Vec<f64>, String> {
+            let precision = self.precision(f32_mode)?;
+            if f32_mode {
+                self.layernorm_typed::<f32>(
+                    &precision.layernorm,
+                    data,
+                    rows,
+                    cols,
+                    eps,
+                    in_key,
+                    result_key,
+                )
+            } else {
+                self.layernorm_typed::<f64>(
+                    &precision.layernorm,
+                    data,
+                    rows,
+                    cols,
+                    eps,
+                    in_key,
+                    result_key,
+                )
+            }
+        }
+
+        #[allow(clippy::too_many_arguments)]
+        fn layernorm_typed<T: Scalar>(
+            &self,
+            func: &CudaFunction,
+            data: &[f64],
+            rows: usize,
+            cols: usize,
+            eps: f64,
+            in_key: Option<(u64, u32)>,
+            result_key: Option<(u64, u32)>,
+        ) -> Result<Vec<f64>, String> {
+            let in_dev = self.input_slice::<T>(data, in_key)?;
+            let mut out_dev = self
+                .stream
+                .alloc_zeros::<T>(data.len())
+                .map_err(|error| format!("cuda: alloc en GPU falló: {error:?}"))?;
+            let (rows_i, cols_i) = (as_i32(rows, "filas")?, as_i32(cols, "columnas")?);
+            let cfg = LaunchConfig {
+                grid_dim: (as_u32(rows.div_ceil(256), "el grid")?, 1, 1),
+                block_dim: (256, 1, 1),
+                shared_mem_bytes: 0,
+            };
+            let mut builder = self.stream.launch_builder(func);
+            builder.arg(&in_dev);
+            builder.arg(&mut out_dev);
+            builder.arg(&rows_i);
+            builder.arg(&cols_i);
+            builder.arg(&eps);
+            unsafe { builder.launch(cfg) }
+                .map_err(|error| format!("cuda: el kernel de layernorm falló: {error:?}"))?;
+            let host = from_device::<T>(&self.stream, &out_dev)?;
+            if result_key.is_some() {
+                let cached = self
+                    .stream
+                    .clone_dtod(&out_dev)
+                    .map_err(|error| format!("cuda: copia en GPU falló: {error:?}"))?;
+                self.cache_result(result_key, cached);
+            }
+            Ok(host)
+        }
+
+        #[allow(clippy::too_many_arguments)]
+        pub fn adam(
+            &self,
+            data: &[f64],
+            grad: &[f64],
+            m: &[f64],
+            v: &[f64],
+            lr: f64,
+            weight_decay: f64,
+            beta1: f64,
+            beta2: f64,
+            bias1: f64,
+            bias2: f64,
+            f32_mode: bool,
+        ) -> Result<super::AdamOutput, String> {
+            let precision = self.precision(f32_mode)?;
+            if f32_mode {
+                self.adam_typed::<f32>(
+                    &precision.adam,
+                    data,
+                    grad,
+                    m,
+                    v,
+                    lr,
+                    weight_decay,
+                    beta1,
+                    beta2,
+                    bias1,
+                    bias2,
+                )
+            } else {
+                self.adam_typed::<f64>(
+                    &precision.adam,
+                    data,
+                    grad,
+                    m,
+                    v,
+                    lr,
+                    weight_decay,
+                    beta1,
+                    beta2,
+                    bias1,
+                    bias2,
+                )
+            }
+        }
+
+        #[allow(clippy::too_many_arguments)]
+        fn adam_typed<T: Scalar>(
+            &self,
+            func: &CudaFunction,
+            data: &[f64],
+            grad: &[f64],
+            m: &[f64],
+            v: &[f64],
+            lr: f64,
+            weight_decay: f64,
+            beta1: f64,
+            beta2: f64,
+            bias1: f64,
+            bias2: f64,
+        ) -> Result<super::AdamOutput, String> {
+            let mut param_dev = to_device::<T>(&self.stream, data)?;
+            let grad_dev = to_device::<T>(&self.stream, grad)?;
+            let mut m_dev = to_device::<T>(&self.stream, m)?;
+            let mut v_dev = to_device::<T>(&self.stream, v)?;
+            let n_i = as_i32(data.len(), "elementos")?;
+            let cfg = LaunchConfig {
+                grid_dim: (as_u32(data.len().div_ceil(256), "el grid")?, 1, 1),
+                block_dim: (256, 1, 1),
+                shared_mem_bytes: 0,
+            };
+            let mut builder = self.stream.launch_builder(func);
+            builder.arg(&mut param_dev);
+            builder.arg(&grad_dev);
+            builder.arg(&mut m_dev);
+            builder.arg(&mut v_dev);
+            builder.arg(&n_i);
+            builder.arg(&lr);
+            builder.arg(&weight_decay);
+            builder.arg(&beta1);
+            builder.arg(&beta2);
+            builder.arg(&bias1);
+            builder.arg(&bias2);
+            unsafe { builder.launch(cfg) }
+                .map_err(|error| format!("cuda: el kernel de Adam falló: {error:?}"))?;
+            Ok((
+                from_device::<T>(&self.stream, &param_dev)?,
+                from_device::<T>(&self.stream, &m_dev)?,
+                from_device::<T>(&self.stream, &v_dev)?,
+            ))
         }
     }
 }
@@ -1006,6 +1776,10 @@ mod backend {
             0
         }
 
+        pub fn memory(&self) -> Result<super::MemoryInfo, String> {
+            Err("cuda: sin feature cuda".to_string())
+        }
+
         #[allow(clippy::too_many_arguments)]
         pub fn matmul(
             &self,
@@ -1016,6 +1790,9 @@ mod backend {
             _inner: usize,
             _cols: usize,
             _f32_mode: bool,
+            _a_key: Option<(u64, u32)>,
+            _b_key: Option<(u64, u32)>,
+            _result_key: Option<(u64, u32)>,
         ) -> Result<Vec<f64>, String> {
             Err("cuda: sin feature cuda".to_string())
         }
@@ -1030,6 +1807,9 @@ mod backend {
             _mode: i32,
             _op: i32,
             _f32_mode: bool,
+            _a_key: Option<(u64, u32)>,
+            _b_key: Option<(u64, u32)>,
+            _result_key: Option<(u64, u32)>,
         ) -> Result<Vec<f64>, String> {
             Err("cuda: sin feature cuda".to_string())
         }
@@ -1043,6 +1823,7 @@ mod backend {
             _inner: usize,
             _kind: i32,
             _f32_mode: bool,
+            _in_key: Option<(u64, u32)>,
         ) -> Result<Vec<f64>, String> {
             Err("cuda: sin feature cuda".to_string())
         }
@@ -1052,7 +1833,63 @@ mod backend {
             _data: &[f64],
             _kind: i32,
             _f32_mode: bool,
+            _in_key: Option<(u64, u32)>,
         ) -> Result<Vec<f64>, String> {
+            Err("cuda: sin feature cuda".to_string())
+        }
+
+        pub fn unary(
+            &self,
+            _data: &[f64],
+            _kind: i32,
+            _f32_mode: bool,
+            _in_key: Option<(u64, u32)>,
+            _result_key: Option<(u64, u32)>,
+        ) -> Result<Vec<f64>, String> {
+            Err("cuda: sin feature cuda".to_string())
+        }
+
+        pub fn softmax(
+            &self,
+            _data: &[f64],
+            _rows: usize,
+            _cols: usize,
+            _f32_mode: bool,
+            _in_key: Option<(u64, u32)>,
+            _result_key: Option<(u64, u32)>,
+        ) -> Result<Vec<f64>, String> {
+            Err("cuda: sin feature cuda".to_string())
+        }
+
+        #[allow(clippy::too_many_arguments)]
+        pub fn layernorm(
+            &self,
+            _data: &[f64],
+            _rows: usize,
+            _cols: usize,
+            _eps: f64,
+            _f32_mode: bool,
+            _in_key: Option<(u64, u32)>,
+            _result_key: Option<(u64, u32)>,
+        ) -> Result<Vec<f64>, String> {
+            Err("cuda: sin feature cuda".to_string())
+        }
+
+        #[allow(clippy::too_many_arguments)]
+        pub fn adam(
+            &self,
+            _data: &[f64],
+            _grad: &[f64],
+            _m: &[f64],
+            _v: &[f64],
+            _lr: f64,
+            _weight_decay: f64,
+            _beta1: f64,
+            _beta2: f64,
+            _bias1: f64,
+            _bias2: f64,
+            _f32_mode: bool,
+        ) -> Result<super::AdamOutput, String> {
             Err("cuda: sin feature cuda".to_string())
         }
     }
@@ -1121,6 +1958,10 @@ mod tests {
             "tl_elementwise",
             "tl_reduce_axis",
             "tl_reduce_all",
+            "tl_unary",
+            "tl_softmax_rows",
+            "tl_layernorm_rows",
+            "tl_adam",
         ] {
             assert!(double_src.contains(name), "{name}");
         }
@@ -1143,9 +1984,32 @@ mod tests {
             return;
         }
         assert_eq!(device_name(), "");
-        assert_eq!(try_matmul(&[1.0], &[1.0], &[(0, 0, 0)], 1, 1, 1), None);
+        assert_eq!(
+            try_matmul(
+                &[1.0],
+                &[1.0],
+                &[(0, 0, 0)],
+                1,
+                1,
+                1,
+                DType::F64,
+                Device::Cpu,
+                None,
+                None,
+                None
+            ),
+            None
+        );
         let big = vec![1.0; 300_000];
-        assert_eq!(try_reduce_all(&big, ReduceKind::Sum), None);
+        assert_eq!(
+            try_reduce_all(&big, ReduceKind::Sum, DType::F64, Device::Cpu, None),
+            None
+        );
+        assert_eq!(
+            try_unary(&big, UnaryKind::Relu, DType::F32, Device::Cuda, None, None),
+            None
+        );
+        assert!(memory().is_none());
         set_enabled(false);
         assert!(!enabled());
         set_enabled(true);

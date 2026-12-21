@@ -1,10 +1,80 @@
 use std::fmt;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-#[derive(Debug, Clone, PartialEq)]
+/// Precisión de los valores de un tensor. Los datos se guardan siempre
+/// como f64 en el host; un tensor `F32` tiene cada valor redondeado a
+/// precisión simple (lo que calcula el kernel f32 en GPU, y lo que
+/// calcula la CPU si no hay GPU).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DType {
+    F64,
+    F32,
+}
+
+impl DType {
+    pub fn name(self) -> &'static str {
+        match self {
+            DType::F64 => "f64",
+            DType::F32 => "f32",
+        }
+    }
+
+    pub fn cast(self, value: f64) -> f64 {
+        match self {
+            DType::F64 => value,
+            DType::F32 => value as f32 as f64,
+        }
+    }
+}
+
+/// Dónde "vive" un tensor a efectos de despacho: `Cuda` fuerza las ops
+/// en GPU (y habilita la caché de buffers del backend); `Cpu` usa el
+/// umbral de tamaño de siempre. Mezclar dispositivos en una op es
+/// error claro. Los datos del host siempre están (la caché de GPU
+/// evita re-subirlos entre ops cuando se usa `.to("cuda")`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Device {
+    Cpu,
+    Cuda,
+}
+
+impl Device {
+    pub fn name(self) -> &'static str {
+        match self {
+            Device::Cpu => "cpu",
+            Device::Cuda => "cuda",
+        }
+    }
+}
+
+static NEXT_TENSOR_ID: AtomicU64 = AtomicU64::new(1);
+
+/// Id único de tensor (0 = sin identidad, sin caché de GPU).
+pub fn next_tensor_id() -> u64 {
+    NEXT_TENSOR_ID.fetch_add(1, Ordering::Relaxed)
+}
+
+#[derive(Debug, Clone)]
 pub struct Tensor {
     data: Vec<f64>,
     shape: Vec<usize>,
+    dtype: DType,
+    device: Device,
+    id: u64,
+    version: u32,
+}
+
+/// La igualdad compara valores + forma + dtype + dispositivo, no la
+/// identidad interna (id/version): dos tensores recién creados con los
+/// mismos datos sí son iguales.
+impl PartialEq for Tensor {
+    fn eq(&self, other: &Self) -> bool {
+        self.data == other.data
+            && self.shape == other.shape
+            && self.dtype == other.dtype
+            && self.device == other.device
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -14,6 +84,51 @@ pub enum ElemOp {
     Mul,
     Div,
     Pow,
+}
+
+/// Operaciones unarias con kernel en GPU (`tl_unary`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum UnaryKind {
+    Neg,
+    Abs,
+    Relu,
+    Gelu,
+    Sqrt,
+    Exp,
+    Log,
+    Sigmoid,
+}
+
+/// Sigmoide estable: para x muy negativo `exp(-x)` desborda a inf.
+pub fn sigmoid_scalar(value: f64) -> f64 {
+    if value >= 0.0 {
+        1.0 / (1.0 + (-value).exp())
+    } else {
+        let e = value.exp();
+        e / (1.0 + e)
+    }
+}
+
+fn apply_unary(kind: UnaryKind, value: f64) -> f64 {
+    match kind {
+        UnaryKind::Neg => -value,
+        UnaryKind::Abs => value.abs(),
+        UnaryKind::Relu => {
+            if value > 0.0 {
+                value
+            } else {
+                0.0
+            }
+        }
+        UnaryKind::Gelu => {
+            let c = (2.0 / std::f64::consts::PI).sqrt();
+            0.5 * value * (1.0 + (c * (value + 0.044715 * value * value * value)).tanh())
+        }
+        UnaryKind::Sqrt => value.sqrt(),
+        UnaryKind::Exp => value.exp(),
+        UnaryKind::Log => value.ln(),
+        UnaryKind::Sigmoid => sigmoid_scalar(value),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -28,6 +143,29 @@ pub enum ReduceKind {
 pub enum Selection {
     Index(usize),
     Slice { start: usize, len: usize, step: i64 },
+}
+
+/// Dtype resultante de una operación binaria: f32 si algún operando
+/// es f32 (así alcanza con convertir los tensores que van a la GPU).
+pub fn promote_dtype(a: DType, b: DType) -> DType {
+    if a == DType::F32 || b == DType::F32 {
+        DType::F32
+    } else {
+        DType::F64
+    }
+}
+
+pub(crate) fn cast_vec(data: Vec<f64>, dtype: DType) -> Vec<f64> {
+    if dtype == DType::F64 {
+        return data;
+    }
+    data.into_iter().map(|v| dtype.cast(v)).collect()
+}
+
+fn device_mix_error() -> String {
+    "No se pueden mezclar tensores en CPU y CUDA en una operación: \
+     igualá los dispositivos con .to(\"cuda\") o .cpu()"
+        .to_string()
 }
 
 fn apply_elem(op: ElemOp, left: f64, right: f64) -> Result<f64, String> {
@@ -190,11 +328,23 @@ impl Tensor {
                 expected
             ));
         }
-        Ok(Tensor { data, shape })
+        Ok(Tensor {
+            dtype: crate::tensor::DType::F64,
+            device: crate::tensor::Device::Cpu,
+            id: next_tensor_id(),
+            version: 0,
+            data,
+            shape,
+        })
     }
 
     pub fn scalar(value: f64) -> Tensor {
         Tensor {
+            dtype: crate::tensor::DType::F64,
+            device: crate::tensor::Device::Cpu,
+            id: next_tensor_id(),
+            version: 0,
+
             data: vec![value],
             shape: Vec::new(),
         }
@@ -203,6 +353,11 @@ impl Tensor {
     pub fn zeros(shape: Vec<usize>) -> Tensor {
         let n = product(&shape);
         Tensor {
+            dtype: crate::tensor::DType::F64,
+            device: crate::tensor::Device::Cpu,
+            id: next_tensor_id(),
+            version: 0,
+
             data: vec![0.0; n],
             shape,
         }
@@ -211,6 +366,11 @@ impl Tensor {
     pub fn ones(shape: Vec<usize>) -> Tensor {
         let n = product(&shape);
         Tensor {
+            dtype: crate::tensor::DType::F64,
+            device: crate::tensor::Device::Cpu,
+            id: next_tensor_id(),
+            version: 0,
+
             data: vec![1.0; n],
             shape,
         }
@@ -222,6 +382,11 @@ impl Tensor {
             data[i * n + i] = 1.0;
         }
         Tensor {
+            dtype: crate::tensor::DType::F64,
+            device: crate::tensor::Device::Cpu,
+            id: next_tensor_id(),
+            version: 0,
+
             data,
             shape: vec![n, n],
         }
@@ -230,6 +395,11 @@ impl Tensor {
     pub fn rand(shape: Vec<usize>) -> Tensor {
         let n = product(&shape);
         Tensor {
+            dtype: crate::tensor::DType::F64,
+            device: crate::tensor::Device::Cpu,
+            id: next_tensor_id(),
+            version: 0,
+
             data: rand_values(n),
             shape,
         }
@@ -252,7 +422,14 @@ impl Tensor {
                 data.push(radius * angle.sin());
             }
         }
-        Tensor { data, shape }
+        Tensor {
+            dtype: crate::tensor::DType::F64,
+            device: crate::tensor::Device::Cpu,
+            id: next_tensor_id(),
+            version: 0,
+            data,
+            shape,
+        }
     }
 
     pub fn arange(start: f64, end: f64, step: f64) -> Result<Tensor, String> {
@@ -278,6 +455,11 @@ impl Tensor {
         }
         let len = data.len();
         Ok(Tensor {
+            dtype: crate::tensor::DType::F64,
+            device: crate::tensor::Device::Cpu,
+            id: next_tensor_id(),
+            version: 0,
+
             data,
             shape: vec![len],
         })
@@ -297,6 +479,103 @@ impl Tensor {
 
     pub fn data(&self) -> &[f64] {
         &self.data
+    }
+
+    pub fn dtype(&self) -> DType {
+        self.dtype
+    }
+
+    pub fn device(&self) -> Device {
+        self.device
+    }
+
+    /// Identidad + versión para la caché de buffers de GPU
+    /// (la versión cambia cuando el tensor se muta in-place).
+    pub(crate) fn cache_key(&self) -> Option<(u64, u32)> {
+        if self.id == 0 {
+            None
+        } else {
+            Some((self.id, self.version))
+        }
+    }
+
+    /// Clave de caché de GPU solo si el tensor vive en CUDA.
+    pub(crate) fn gpu_key(&self) -> Option<(u64, u32)> {
+        if self.device == Device::Cuda {
+            self.cache_key()
+        } else {
+            None
+        }
+    }
+
+    /// Sella dtype/dispositivo/id sobre un tensor recién calculado
+    /// (resultados de ops en otros módulos, p. ej. transformer).
+    pub fn with_meta(mut self, dtype: DType, device: Device, id: u64) -> Tensor {
+        self.dtype = dtype;
+        self.device = device;
+        self.id = id;
+        self.version = 0;
+        self
+    }
+
+    /// Copia con otro dtype y/o dispositivo (`.to(f32)`, `.to("cuda")`,
+    /// `.cpu()`): los valores se redondean a f32 si el destino es F32.
+    pub fn to_dtype_device(&self, dtype: DType, device: Device) -> Tensor {
+        Tensor {
+            data: self.data.iter().map(|v| dtype.cast(*v)).collect(),
+            shape: self.shape.clone(),
+            dtype,
+            device,
+            id: self.id,
+            version: self.version,
+        }
+    }
+
+    /// Operación unaria con despacho a GPU cuando aplica (kernel
+    /// `tl_unary`); si no, el mismo cálculo en CPU. Conserva
+    /// dtype/dispositivo del origen.
+    pub fn unary_op(&self, kind: UnaryKind) -> Tensor {
+        let result_id = next_tensor_id();
+        let result_key = if self.device == Device::Cuda {
+            Some((result_id, 0))
+        } else {
+            None
+        };
+        if let Some(data) = crate::cuda::try_unary(
+            &self.data,
+            kind,
+            self.dtype,
+            self.device,
+            self.cache_key(),
+            result_key,
+        ) {
+            return Tensor {
+                data,
+                shape: self.shape.clone(),
+                dtype: self.dtype,
+                device: self.device,
+                id: result_id,
+                version: 0,
+            };
+        }
+        let mut data: Vec<f64> = self.data.iter().map(|v| apply_unary(kind, *v)).collect();
+        if self.dtype == DType::F32 {
+            for value in &mut data {
+                *value = DType::F32.cast(*value);
+            }
+        }
+        Tensor {
+            data,
+            shape: self.shape.clone(),
+            dtype: self.dtype,
+            device: self.device,
+            id: result_id,
+            version: 0,
+        }
+    }
+
+    pub fn sigmoid(&self) -> Tensor {
+        self.unary_op(UnaryKind::Sigmoid)
     }
 
     fn get(&self, index: &[usize]) -> f64 {
@@ -335,6 +614,17 @@ impl Tensor {
     }
 
     pub fn elementwise(&self, other: &Tensor, op: ElemOp) -> Result<Tensor, String> {
+        if self.device != other.device {
+            return Err(device_mix_error());
+        }
+        let result_dtype = promote_dtype(self.dtype, other.dtype);
+        let result_device = self.device;
+        let result_id = next_tensor_id();
+        let result_key = if result_device == Device::Cuda {
+            Some((result_id, 0))
+        } else {
+            None
+        };
         let out_shape = Self::broadcast_shape(&self.shape, &other.shape)?;
         check_shape_limit("operación entre tensores", &out_shape)?;
         let n = product(&out_shape);
@@ -342,15 +632,33 @@ impl Tensor {
             return Ok(Tensor {
                 data: Vec::new(),
                 shape: out_shape,
+                dtype: result_dtype,
+                device: result_device,
+                id: result_id,
+                version: 0,
             });
         }
         if let Some((mode, cols)) = elem_mode(self, other) {
-            if let Some(data) =
-                crate::cuda::try_elementwise(&self.data, &other.data, n, cols, mode, op)
-            {
+            if let Some(data) = crate::cuda::try_elementwise(
+                &self.data,
+                &other.data,
+                n,
+                cols,
+                mode,
+                op,
+                result_dtype,
+                result_device,
+                self.gpu_key(),
+                other.gpu_key(),
+                result_key,
+            ) {
                 return Ok(Tensor {
                     data,
                     shape: out_shape,
+                    dtype: result_dtype,
+                    device: result_device,
+                    id: result_id,
+                    version: 0,
                 });
             }
         }
@@ -360,8 +668,12 @@ impl Tensor {
                 data.push(apply_elem(op, left, right)?);
             }
             return Ok(Tensor {
-                data,
+                data: cast_vec(data, result_dtype),
                 shape: out_shape,
+                dtype: result_dtype,
+                device: result_device,
+                id: result_id,
+                version: 0,
             });
         }
         if self.data.len() == 1 {
@@ -371,8 +683,12 @@ impl Tensor {
                 data.push(apply_elem(op, left, right)?);
             }
             return Ok(Tensor {
-                data,
+                data: cast_vec(data, result_dtype),
                 shape: out_shape,
+                dtype: result_dtype,
+                device: result_device,
+                id: result_id,
+                version: 0,
             });
         }
         if other.data.len() == 1 {
@@ -382,8 +698,12 @@ impl Tensor {
                 data.push(apply_elem(op, left, right)?);
             }
             return Ok(Tensor {
-                data,
+                data: cast_vec(data, result_dtype),
                 shape: out_shape,
+                dtype: result_dtype,
+                device: result_device,
+                id: result_id,
+                version: 0,
             });
         }
         // Broadcasting general: strides alineados a out_shape, sin
@@ -422,12 +742,27 @@ impl Tensor {
             }
         }
         Ok(Tensor {
-            data,
+            data: cast_vec(data, result_dtype),
             shape: out_shape,
+            dtype: result_dtype,
+            device: result_device,
+            id: result_id,
+            version: 0,
         })
     }
 
     pub fn matmul(&self, other: &Tensor) -> Result<Tensor, String> {
+        if self.device != other.device {
+            return Err(device_mix_error());
+        }
+        let result_dtype = promote_dtype(self.dtype, other.dtype);
+        let result_device = self.device;
+        let result_id = next_tensor_id();
+        let result_key = if result_device == Device::Cuda {
+            Some((result_id, 0))
+        } else {
+            None
+        };
         // 1D @ 1D -> escalar (producto punto).
         if self.ndim() == 1 && other.ndim() == 1 {
             if self.shape[0] != other.shape[0] {
@@ -439,10 +774,24 @@ impl Tensor {
                     other.shape[0]
                 ));
             }
-            if let Some(data) =
-                crate::cuda::try_matmul(&self.data, &other.data, &[(0, 0, 0)], 1, self.shape[0], 1)
-            {
-                return Ok(Tensor::scalar(data[0]));
+            if let Some(data) = crate::cuda::try_matmul(
+                &self.data,
+                &other.data,
+                &[(0, 0, 0)],
+                1,
+                self.shape[0],
+                1,
+                result_dtype,
+                result_device,
+                self.gpu_key(),
+                other.gpu_key(),
+                result_key,
+            ) {
+                return Ok(Tensor::scalar(data[0]).with_meta(
+                    result_dtype,
+                    result_device,
+                    result_id,
+                ));
             }
             let dot: f64 = self
                 .data
@@ -450,7 +799,11 @@ impl Tensor {
                 .zip(other.data.iter())
                 .map(|(a, b)| a * b)
                 .sum();
-            return Ok(Tensor::scalar(dot));
+            return Ok(Tensor::scalar(result_dtype.cast(dot)).with_meta(
+                result_dtype,
+                result_device,
+                result_id,
+            ));
         }
         if self.ndim() == 0 || other.ndim() == 0 {
             return Err(format!(
@@ -522,9 +875,11 @@ impl Tensor {
         check_shape_limit("matmul", &out_shape)?;
         let total = product(&out_shape);
         let mut data = vec![0.0; total];
-        let gpu_data = if crate::cuda::enabled() {
+        let gpu_data = {
             let work = (batches as u128) * (rows as u128) * (inner as u128) * (cols as u128);
-            if work >= crate::cuda::config().min_matmul as u128 {
+            // Un tensor en CUDA fuerza el despacho sin umbral; en CPU
+            // manda el umbral de siempre (lo rechequea try_matmul).
+            if result_device == Device::Cuda || work >= crate::cuda::config().min_matmul as u128 {
                 let mut offsets: Vec<(usize, usize, usize)> = Vec::with_capacity(batches);
                 for bflat in 0..batches {
                     offsets.push((
@@ -533,12 +888,22 @@ impl Tensor {
                         bflat * rows * cols,
                     ));
                 }
-                crate::cuda::try_matmul(&self.data, &other.data, &offsets, rows, inner, cols)
+                crate::cuda::try_matmul(
+                    &self.data,
+                    &other.data,
+                    &offsets,
+                    rows,
+                    inner,
+                    cols,
+                    result_dtype,
+                    result_device,
+                    self.gpu_key(),
+                    other.gpu_key(),
+                    result_key,
+                )
             } else {
                 None
             }
-        } else {
-            None
         };
         if let Some(gpu) = gpu_data {
             data = gpu;
@@ -558,8 +923,12 @@ impl Tensor {
             }
         }
         let mut result = Tensor {
-            data,
+            data: cast_vec(data, result_dtype),
             shape: out_shape,
+            dtype: result_dtype,
+            device: result_device,
+            id: result_id,
+            version: 0,
         };
         if a_was_1d {
             let mut shape = result.shape.clone();
@@ -602,20 +971,35 @@ impl Tensor {
         Ok(Tensor {
             data,
             shape: out_shape,
+            dtype: self.dtype,
+            device: self.device,
+            id: next_tensor_id(),
+            version: 0,
         })
     }
 
     pub fn map<F: FnMut(f64) -> f64>(&self, mut f: F) -> Tensor {
+        let data: Vec<f64> = self.data.iter().map(|v| f(*v)).collect();
         Tensor {
-            data: self.data.iter().map(|v| f(*v)).collect(),
+            data: cast_vec(data, self.dtype),
             shape: self.shape.clone(),
+            dtype: self.dtype,
+            device: self.device,
+            id: next_tensor_id(),
+            version: 0,
         }
     }
 
     /// `self -= scale * grad` (paso de SGD del autograd).
     pub fn sub_scaled(&mut self, grad: &Tensor, scale: f64) {
+        self.version = self.version.saturating_add(1);
         for (d, g) in self.data.iter_mut().zip(grad.data.iter()) {
             *d -= scale * *g;
+        }
+        if self.dtype == DType::F32 {
+            for value in &mut self.data {
+                *value = DType::F32.cast(*value);
+            }
         }
     }
 
@@ -634,6 +1018,30 @@ impl Tensor {
     ) {
         let bias1 = 1.0 - beta1.powi(step as i32);
         let bias2 = 1.0 - beta2.powi(step as i32);
+        self.version = self.version.saturating_add(1);
+        m.version = m.version.saturating_add(1);
+        v.version = v.version.saturating_add(1);
+        // Camino GPU (kernel tl_adam) cuando el parámetro vive en CUDA
+        // o el tamaño supera el umbral; si no, el loop de siempre.
+        if let Some((p, mn, vn)) = crate::cuda::try_adam(
+            &self.data,
+            &grad.data,
+            &m.data,
+            &v.data,
+            lr,
+            weight_decay,
+            beta1,
+            beta2,
+            bias1,
+            bias2,
+            self.dtype,
+            self.device,
+        ) {
+            self.data = cast_vec(p, self.dtype);
+            m.data = cast_vec(mn, m.dtype);
+            v.data = cast_vec(vn, v.dtype);
+            return;
+        }
         for i in 0..self.data.len() {
             // AdamW: decay desacoplado antes del paso adaptativo.
             self.data[i] -= lr * weight_decay * self.data[i];
@@ -644,13 +1052,18 @@ impl Tensor {
             let v_hat = v.data[i] / bias2;
             self.data[i] -= lr * m_hat / (v_hat.sqrt() + 1e-8);
         }
+        if self.dtype == DType::F32 {
+            for value in &mut self.data {
+                *value = DType::F32.cast(*value);
+            }
+        }
     }
 
     pub fn sqrt(&self) -> Result<Tensor, String> {
         if self.data.iter().any(|v| *v < 0.0) {
             return Err("sqrt de un número negativo".to_string());
         }
-        Ok(self.map(|v| v.sqrt()))
+        Ok(self.unary_op(UnaryKind::Sqrt))
     }
 
     pub fn transpose(&self) -> Tensor {
@@ -658,6 +1071,10 @@ impl Tensor {
             return Tensor {
                 data: self.data.clone(),
                 shape: self.shape.clone(),
+                dtype: self.dtype,
+                device: self.device,
+                id: next_tensor_id(),
+                version: 0,
             };
         }
         if self.ndim() == 2 {
@@ -672,6 +1089,10 @@ impl Tensor {
             return Tensor {
                 data,
                 shape: vec![cols, rows],
+                dtype: self.dtype,
+                device: self.device,
+                id: next_tensor_id(),
+                version: 0,
             };
         }
         let mut out_shape = self.shape.clone();
@@ -686,6 +1107,10 @@ impl Tensor {
         Tensor {
             data,
             shape: out_shape,
+            dtype: self.dtype,
+            device: self.device,
+            id: next_tensor_id(),
+            version: 0,
         }
     }
 
@@ -737,6 +1162,10 @@ impl Tensor {
         Ok(Tensor {
             data: self.data.clone(),
             shape,
+            dtype: self.dtype,
+            device: self.device,
+            id: next_tensor_id(),
+            version: 0,
         })
     }
 
@@ -746,11 +1175,25 @@ impl Tensor {
                 if self.data.is_empty() {
                     return Err("Reducción sobre un tensor vacío".to_string());
                 }
-                if let Some(value) = crate::cuda::try_reduce_all(&self.data, kind) {
-                    return Ok(Tensor::scalar(value));
+                if let Some(value) = crate::cuda::try_reduce_all(
+                    &self.data,
+                    kind,
+                    self.dtype,
+                    self.device,
+                    self.gpu_key(),
+                ) {
+                    return Ok(Tensor::scalar(self.dtype.cast(value)).with_meta(
+                        self.dtype,
+                        self.device,
+                        next_tensor_id(),
+                    ));
                 }
                 let value = reduce_values(&self.data, kind)?;
-                Ok(Tensor::scalar(value))
+                Ok(Tensor::scalar(self.dtype.cast(value)).with_meta(
+                    self.dtype,
+                    self.device,
+                    next_tensor_id(),
+                ))
             }
             Some(axis) => {
                 if axis >= self.ndim() {
@@ -770,10 +1213,23 @@ impl Tensor {
                 let outer: usize = self.shape[..axis].iter().product();
                 let block = n * inner;
                 let n_out = product(&out_shape);
-                if let Some(gpu) = crate::cuda::try_reduce_axis(&self.data, outer, n, inner, kind) {
+                if let Some(gpu) = crate::cuda::try_reduce_axis(
+                    &self.data,
+                    outer,
+                    n,
+                    inner,
+                    kind,
+                    self.dtype,
+                    self.device,
+                    self.gpu_key(),
+                ) {
                     return Ok(Tensor {
                         data: gpu,
                         shape: out_shape,
+                        dtype: self.dtype,
+                        device: self.device,
+                        id: next_tensor_id(),
+                        version: 0,
                     });
                 }
                 let mut data = Vec::with_capacity(n_out);
@@ -817,8 +1273,12 @@ impl Tensor {
                     }
                 }
                 Ok(Tensor {
-                    data,
+                    data: cast_vec(data, self.dtype),
                     shape: out_shape,
+                    dtype: self.dtype,
+                    device: self.device,
+                    id: next_tensor_id(),
+                    version: 0,
                 })
             }
         }
@@ -877,6 +1337,10 @@ impl Tensor {
         Ok(Tensor {
             data,
             shape: out_shape,
+            dtype: self.dtype,
+            device: self.device,
+            id: next_tensor_id(),
+            version: 0,
         })
     }
 }
@@ -938,5 +1402,41 @@ fn write_recursive(
 impl fmt::Display for Tensor {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write_recursive(f, &self.data, &self.shape, 0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mezclar_cpu_y_cuda_es_error_claro() {
+        let cpu = Tensor::new(vec![1.0, 2.0], vec![2]).unwrap();
+        let cuda = Tensor::zeros(vec![2]).with_meta(DType::F64, Device::Cuda, next_tensor_id());
+        let err = cpu.elementwise(&cuda, ElemOp::Add).unwrap_err();
+        assert!(err.contains("mezclar"), "{}", err);
+        let a = Tensor::new(vec![1.0, 2.0], vec![1, 2]).unwrap();
+        let b = Tensor::new(vec![3.0, 4.0], vec![2, 1]).unwrap().with_meta(
+            DType::F64,
+            Device::Cuda,
+            next_tensor_id(),
+        );
+        let err = a.matmul(&b).unwrap_err();
+        assert!(err.contains("mezclar"), "{}", err);
+    }
+
+    #[test]
+    fn dtype_f32_redondea_y_propaga() {
+        let t = Tensor::new(vec![0.1, 1.5], vec![2])
+            .unwrap()
+            .to_dtype_device(DType::F32, Device::Cpu);
+        assert_eq!(t.dtype(), DType::F32);
+        assert_eq!(t.data()[0], 0.1f32 as f64);
+        let s = t.sigmoid();
+        assert_eq!(s.dtype(), DType::F32);
+        assert!((s.data()[0] - 0.52497924f32 as f64).abs() < 1e-7);
+        let back = t.to_dtype_device(DType::F64, Device::Cpu);
+        assert_eq!(back.dtype(), DType::F64);
+        assert_eq!(back.data()[0], 0.1f32 as f64);
     }
 }

@@ -10,6 +10,7 @@ const FUNCTIONS: &[&str] = &[
     "softmax",
     "layernorm",
     "gelu",
+    "sigmoid",
     "relu",
     "attention",
     "attention_causal",
@@ -248,6 +249,11 @@ pub fn call(id: &str, args: &[Value]) -> Result<Value, String> {
             check_arity(id, args, &[1])?;
             let x = tensor_arg(&args[0], "gelu", "x")?;
             Ok(Value::Tensor(crate::transformer::gelu(&x)))
+        }
+        "sigmoid" => {
+            check_arity(id, args, &[1])?;
+            let x = tensor_arg(&args[0], "sigmoid", "x")?;
+            Ok(Value::Tensor(crate::transformer::sigmoid(&x)))
         }
         "relu" => {
             check_arity(id, args, &[1])?;

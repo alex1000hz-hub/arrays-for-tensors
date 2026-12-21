@@ -243,3 +243,75 @@ fn cuda_miembro_inexistente() {
     assert_error_contains(&output, "no tiene 'noexiste'");
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn dtype_f32_device_y_to() {
+    let dir = unique_dir("dtype");
+    let code = r#"let t = tensor([0.1, 1.5, -2.0], f32)
+write(t.dtype)
+write(t.device)
+write(t.to(f64).dtype)
+write(t.to("f32").dtype)
+write(t.to("cpu").device)
+write(t[0].sum() > 0.099 && t[0].sum() < 0.101)
+write(t.sigmoid()[0].sum() > 0.52 && t.sigmoid()[0].sum() < 0.53)
+"#;
+    let output = run_program(&dir, code);
+    let stdout = assert_success(&output);
+    assert_eq!(
+        stdout, "f32\ncpu\nf64\nf32\ncpu\ntrue\ntrue\n",
+        "stdout: {:?}",
+        stdout
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn sigmoid_variable_y_set_lr() {
+    let dir = unique_dir("sigmoid_lr");
+    let code = r#"let v = var(tensor([[0.0]]))
+let s = v.sigmoid()
+let loss = s.sum()
+loss.backward()
+write(v.grad)
+let w = var(zeros(2))
+let opt = adam([w], 0.1)
+write(opt.lr())
+write(opt.set_lr(0.01))
+write(opt.lr())
+write(opt.set_lr(0.0))
+"#;
+    let output = run_program(&dir, code);
+    // set_lr(0.0) es error claro: el programa corta ahí (exit != 0)
+    // pero generó las salidas previas en stdout.
+    let stdout = stdout_of(&output);
+    assert!(
+        stdout.starts_with("[[0.25]]\n0.1\n0.1\n0.01\n"),
+        "stdout: {:?}",
+        stdout
+    );
+    assert_error_contains(&output, "set_lr: la tasa debe ser positiva");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn to_cuda_sin_gpu_falla_con_error_claro() {
+    // Con GPU disponible el programa imprime "gpu"; sin GPU, el
+    // `.to("cuda")` falla con error claro. En CI no hay GPU.
+    let dir = unique_dir("tocuda");
+    let code = r#"collect cuda
+let t = tensor([1.0])
+when cuda.available() {
+    write(t.to("cuda").device)
+} didnt {
+    write(t.to("cuda"))
+}
+"#;
+    let output = run_program(&dir, code);
+    if output.status.success() {
+        assert_eq!(stdout_of(&output), "cuda\n");
+    } else {
+        assert_error_contains(&output, "no hay GPU usable");
+    }
+    let _ = fs::remove_dir_all(&dir);
+}

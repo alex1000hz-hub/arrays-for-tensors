@@ -3,7 +3,7 @@
 > Estado: **verificada** (CPU; el backend CUDA espera prueba en GPU
 > real, ver la última ronda). Las rondas al final registran resultados
 > reales; la suite completa y `scripts/check.ps1` se ejecutaron por
-> última vez el 2026-12-20: **446 tests pasados, 0 fallidos,
+> última vez el 2026-12-20: **452 tests pasados, 0 fallidos,
 > 3 ignorados** en ambos modos de compilación (con y sin `--features
 > cuda`) y GUI **9/9 PASS** (`RESULTADO: OK`).
 
@@ -1637,6 +1637,54 @@ ejemplos permanentes quedaron en `examples/` y en
   El `.exe` en uso no se pudo reemplazar con la ventana abierta
   (Windows lo bloquea): el arreglo compilado quedó como
   `gui/tensorlang-gui-fixed.exe` para reemplazar al cerrarla.
+
+### Release 1.5.0: f32, residencia en GPU, más ops GPU, set_lr/scheduler, sigmoid, metrics eval/split (2026-12-20)
+
+- **dtype f32**: campos `dtype`/`device`/`id`/`version` en `Tensor`
+  (igualdad ignora id/version). `tensor(x, f32|f64|"cuda"|"cpu")`,
+  `.to(f32|f64|"cuda"|"cpu")` y `.cpu()` en tensores y variables;
+  promoción f32-si-alguno-es-f32 en ops binarias; `map`/unarias
+  redondean a f32 si el tensor es f32. La propiedad `.dtype` pasa de
+  `"decimal"` a `"f64"`/`"f32"` (sin tests que dependieran del valor
+  anterior) y suma `.device`. Sin GPU usable, `.to("cuda")` es error
+  claro. Mezclar CPU/CUDA en elementwise/matmul es error claro
+  (unitario `mezclar_cpu_y_cuda_es_error_claro`).
+- **Caché de buffers GPU**: el backend guarda los `CudaSlice` por
+  (id, versión, dtype) —los tensores `.to("cuda")` no se re-suben en
+  cada op y sus resultados quedan cacheados— con tope de 64 entradas
+  (al superarlo se limpia entera). Los tensores en CUDA fuerzan el
+  despacho sin umbral; los de CPU mantienen el comportamiento 1.2.0.
+- **Kernels nuevos**: `tl_unary` (neg/abs/relu/gelu/sqrt/exp/log/
+  sigmoid), `tl_softmax_rows`, `tl_layernorm_rows` (una fila por
+  hilo) y `tl_adam` (parametrización AdamW idéntica a la CPU:
+  precautiones y redondeo por dtype al volver al host).
+  `Tensor::unary_op` despacha relu/gelu/sigmoid/etc. en tensores,
+  variables (vía `var_unary_op`, con `VarOp::Sigmoid` y derivada
+  `s·(1−s)`) y en el backward (que está hecho de estas ops). El paso
+  de Adam de `Tensor::adam_update` usa el kernel cuando el parámetro
+  está en CUDA o supera el umbral de elementos.
+- **`opt.set_lr(x)`** devuelve la tasa anterior y `opt.lr()` la lee
+  (validación: positiva y finita). El scheduler por coseno ya
+  existía (`metrics.lr_cosine`); se suma `metrics.lr_escalones`.
+- **`metrics`**: `eval(logits, targets)` → `Model{loss, accuracy,
+  perplejidad/ppl, n, vocab}` con entropía cruzada estable, y
+  `split(datos, fracción[, semilla])` → `Model{train, val}` con
+  Fisher-Yates determinista. `ppl`/`bpc` ya eran alias; se suma `bpb`.
+- **`cuda.memory()`**: `mem_get_info` del contexto → `Model{usada,
+  libre, total, used, free, dispositivo}`, error claro sin GPU.
+- **Ejemplos**: `benchmark_cuda.tlang` (matmul 1024³, elementwise
+  2048² y softmax 512×1024 CPU vs GPU con speedup y diferencias) y
+  `entrena_cuda.tlang` (el ejemplo probado en esta ronda, ahora con
+  `lr_escalones` + `set_lr` en el loop: loss 66 → ~0.0002).
+- **Fix de pila**: el CLI corre en un hilo de 64 MB. Sin esto, con
+  los campos nuevos el desborde de pila nativo llegaba antes que el
+  límite de profundidad 25 y `recursion_infinita_da_error_de_limite`
+  fallaba con «has overflowed its stack» (detectado por la suite).
+- Verificación local sin GPU: fmt + clippy estrictos limpios en
+  ambos modos, suite **452 pasados, 0 fallidos, 3 ignorados** en
+  ambos modos de compilación; los kernels nuevos no corrieron
+  todavía en hardware (la prueba sigue siendo la T4 de Colab del
+  usuario, ahora con `benchmark_cuda.tlang` como prueba principal).
 
 
 
