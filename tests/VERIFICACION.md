@@ -1740,5 +1740,22 @@ ejemplos permanentes quedaron en `examples/` y en
   VMC; lo único sin verificar en hardware sigue siendo la
   ejecución real de los kernels CUDA en una GPU (Colab T4).
 
+#### Asset `.exe` del Release 1.5.2 sin Inno Setup (2026-12-20)
+
+- Esta máquina no tiene Inno Setup ni NSIS, así que el instalador
+  `TensorLang-Setup-1.5.2.exe` se compila con `installer/build_setup.ps1`:
+  un stub en C (`installer/setup_stub.c`, gcc `-mwindows`) con el ZIP
+  de la distribución embebido vía `ld -b binary`. Al ejecutarse
+  extrae el ZIP a un temporal, copia todo a
+  `%LOCALAPPDATA%\TensorLang`, crea accesos directos (Escritorio y
+  menú Inicio) y limpia; con `TENSORLANG_SETUP_DIR` instala en esa
+  carpeta sin accesos ni mensajes (para pruebas).
+- Probado de punta a punta instalando en una carpeta temporal:
+  exit 0, el CLI instalado responde `TensorLang 1.5.2`, y quedan
+  la GUI, las 61 DLLs, `lib/` y `share/`. El `.exe` resultante
+  (24,0 MB) espera subida manual al Release `v1.5.2` junto al ZIP;
+  con ambos assets arriba, los botones de descarga de la web
+  (`E:\web`) bajan directo sin pasar por la página de GitHub.
+
 
 
