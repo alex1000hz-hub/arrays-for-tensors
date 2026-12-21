@@ -1686,5 +1686,29 @@ ejemplos permanentes quedaron en `examples/` y en
   todavía en hardware (la prueba sigue siendo la T4 de Colab del
   usuario, ahora con `benchmark_cuda.tlang` como prueba principal).
 
+### Release 1.5.1: fix de metrics.split + verificación VMC de la 1.5.x (2026-12-20)
+
+- Al probar la 1.5.0 en la VMC (secuencial, `/select` + `/run` por
+  archivo, workdir `E:\vmc`), el ejemplo nuevo
+  `22_cuda_dtype_metrics.tlang` falló (#83, exit 1):
+  `metrics.split: los datos deben ser una lista, pero se obtuvo
+  tensor` — un literal numérico `[0, 1, ...]` es un tensor 1D en
+  TensorLang. Fix: `metrics.split` acepta lista, tensor 1D y
+  variable 1D (los elementos del tensor vuelven como `number` si
+  son enteros, `decimal` si no), con unitario nuevo en
+  `eval_y_split`.
+- Corridas VMC finales (todas exit 0, CLI 1.5.x instalada):
+  `22_cuda_dtype_metrics` (#84: `f32`, `cpu`, `f64`, `true`,
+  gradiente `[[0.25]]`, `lr 0.05` tras escalón, split 7/3, accuracy
+  1, `ok`), `01_lenguaje` (#85), `02_tensores` (#86), `21_metrics`
+  (#87), `11_notebooks` (#88, eval del engine `x = -2, x = 2` y
+  tensorial `[[19, 22], [43, 50]]`) y `17_vision_lm` (#89, ~86 s,
+  **9/9** en imágenes no vistas). Sin artefactos nuevos en la
+  carpeta de ejemplos (los ejemplos se limpian solos).
+- Conclusión de estabilidad: la 1.5.x pasa la suite completa en
+  ambos modos de compilación, los gates estrictos y la regresión
+  VMC; lo único sin verificar en hardware sigue siendo la
+  ejecución real de los kernels CUDA en una GPU (Colab T4).
+
 
 

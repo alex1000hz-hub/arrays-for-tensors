@@ -906,9 +906,41 @@ pub fn call(id: &str, args: &[Value]) -> Result<Value, String> {
             }
             let items = match &args[0] {
                 Value::List(items) => items.clone(),
+                // Un literal numérico como [0, 1, 2] es un tensor 1D en
+                // TensorLang: también se reparte (como decimales).
+                Value::Tensor(tensor) if tensor.ndim() == 1 => tensor
+                    .data()
+                    .iter()
+                    .map(|v| {
+                        if v.fract() == 0.0 && *v >= i64::MIN as f64 && *v <= i64::MAX as f64 {
+                            Value::Number(*v as i64)
+                        } else {
+                            Value::Decimal(*v)
+                        }
+                    })
+                    .collect(),
+                Value::Var(handle) => {
+                    let data = handle.borrow().data.clone();
+                    if data.ndim() != 1 {
+                        return Err(format!(
+                            "metrics.split: los datos deben ser una lista o un tensor 1D, pero la forma es {}",
+                            crate::tensor::format_shape(data.shape())
+                        ));
+                    }
+                    data.data()
+                        .iter()
+                        .map(|v| {
+                            if v.fract() == 0.0 && *v >= i64::MIN as f64 && *v <= i64::MAX as f64 {
+                                Value::Number(*v as i64)
+                            } else {
+                                Value::Decimal(*v)
+                            }
+                        })
+                        .collect()
+                }
                 other => {
                     return Err(format!(
-                        "metrics.split: los datos deben ser una lista, pero se obtuvo {}",
+                        "metrics.split: los datos deben ser una lista o un tensor 1D, pero se obtuvo {}",
                         other.type_name()
                     ))
                 }
@@ -1966,6 +1998,25 @@ mod tests {
         assert_eq!(all, (0i64..10).collect::<Vec<_>>());
         // Misma semilla = mismo reparto
         assert_eq!(run_split(42), (train.clone(), val.clone()));
+        // Un literal numérico es un tensor 1D en TensorLang: también reparte
+        let datos_t =
+            Value::Tensor(Tensor::new((0..10).map(|v| v as f64).collect(), vec![10]).unwrap());
+        match call("metrics.split", &[datos_t, num(0.3), Value::Number(42)]).unwrap() {
+            Value::Model(fields) => {
+                let len_of = |key: &str| -> usize {
+                    fields
+                        .iter()
+                        .find(|(k, _)| k == key)
+                        .and_then(|(_, v)| match v {
+                            Value::List(items) => Some(items.len()),
+                            _ => None,
+                        })
+                        .unwrap_or(usize::MAX)
+                };
+                assert_eq!((len_of("train"), len_of("val")), (7, 3));
+            }
+            other => panic!("se esperaba Model, se obtuvo {}", other.type_name()),
+        }
         // Fracción inválida y lista de 1: error claro
         assert!(call("metrics.split", &[datos, num(1.5)]).is_err());
         let uno = Value::List(vec![Value::Number(1)]);

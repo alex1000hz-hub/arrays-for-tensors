@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.5.1 — 2026-12-20
+
+- Fix de `metrics.split`: acepta también un tensor 1D (un literal
+  numérico como `[0, 1, 2]` es un tensor en TensorLang, no una lista)
+  y una variable 1D, además de listas. Detectado al probar la 1.5.0
+  en la VMC (corrida #83).
+- Verificación VMC de la 1.5.x: nuevo ejemplo permanente
+  `22_cuda_dtype_metrics.tlang` y regresión de `01`, `02`, `11`,
+  `21` y `17_vision_lm` (9/9, ~86 s), todas exit 0 (corridas
+  #84–#89 de la VMC, secuenciales).
+
 ## 1.5.0 — 2026-12-20
 
 - **f32 como dtype de verdad**: `tensor(x, f32)` y `.to(f32)`/`.to(f64)`
