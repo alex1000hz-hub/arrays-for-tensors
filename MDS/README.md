@@ -7,7 +7,7 @@ Su sintaxis es más corta y directa que la de Python/PyTorch.
 
 Plan de estabilidad (fases ordenadas: límites de recursión, límites de
 bucles, fuzzing, auditoría de panics, script de verificación, tests de
-regresión): [`plan.md`](plan.md).
+regresión): [`plan.md`](MDS/plan.md).
 
 ## Seguridad y límites (leé esto primero)
 
@@ -913,7 +913,7 @@ atom
 ## Estado del proyecto
 
 TensorLang está en fase de MVP: intérprete en Rust de la sintaxis base
-descrita en [BASE.md](BASE.md), con tensores CPU, autograd con
+descrita en [BASE.md](MDS/BASE.md), con tensores CPU, autograd con
 SGD/Adam/AdamW, `clip_grad`, guardado/carga de parámetros y el bloque
 `transformer` nativo entrenable (incluidos `block_causal` y
 `block_multihead`), más las librerías `computer`, `time` (reloj Unix y `sleep`), `bpe` (con alias `tokenizer`), `transformer`,
@@ -944,4 +944,4 @@ vencimiento. El lenguaje incluye métodos integrados de texto y listas
 La suite actual tiene 452 tests pasados, 0 fallidos y 3 ignorados (los
 que requieren red). La fase siguiente es GPU y más piezas de IA; ver
 [docs/ROADMAP_IA.md](docs/ROADMAP_IA.md),
-[docs/VISION.md](docs/VISION.md) y [BASE.md](BASE.md).
+[docs/VISION.md](docs/VISION.md) y [BASE.md](MDS/BASE.md).

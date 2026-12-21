@@ -1,8 +1,9 @@
 # MDS — indice de documentacion
 
-Copias espejo de todos los `.md` del proyecto, con la misma
-estructura de carpetas que su ubicacion original. Los archivos
-originales siguen en su lugar; esto es solo una coleccion.
+Los `.md` de la raiz del proyecto (salvo `README.md`, que es
+la portada en GitHub) viven aca, y el resto de `.md` del
+proyecto tiene aca su copia espejo con la misma estructura
+de carpetas que su ubicacion original.
 
 - `ARQUITECTURA.md`
 - `BASE.md`
@@ -15,4 +16,5 @@ originales siguen en su lugar; esto es solo una coleccion.
 - `gui/README.md`
 - `installer/README.md`
 - `librerias/README.md`
+- `plan.md`
 - `tests/VERIFICACION.md`
