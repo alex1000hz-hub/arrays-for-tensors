@@ -12,6 +12,8 @@ pub enum TokenKind {
     Str(String),
     Let,
     Tree,
+    Needs,
+    Gives,
     When,
     These,
     Didnt,
@@ -188,6 +190,10 @@ pub fn tokenize(src: &str) -> Result<Vec<Token>, String> {
                     TokenKind::Let
                 } else if text == "tree" {
                     TokenKind::Tree
+                } else if text == "needs" {
+                    TokenKind::Needs
+                } else if text == "gives" {
+                    TokenKind::Gives
                 } else if text == "when" {
                     TokenKind::When
                 } else if text == "these" {

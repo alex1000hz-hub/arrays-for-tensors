@@ -214,6 +214,20 @@ Salida:
 12
 ```
 
+Con `needs`/`gives` también se pueden pedir formas (se evalúan al
+llamar / al retornar; `out` es lo devuelto):
+
+```tlang
+tree capa(x, w)
+    needs x.shape[1] == w.shape[0]
+    gives out.shape == [x.shape[0], w.shape[1]]
+{
+    return x @ w
+}
+
+<end>
+```
+
 ### Loops con `for` / `while` y asignación sin `let`
 
 La asignación sin `let` muta una variable ya declarada (si no existe, da

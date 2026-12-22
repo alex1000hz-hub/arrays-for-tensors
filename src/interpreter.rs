@@ -179,6 +179,8 @@ const MAX_LIST_DEPTH: usize = 100;
 struct Contract {
     params: Vec<(String, Option<String>)>,
     ret: Option<String>,
+    needs: Vec<Expr>,
+    gives: Option<Box<Expr>>,
 }
 
 type TreeParams<'a> = &'a [(String, Option<String>)];
@@ -2079,6 +2081,8 @@ impl<'a> Interpreter<'a> {
                 name,
                 params,
                 ret,
+                needs,
+                gives,
                 body,
             } => {
                 self.tree_functions
@@ -2090,6 +2094,8 @@ impl<'a> Interpreter<'a> {
                     Contract {
                         params: params.clone(),
                         ret: ret.clone(),
+                        needs: needs.clone(),
+                        gives: gives.clone(),
                     },
                 );
                 Ok(Flow::Normal)
@@ -3482,13 +3488,56 @@ impl<'a> Interpreter<'a> {
             param_scope.insert(param.clone(), value);
         }
 
+        // Contrato de entrada `needs <expr>`: se evalúa con los
+        // parámetros ligados en un scope temporal (sin tocar el
+        // cuerpo todavía); debe dar `true`.
+        if let Some(contract) = &contract {
+            if !contract.needs.is_empty() {
+                let saved = std::mem::take(&mut self.scopes);
+                let global = if saved.is_empty() {
+                    HashMap::new()
+                } else {
+                    saved[0].clone()
+                };
+                let mut check_scope = global;
+                for (k, v) in &param_scope {
+                    check_scope.insert(k.clone(), v.clone());
+                }
+                self.scopes = vec![check_scope];
+                let mut needs_result: Result<(), String> = Ok(());
+                for expr in &contract.needs {
+                    match self.eval_expr(expr) {
+                        Ok(Value::Bool(true)) => {}
+                        Ok(other) => {
+                            needs_result = Err(format!(
+                                "Contrato roto en '{}' (needs): la condición no se cumplió (se obtuvo {})",
+                                name, other
+                            ));
+                            break;
+                        }
+                        Err(e) => {
+                            needs_result =
+                                Err(format!("Contrato roto en '{}' (needs): {}", name, e));
+                            break;
+                        }
+                    }
+                }
+                if saved.is_empty() {
+                    self.scopes = vec![HashMap::new()];
+                } else {
+                    self.scopes = saved;
+                }
+                needs_result?;
+            }
+        }
+
         let mut saved_scopes = std::mem::take(&mut self.scopes);
         let global_scope = if saved_scopes.is_empty() {
             HashMap::new()
         } else {
             saved_scopes[0].clone()
         };
-        self.scopes = vec![global_scope, param_scope];
+        self.scopes = vec![global_scope, param_scope.clone()];
 
         let depth = self.call_depth + 1;
         if depth > MAX_CALL_DEPTH {
@@ -3516,6 +3565,45 @@ impl<'a> Interpreter<'a> {
 
         match result {
             Ok(Flow::Return(value)) => {
+                // Contrato de salida `gives <expr>`: se evalúa con
+                // `out` = lo devuelto y los parámetros ligados.
+                if let Some(contract) = &contract {
+                    if let Some(gives_expr) = &contract.gives {
+                        let mut check_scope_outer = self.scopes.clone();
+                        if !check_scope_outer.is_empty() {
+                            // Ligar parámetros originales + `out`:
+                            // `gives` puede usar ambos (p. ej.
+                            // `out.shape == [x.shape[0], w.shape[1]]`).
+                            for param_name in &param_names {
+                                if let Some(param_value) = param_scope.get(param_name) {
+                                    check_scope_outer[0]
+                                        .insert(param_name.clone(), param_value.clone());
+                                }
+                            }
+                            check_scope_outer[0].insert("out".to_string(), value.clone());
+                        }
+                        let saved = std::mem::take(&mut self.scopes);
+                        self.scopes = check_scope_outer;
+                        let gives_result = self.eval_expr(gives_expr);
+                        if saved.is_empty() {
+                            self.scopes = vec![HashMap::new()];
+                        } else {
+                            self.scopes = saved;
+                        }
+                        match gives_result {
+                            Ok(Value::Bool(true)) => {}
+                            Ok(other) => {
+                                return Err(format!(
+                                    "Contrato roto en '{}' (gives): la condición no se cumplió (se obtuvo {})",
+                                    name, other
+                                ));
+                            }
+                            Err(e) => {
+                                return Err(format!("Contrato roto en '{}' (gives): {}", name, e));
+                            }
+                        }
+                    }
+                }
                 // Contrato de salida: lo devuelto contra lo prometido
                 // con `-> tipo`. Sin `->` no hay chequeo (como `let`).
                 if let Some(contract) = &contract {

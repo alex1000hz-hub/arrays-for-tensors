@@ -5,6 +5,9 @@
 //
 // - Al llamar, cada argumento se valida contra su tipo declarado.
 // - Al retornar, el valor se valida contra el `-> tipo` prometido.
+// - `needs <expr>` (repetible): condiciones de entrada, con los
+//   parámetros ligados. `gives <expr>`: condición de salida, con
+//   `out` = lo devuelto además de los parámetros.
 // - `let f(...)` viejo sigue igual, sin contratos.
 //
 // Si un contrato se rompe, el error lo dice antes de seguir:
@@ -22,9 +25,17 @@ tree mitad(n: decimal) -> decimal {
     return n / 2.0
 }
 
+tree capa(x, w)
+    needs x.shape[1] == w.shape[0]
+    gives out.shape == [x.shape[0], w.shape[1]]
+{
+    return x @ w
+}
+
 write(saluda("ana"))
 write(area(3, 4))
 write(mitad(5))
+write(capa([[1.0, 2.0], [3.0, 4.0]], [[5.0], [6.0]]))
 
 // Descomenta cualquiera de estas dos líneas para ver el contrato
 // romper con error claro (exit != 0):

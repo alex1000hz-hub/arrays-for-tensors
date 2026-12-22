@@ -16,6 +16,8 @@ pub enum Stmt {
         name: String,
         params: Vec<(String, Option<String>)>,
         ret: Option<String>,
+        needs: Vec<Expr>,
+        gives: Option<Box<Expr>>,
         body: Vec<Stmt>,
     },
     Expr(Expr),

@@ -468,6 +468,116 @@ fn tree_errores_de_declaracion() {
     );
 }
 
+#[test]
+fn tree_needs_gives_cumple() {
+    let output = run_source(
+        "tree_needs_gives",
+        r#"tree capa(x, w)
+    needs x.shape[1] == w.shape[0]
+    gives out.shape == [x.shape[0], w.shape[1]]
+{
+    return x @ w
+}
+let x = [[1.0, 2.0], [3.0, 4.0]]
+let w = [[5.0], [6.0]]
+write(capa(x, w))
+"#,
+    );
+    assert_success_with_stdout(&output, "[[17], [39]]\n");
+}
+
+#[test]
+fn tree_needs_roto_falla() {
+    let output = run_source(
+        "tree_needs_roto",
+        r#"tree capa(x, w)
+    needs x.shape[1] == w.shape[0]
+    gives out.shape == [x.shape[0], w.shape[1]]
+{
+    return x @ w
+}
+let x = [[1.0, 2.0]]
+let w = [[5.0], [6.0], [7.0]]
+write(capa(x, w))
+"#,
+    );
+    assert_error(&output);
+    let stderr = stderr_of(&output);
+    assert!(
+        stderr.contains("Contrato roto en 'capa' (needs)"),
+        "stderr: {:?}",
+        stderr
+    );
+}
+
+#[test]
+fn tree_gives_roto_falla() {
+    let output = run_source(
+        "tree_gives_roto",
+        r#"tree doble(x)
+    gives out.shape == [x.shape[0], x.shape[1]]
+{
+    return x + x + x
+}
+write(doble([[1.0, 2.0]]))
+"#,
+    );
+    // El cuerpo cumple la forma; ahora uno que la rompe:
+    assert_success_with_stdout(&output, "[[3, 6]]\n");
+
+    let output = run_source(
+        "tree_gives_roto2",
+        r#"tree encoge(x)
+    gives out.shape == [x.shape[0], x.shape[1] + 1]
+{
+    return x
+}
+write(encoge([[1.0, 2.0]]))
+"#,
+    );
+    assert_error(&output);
+    assert!(
+        stderr_of(&output).contains("Contrato roto en 'encoge' (gives)"),
+        "stderr: {:?}",
+        stderr_of(&output)
+    );
+}
+
+#[test]
+fn tree_varias_needs_y_mezcla_con_tipos() {
+    let output = run_source(
+        "tree_varias_needs",
+        r#"tree suma_segura(a: number, b: number)
+    needs a > 0
+    needs b > 0
+    gives out > 0
+{
+    return a + b
+}
+write(suma_segura(2, 3))
+"#,
+    );
+    assert_success_with_stdout(&output, "5\n");
+
+    let output = run_source(
+        "tree_needs_negativo",
+        r#"tree suma_segura(a: number, b: number)
+    needs a > 0
+    needs b > 0
+{
+    return a + b
+}
+write(suma_segura(-1, 3))
+"#,
+    );
+    assert_error(&output);
+    assert!(
+        stderr_of(&output).contains("(needs)"),
+        "stderr: {:?}",
+        stderr_of(&output)
+    );
+}
+
 // 11. Error de tipo: una anotación `number` no acepta un stringt.
 #[test]
 fn error_tipo_asignacion_a_number() {

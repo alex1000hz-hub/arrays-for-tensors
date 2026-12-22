@@ -430,11 +430,22 @@ impl Parser {
         } else {
             None
         };
+        let mut needs: Vec<Expr> = Vec::new();
+        while self.consume_if(&TokenKind::Needs) {
+            needs.push(self.parse_expr()?);
+        }
+        let gives = if self.consume_if(&TokenKind::Gives) {
+            Some(Box::new(self.parse_expr()?))
+        } else {
+            None
+        };
         let body = self.parse_block()?;
         Ok(Stmt::TreeDecl {
             name,
             params,
             ret,
+            needs,
+            gives,
             body,
         })
     }

@@ -59,6 +59,43 @@ saludar("Atom")
 <end>
 ```
 
+### Funciones con contrato `tree`
+
+`tree` declara lo que la función necesita recibir (tipo de cada
+parámetro) y lo que promete devolver (`-> tipo`), todo junto en el
+árbol de la declaración. Al llamar se valida cada argumento contra
+su tipo; al retornar se valida contra lo prometido. Si no cumple,
+el error dice `Contrato roto en 'nombre': ...`. `let f(...)` sigue
+igual, sin contratos.
+
+```tlang
+tree area(ancho: number, alto: number) -> number {
+    return ancho * alto
+}
+
+write(area(3, 4))
+
+<end>
+```
+
+Tipos válidos: `number`, `decimal`, `stringt`, `bool`, `tensor`,
+`model`, `imagen` (los mismos que `let x: tipo`). Un parámetro sin
+`: tipo` no se chequea; sin `-> tipo` no se chequea la salida.
+
+Además, `needs <expr>` (repetible) pone condiciones de entrada y
+`gives <expr>` la condición de salida, con `out` = lo devuelto:
+
+```tlang
+tree capa(x, w)
+    needs x.shape[1] == w.shape[0]
+    gives out.shape == [x.shape[0], w.shape[1]]
+{
+    return x @ w
+}
+
+<end>
+```
+
 ### Condicionales con `when` / `these` / `didnt`
 
 ```tlang

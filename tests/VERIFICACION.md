@@ -2018,6 +2018,28 @@ ejemplos permanentes quedaron en `examples/` y en
   dos veces por reinicios del servidor; se repitió solo esa
   corrida (sin repetir las ya verdes) y cerró exit 0.
 
+### Release 1.5.11: `needs` / `gives` en contratos `tree` (2026-12-22)
+
+- Extensión compatible sobre 1.5.10: `needs <expr>` (repetible,
+  se evalúa al llamar con parámetros ligados) y `gives <expr>`
+  (se evalúa al retornar con `out` + parámetros). Lexer suma
+  keywords `needs`/`gives`; AST suma `needs`/`gives` a
+  `TreeDecl`; parser los acepta entre firma y bloque.
+- Intérprete: `needs` corre en scope temporal (global +
+  parámetros) antes del cuerpo; `gives` corre tras restaurar,
+  ligando parámetros originales + `out`. Si no dan `true`:
+  `Contrato roto en 'f' (needs|gives): ...`.
+- Bug atrapado por los tests y corregido: `gives` se evaluaba
+  tras restaurar a solo-global y `x` no existía ahí; ahora liga
+  parámetros + `out`.
+- Tests nuevos en `tests/language.rs` (+4):
+  `tree_needs_gives_cumple` (`capa([[1,2],[3,4]], [[5],[6]])`
+  → `[[17],[39]]`), `tree_needs_roto_falla`,
+  `tree_gives_roto_falla`, `tree_varias_needs_y_mezcla_con_tipos`.
+  Ejemplo `examples/tree.tlang` actualizado con `capa`.
+- Nota: `gives` no corre si la función termina sin `return`
+  (manda el chequeo de `-> tipo`/sin-return ya existente).
+
 #### Asset `.exe` del Release 1.5.2 sin Inno Setup (2026-12-20)
 
 - Esta máquina no tiene Inno Setup ni NSIS, así que el instalador

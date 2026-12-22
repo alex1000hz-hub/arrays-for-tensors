@@ -1,5 +1,195 @@
 # Changelog
 
+## 1.5.11 — 2026-12-22
+
+- **`needs` / `gives` en contratos `tree`** (extensión de 1.5.10,
+  compatible): condiciones arbitrarias sobre parámetros y salida.
+
+  ```tlang
+  tree capa(x, w)
+      needs x.shape[1] == w.shape[0]
+      gives out.shape == [x.shape[0], w.shape[1]]
+  {
+      return x @ w
+  }
+  ```
+
+  - `needs <expr>` (repetible): se evalúa al llamar, con los
+    parámetros ligados; debe dar `true`.
+  - `gives <expr>`: se evalúa al retornar, con `out` = lo devuelto
+    además de los parámetros; debe dar `true`.
+  - Si no cumple: `Contrato roto en 'capa' (needs): ...` o
+    `(gives)`. Sin `needs`/`gives`, el contrato de tipos anterior
+    sigue igual. `let f(...)` no se toca.
+
+## 1.5.10 — 2026-12-22
+
+- **Funciones con contrato `tree`** (árbol de la declaración):
+  `tree nombre(param: tipo, ...) [-> tipo] { ... }` declara en un
+  solo lugar lo que la función necesita recibir (tipo de cada
+  parámetro, con la misma validación/coerción que `let x: tipo`)
+  y lo que promete devolver (`-> tipo`). Al llamar y al retornar
+  se valida contra el contrato; si no cumple, el error es claro:
+  `Contrato roto en 'area': el parámetro 'ancho' esperaba number,
+  pero se obtuvo stringt`. Sin `: tipo` en un parámetro no se
+  chequea ese parámetro; sin `-> tipo` no se chequea la salida.
+  Prometer un retorno y terminar sin `return` también rompe el
+  contrato. `let f(...)` viejo sigue igual, sin contratos, y
+  redeclararlo borra el contrato previo de una `tree` con el mismo
+  nombre (y viceversa). Tipos válidos: `number`, `decimal`,
+  `stringt`, `bool`, `tensor`, `model`, `imagen`. La GUI suma
+  `tree`/`bool`/`imagen` a sus keywords.
+- Ejemplo: `examples/tree.tlang`.
+
+## 1.5.9 — 2026-12-21
+
+- **Auditoría de estabilidad** (sin features nuevas):
+
+  - `MAX_TENSOR_DIMS = 100` en `check_shape_limit`: un literal
+    anidado como `x = [x]` en bucle ya no crea tensores de cientos
+    de dimensiones (antes pasaba porque la rama tensorial de
+    `eval_array` no chequeaba profundidad, a diferencia de las
+    listas). Error limpio: `tensor: demasiadas dimensiones`.
+  - Los 3 `expect` del decoder JPEG de `vision` pasaron a errores
+    claros con mensaje (`JPEG: falta la tabla ...`): dejaron de
+    depender de una invariante comentada.
+  - `optimizers.guardia` valida la paciencia con `value_to_int`
+    (rango/finitud) en vez de un cast suelto.
+  - El CLI tolera un BOM UTF-8 inicial al leer el archivo
+    (editores de Windows lo agregan); el resto sigue estricto.
+- Verificado con sondas adversarias fuera de suite: 41 casos de
+  imágenes mutadas/truncadas y 17 de archivos/límites sin un solo
+  panic, cuelgue ni OOM (errores limpios exit 1).
+
+## 1.5.8 — 2026-12-21
+
+- **Normas entrenables** en `transformer`, estilo
+  `linear(x, peso, bias)` (sin sistema de módulos nuevo):
+  - `layernorm_var(x, gamma, beta[, eps])`: `gamma ⊙ LN(x) + beta`
+    sobre el último eje, diferenciable para los tres (`VarOp::
+    LayernormAffine`). La `layernorm` vieja (sin afín) sigue igual.
+  - `batchnorm_var(x, gamma, beta, media_run, var_run,
+    entrenamiento[, momentum, eps])`: normaliza por columna; en
+    entrenamiento usa la estadística del lote y actualiza las
+    running in-place (`momentum·run + (1−momentum)·lote`, default
+    `momentum = 0.1`); en evaluación usa las running. Backward
+    completo en entrenamiento (`VarOp::BatchNormTrain`); afín fijo
+    en evaluación (`VarOp::BatchNormEval`).
+  - `layernorm_params(d)` → `[gamma=1, beta=0]`;
+    `batchnorm_params(d)` → `[gamma=1, beta=0, media_run=0,
+    var_run=1]`, todos `var(...)` listos para el optimizador.
+- Ejemplo: `examples/normas.tlang` (MLP con BatchNorm y con
+  LayerNorm afín aprendiendo `Y = 3x + 2`).
+
+## 1.5.7 — 2026-12-21
+
+- **Más optimizadores como objetos** (mismo `opt.step()` /
+  `zero_grad()` / `set_lr()` / `lr()` que `adam(...)`):
+  - `adamw(params, lr[, weight_decay])`: el nombre legible del
+    AdamW desacoplado que ya hacía `adam(...)` (mismo paso, mismo
+    camino GPU `tl_adam`).
+  - `rmsprop(params, lr[, alpha[, epsilon[, weight_decay]]])`:
+    `v = alpha·v + (1−alpha)·g²`, `w -= lr·g/(√v + ε)`, defaults
+    `alpha = 0.99`, `epsilon = 1e-8`, `weight_decay = 0.01`.
+  - `sgd(params, lr[, momentum[, weight_decay]]])`: SGD clásico
+    con momentum como objeto, defaults `momentum = 0.9`,
+    `weight_decay = 0.01`. El `sgd_step([params], lr)` viejo
+    (sin momentum ni estado) sigue intacto.
+- `constructors.optimizer` acepta `"rmsprop"` (antes lo rechazaba)
+  y suma los campos `alpha` (0.99) y `momentum` (0.9) a sus
+  defaults.
+- Ejemplo: `examples/optimizadores.tlang` (adamw/rmsprop/sgd+
+  momentum sobre `Y = 3x + 2`).
+
+## 1.5.6 — 2026-12-21
+
+- **`data.aumentar(x, y, modo[, ...])`** (alias `augment`):
+  augmentación de datos anti-overfitting, con la misma forma de
+  `split`/`shuffle` (`Model{x, y, filas}`).
+  - `"ruido"`: `aumentar(x, y, "ruido", escala, n[, semilla])` →
+    originales + `n` copias con ruido gaussiano `N(0, escala)`.
+  - `"flip"`: `aumentar(x, y, "flip", prob[, semilla])` → espeja
+    cada fila (invierte el eje de columnas) con probabilidad
+    `prob` por fila.
+  - `"mixup"`: `aumentar(x, y, "mixup", alfa[, n, semilla])` →
+    originales + `n` mezclas `λ·a + (1−λ)·b` con `λ ~ Beta(alfa,
+    alfa)` (Gamma por Marsaglia–Tsang); `alfa = 0` da `λ ∈ {0, 1}`
+    (sin mezcla). Si `n` no viene, `n = filas`.
+  - Sin semilla usa el reloj (como `randn`); con semilla es
+    determinista. `cross_entropy` sigue exigiendo ids enteros:
+    el mixup con etiquetas suaves pide una loss de regresión.
+- Ejemplo: `examples/aumentar.tlang` (ruido ×6 sobre el train de
+  `guardia.tlang`, con guardia; el val no se toca).
+
+## 1.5.5 — 2026-12-21
+
+- **Archivo int8 `.tli`** en `optimizers` (aliases `save_int8`/
+  `load_int8`; formas cortas `guardar_int8(...)`/`cargar_int8(...)`
+  tras `collect optimizers`): 1 byte por peso + escala por tensor,
+  en vez del JSON f64 de `save_params`. Formato little-endian propio
+  (`TLINT8\0\1`, conteo, numel/ndim/forma, escala f64, zp i64,
+  códigos i8) con parseo defensivo: magic inválido, cortes, escala
+  no positiva, formas imposibles y bytes sobrantes dan error claro.
+  `cargar_int8` exige la misma cantidad de variables y las mismas
+  formas (igual que `load_params`). `save_params`/`load_params`
+  (JSON) siguen intactos.
+- Ejemplo: `examples/guardar_int8.tlang` (JSON 139 B vs int8 98 B
+  en un modelo de juguete; el factor crece con el tamaño; loss
+  recargada 0.17567 vs 0.17563 entrenada).
+
+## 1.5.4 — 2026-12-21
+
+- **Entrenar bien por defecto** (sin cambiar firmas viejas):
+  - `adam(params, lr)` trae `weight_decay = 0.01` por defecto
+    (antes 0). Con `adam(params, lr, 0.0)` explícito se apaga.
+  - `cross_entropy(logits, targets)` trae **label smoothing 0.05**
+    por defecto (evita perseguir confianza 1.0); con
+    `cross_entropy(logits, targets, 0.0)` vuelve a la clásica.
+    El backward derivada usa la misma distribución suavizada.
+  - `constructors.training`: `warmup_steps` por defecto = 5% de
+    `steps` (redondeo hacia arriba; con steps=1000, 50) y
+    `lr_scheduler = "cosine"` (antes 0 / `"linear"`). Si el usuario
+    fija `warmup_steps` a mano, eso manda.
+- **`optimizers.dropout(x, p)`**: inverted dropout diferenciable
+  (`VarOp::Dropout`); con `p = 0` es identidad. Opt-in, en la capa
+  que uno elija.
+- **`optimizers.guardia(params, paciencia)`** anti-overfitting:
+  `actualizar(estado, val_loss)` guarda el mejor snapshot y marca
+  `parar`, `parar(estado)` → bool, `restaurar_mejor(estado)` vuelve
+  al mejor punto. El estado vive en el intérprete, igual que EMA.
+- Ejemplo: `examples/guardia.tlang` (sin guardia el val termina en
+  3.58 memorizando; con guardia corta en el paso 31 y restaura,
+  val 0.90).
+
+## 1.5.3 — 2026-12-21
+
+- **Librería nueva `optimizers`** (aliases `optimizadores` y
+  `optimizar`): optimizar pesos y que el modelo pese menos, sin
+  romper nada (los builts `adam(...)`, `sgd_step`, `clip_grad` y
+  `opt.step()/set_lr()` siguen igual).
+  - **EMA**: `ema_crear(params, factor)`, `ema_update(estado)`,
+    `ema_apply(estado)`, `ema_restore(estado)` — promedio móvil
+    exponencial de los pesos (`factor` en `[0, 1)`). El estado vive
+    en el intérprete junto al `AdamState` de `adam(...)`, porque los
+    handles `var(...)` son `Rc` y no pueden ir en un registro global.
+  - **Poda**: `prune(params, umbral)` pone a cero los pesos con
+    `|w| <= umbral` (muta las variables; sobre un tensor suelto
+    devuelve una copia podada) y devuelve
+    `Model{podados, total, fraccion_podada}`.
+  - **Precisión**: `a_f32(params)` baja variables/tensores a f32 en
+    el lugar (es el `.to(f32)` aplicado a la variable).
+  - **Cuantización**: `cuantizar(x)` → `Model{kind:"int8", n, scale,
+    zp, min, max, error_max, q}` (int8 simétrico por tensor) y
+    `desquantizar(empaquetado[, forma])` reconstruye el tensor. La
+    rejilla queda lista para empaquetar en archivo sin cambiar la
+    API; el formato binario de disco queda para una pasada aparte.
+  - **Medir**: `count_params(params)`, `resumen(params)` →
+    `Model{n_params, ceros, fraccion_ceros, min, max, media,
+    bytes_f64/f32/f16/int8}` y `tamano_bytes(params[, formato])`.
+  - Ejemplo: [`examples/optimizers.tlang`](../examples/optimizers.tlang)
+    (entrena con Adam + EMA, poda, baja a f32, cuantiza y guarda con
+    `save_params`).
+
 ## 1.5.2 — 2026-12-20
 
 - Robustez del backend CUDA: si el driver no exporta un símbolo que
