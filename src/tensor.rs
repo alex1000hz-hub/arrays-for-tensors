@@ -202,10 +202,24 @@ pub fn format_shape(shape: &[usize]) -> String {
 /// reservar memoria sin control.
 pub const MAX_TENSOR_ELEMENTS: usize = 10_000_000;
 
+/// Máximo de dimensiones de un tensor (mismo criterio que la
+/// profundidad máxima de lista, 100): evita formas absurdas como
+/// un tensor de 1000 dimensiones construido anidando literales.
+pub const MAX_TENSOR_DIMS: usize = 100;
+
 /// Valida que el producto de `shape` no desborde ni supere
-/// [`MAX_TENSOR_ELEMENTS`]. El mensaje empieza con `func` para que el
+/// [`MAX_TENSOR_ELEMENTS`], y que la cantidad de dimensiones no supere
+/// [`MAX_TENSOR_DIMS`]. El mensaje empieza con `func` para que el
 /// usuario sepa qué llamada falló.
 pub fn check_shape_limit(func: &str, shape: &[usize]) -> Result<(), String> {
+    if shape.len() > MAX_TENSOR_DIMS {
+        return Err(format!(
+            "{}: demasiadas dimensiones ({}; máximo {})",
+            func,
+            shape.len(),
+            MAX_TENSOR_DIMS
+        ));
+    }
     let mut total: usize = 1;
     for &dim in shape {
         // Una dimensión individual también se acota: `[0, enormes]` tiene

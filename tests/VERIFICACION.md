@@ -1950,6 +1950,42 @@ ejemplos permanentes quedaron en `examples/` y en
   LayerNorm afín loss ~0.0095 aprendiendo `Y = 3x + 2` con
   `linear_var` + normas).
 
+### Release 1.5.9: auditoría de estabilidad (2026-12-21)
+
+- Auditoría completa sin features nuevas:
+  - `clippy --all-targets -- -D warnings` y `fmt --check` limpios
+    en ambos modos al inicio y al cierre.
+  - Auditoría de panics en producción: 45 hits brutos, todos
+    seguros salvo 3 `expect` del decoder JPEG de `vision`
+    (invariante real: `tq`/`td`/`ta` se validan ≤3 al leer
+    DQT/SOF/SOS y se chequean las tablas antes del scan). Igual
+    pasaron a `ok_or_else` con mensaje claro.
+  - Hueco real encontrado y corregido: un tensor podía tener
+    cientos de dimensiones anidando literales (`x = [x]` ×105 daba
+    forma `[1,1,...]` con exit 0), porque la rama tensorial de
+    `eval_array` no chequeaba profundidad como sí hacía la de
+    listas. Nuevo `MAX_TENSOR_DIMS = 100` en `check_shape_limit`
+    (cubre literales, constructores, reshape y broadcast).
+  - `optimizers.guardia`: paciencia validada con `value_to_int`
+    (rango + finitud) en vez de `as i64` suelto.
+  - CLI: se tolera un BOM UTF-8 inicial al leer el archivo.
+- Sondas adversarias (fuera de suite, temporales, ya borradas):
+  41 casos de imágenes (fixtures JPEG reales mutados/truncados,
+  PNG con IHDR gigante, BMP/PPM/PGM hostiles) y 17 de archivos/
+  límites (`.tli` truncado/magic/escala, JSON de 500 niveles, CSV
+  con comilla abierta, recursión infinita, `for` de 5M, texto y
+  lista exponenciales, parseo profundo, UTF-8 inválido/BOM):
+  **0 panics, 0 cuelgues, 0 OOM**; todo error limpio o correcto.
+  Casos borde conocidos y correctos: BatchNorm con lote de 1 o
+  varianza 0 da ceros por `eps`; `var_run = 0` amplifica 1/√eps
+  (matemática estándar, no bug).
+- Tests nuevos: `tensor_con_muchas_dimensiones_falla_limpio`
+  (literal y constructor) y `archivo_con_bom_utf8_ejecuta`.
+  Suite completa: **478 pasados, 0 fallidos, 3 ignorados** en
+  ambos modos. El disco E: volvió a llenarse a mitad de la
+  auditoría (0 bytes por incremental debug de 3,6 GB): se borró
+  `target/debug/incremental` (3,9 GB liberados) y todo cerró verde.
+
 #### Asset `.exe` del Release 1.5.2 sin Inno Setup (2026-12-20)
 
 - Esta máquina no tiene Inno Setup ni NSIS, así que el instalador

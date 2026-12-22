@@ -205,3 +205,26 @@ fn run_subcomando_ok() {
     );
     assert_eq!(stdout_of(&output), "42\n");
 }
+
+#[test]
+fn archivo_con_bom_utf8_ejecuta() {
+    // Un BOM inicial (típico de editores de Windows) se tolera una
+    // sola vez; el resto del archivo sigue siendo UTF-8 estricto.
+    let path = unique_temp_path("bom");
+    let mut bytes = vec![0xEF, 0xBB, 0xBF];
+    bytes.extend_from_slice(b"write(\"hola\")\n<end>\n");
+    fs::write(&path, bytes).expect("escribir programa con BOM");
+    let result = Command::new(env!("CARGO_BIN_EXE_tensorlang"))
+        .arg(&path)
+        .stdin(Stdio::null())
+        .output();
+    let _ = fs::remove_file(&path);
+    let output = result.expect("ejecutar el binario tensorlang");
+    assert!(
+        output.status.success(),
+        "exit={:?}\nstderr: {:?}",
+        output.status,
+        stderr_of(&output)
+    );
+    assert_eq!(stdout_of(&output), "hola\n");
+}

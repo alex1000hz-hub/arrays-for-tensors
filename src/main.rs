@@ -80,7 +80,10 @@ Uso:\n\
 fn run_file(path: &str) -> Result<(), String> {
     let src = std::fs::read_to_string(path)
         .map_err(|e| format!("Error: no se pudo leer el archivo '{}': {}", path, e))?;
-    run_source_with_path(&src, Some(path))
+    // Tolerar un BOM UTF-8 inicial (muchos editores de Windows lo
+    // agregan): se quita una sola vez; el resto sigue siendo estricto.
+    let src = src.strip_prefix('\u{feff}').unwrap_or(&src);
+    run_source_with_path(src, Some(path))
 }
 
 fn run_source(src: &str) -> Result<(), String> {

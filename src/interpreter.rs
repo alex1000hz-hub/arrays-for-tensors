@@ -940,16 +940,7 @@ impl<'a> Interpreter<'a> {
                         args.len()
                     ));
                 }
-                let paciencia = match &args[1] {
-                    Value::Number(n) => *n,
-                    Value::Decimal(d) if d.fract() == 0.0 => *d as i64,
-                    other => {
-                        return Err(format!(
-                            "optimizers.guardia: la paciencia debe ser un entero, pero se obtuvo {}",
-                            other.type_name()
-                        ));
-                    }
-                };
+                let paciencia = value_to_int(&args[1], "optimizers.guardia: la paciencia")?;
                 if paciencia <= 0 {
                     return Err(format!(
                         "optimizers.guardia: la paciencia debe ser mayor que cero (se obtuvo {})",

@@ -333,6 +333,22 @@ fn anidamiento_excesivo_de_listas_falla_limpio() {
 }
 
 #[test]
+fn tensor_con_muchas_dimensiones_falla_limpio() {
+    // Literal anidado 105 veces: antes creaba un tensor de 105
+    // dimensiones sin límite (la rama de tensores de eval_array no
+    // pasaba por el límite de profundidad de lista).
+    let source = "let x = [[1]]\nfor i in 0..105 { x = [x] }\nwrite(x.shape)\n";
+    let output = run_source("tensor_dims", source);
+    assert_clean_error(&output, &["demasiadas dimensiones", "máximo 100"]);
+
+    // Constructor con forma de 101 dimensiones.
+    let dims = vec!["1"; 101].join(", ");
+    let source = format!("let x = zeros({})\nwrite(x.shape)\n", dims);
+    let output = run_source("tensor_dims_ctor", &source);
+    assert_clean_error(&output, &["demasiadas dimensiones", "máximo 100"]);
+}
+
+#[test]
 fn parseo_profundo_y_cadenas_largas_fallan_limpio() {
     let casos: Vec<(&str, String, Vec<&str>)> = vec![
         (

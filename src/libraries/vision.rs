@@ -1662,9 +1662,15 @@ fn jpeg_decode_scan(
                 let comp = &components[index];
                 (comp.h, comp.v, comp.tq, comp.td, comp.ta)
             };
-            let quant = quant_tables[tq].as_ref().expect("quant validada arriba");
-            let dc_table = dc_tables[td].as_ref().expect("dc validada arriba");
-            let ac_table = ac_tables[ta].as_ref().expect("ac validada arriba");
+            let quant = quant_tables[tq]
+                .as_ref()
+                .ok_or_else(|| format!("JPEG: falta la tabla de cuantización {}", tq))?;
+            let dc_table = dc_tables[td]
+                .as_ref()
+                .ok_or_else(|| format!("JPEG: falta la tabla Huffman DC {}", td))?;
+            let ac_table = ac_tables[ta]
+                .as_ref()
+                .ok_or_else(|| format!("JPEG: falta la tabla Huffman AC {}", ta))?;
             for by in 0..v {
                 for bx in 0..h {
                     let coeffs = jpeg_decode_block(
