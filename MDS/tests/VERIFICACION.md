@@ -1913,6 +1913,43 @@ ejemplos permanentes quedaron en `examples/` y en
 - Ejemplo: `examples/optimizadores.tlang` (400 pasos: adamw loss
   0.026, rmsprop 0.00023, sgd+momentum 0.00017 en el mismo problema).
 
+### Release 1.5.8: normas entrenables (2026-12-21)
+
+- `transformer.layernorm_var(x, gamma, beta[, eps])`: afín
+  diferenciable (`VarOp::LayernormAffine`, padres `[x, gamma,
+  beta]`; `dx` con `grad·gamma`, `dgamma = Σ grad·xhat`,
+  `dbeta = Σ grad`). Forward puro en `transformer::layernorm_affine`;
+  la `layernorm` vieja sin afín sigue igual (incluido kernel GPU).
+- `transformer.batchnorm_var(x, gamma, beta, media_run, var_run,
+  entrenamiento[, momentum, eps])`: por columna sobre el eje 0
+  (con `inner` para formas `[filas, cols, ...]`). Entrenamiento:
+  estadística del lote + backward completo
+  (`VarOp::BatchNormTrain`); las running se actualizan in-place
+  con `momentum·run + (1−momentum)·lote` (default `momentum=0.1`,
+  convención PyTorch). Evaluación: usa las running (`VarOp::
+  BatchNormEval` con padres extra `[media_run, var_run]`).
+  Forward puro en `transformer::batchnorm_forward` /
+  `batch_stats_columns` (CPU; sin kernel GPU en esta pasada).
+- `transformer.layernorm_params(d)` → `[gamma=1, beta=0]`;
+  `batchnorm_params(d)` → `[gamma=1, beta=0, media_run=0,
+  var_run=1]`. Los constructores se despachan siempre en el
+  intérprete (antes del filtro `starts_with("transformer.")` +
+  `any Var`, que los dejaba afuera porque su único arg es un
+  número — atrapado por los tests nuevos); en la librería queda
+  el error claro por si se llama el id directo.
+- Tests: `transformer_layernorm_var_gradientes`,
+  `transformer_batchnorm_train_eval_y_running` (media_run
+  `[1.8, 13.5]` tras un paso, convención verificada contra la
+  salida real) y `transformer_batchnorm_errores` (gamma/beta de
+  tamaño equivocado, momentum fuera de rango, x 1D). Suite
+  completa: **476 pasados, 0 fallidos, 3 ignorados** en ambos
+  modos; `fmt --check` y `clippy -D warnings` limpios en ambos
+  (1 lint `needless_range_loop` corregido recorriendo con
+  iteradores).
+- Ejemplo: `examples/normas.tlang` (BatchNorm loss ~3.8e-5 y
+  LayerNorm afín loss ~0.0095 aprendiendo `Y = 3x + 2` con
+  `linear_var` + normas).
+
 #### Asset `.exe` del Release 1.5.2 sin Inno Setup (2026-12-20)
 
 - Esta máquina no tiene Inno Setup ni NSIS, así que el instalador

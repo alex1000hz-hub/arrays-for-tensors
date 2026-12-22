@@ -261,6 +261,164 @@ pub fn layernorm_last_eps(x: &Tensor, eps: f64) -> Result<Tensor, String> {
     )
 }
 
+/// LayerNorm afín sobre el último eje:
+/// `gamma ⊙ LN(x) + beta`, con broadcast del último eje.
+/// `gamma`/`beta` deben ser 1D del tamaño del último eje.
+pub fn layernorm_affine(
+    x: &Tensor,
+    gamma: &Tensor,
+    beta: &Tensor,
+    eps: f64,
+) -> Result<Tensor, String> {
+    let normalized = layernorm_last_eps(x, eps)?;
+    let last = normalized.shape()[normalized.ndim() - 1];
+    if gamma.ndim() != 1 || gamma.shape()[0] != last {
+        return Err(format!(
+            "layernorm_var: gamma debe ser 1D de {} elementos, pero la forma es {}",
+            last,
+            format_shape(gamma.shape())
+        ));
+    }
+    if beta.ndim() != 1 || beta.shape()[0] != last {
+        return Err(format!(
+            "layernorm_var: beta debe ser 1D de {} elementos, pero la forma es {}",
+            last,
+            format_shape(beta.shape())
+        ));
+    }
+    let mut data = Vec::with_capacity(normalized.numel());
+    for (i, chunk) in normalized.data().chunks_exact(last).enumerate() {
+        let _ = i;
+        for (j, &v) in chunk.iter().enumerate() {
+            data.push(v * gamma.data()[j] + beta.data()[j]);
+        }
+    }
+    let mut shape = normalized.shape().to_vec();
+    // chunks_exact cubre todo el tensor (numel es múltiplo de last).
+    let _ = &mut shape;
+    Ok(make(data, normalized.shape().to_vec()).with_meta(
+        normalized.dtype(),
+        normalized.device(),
+        crate::tensor::next_tensor_id(),
+    ))
+}
+
+/// Estadística por columna de un tensor 2D+ (reduce el eje 0):
+/// devuelve (media, varianza poblacional) por columna del último eje.
+pub fn batch_stats_columns(x: &Tensor) -> Result<(Vec<f64>, Vec<f64>), String> {
+    if x.ndim() < 2 {
+        return Err(format!(
+            "batchnorm: se esperaba un tensor con al menos 2 dimensiones, pero la forma es {}",
+            format_shape(x.shape())
+        ));
+    }
+    let rows = x.shape()[0];
+    let cols = x.shape()[1];
+    if cols == 0 {
+        return Err(format!(
+            "batchnorm: el eje de columnas no puede ser vacío en la forma {}",
+            format_shape(x.shape())
+        ));
+    }
+    // Media/var por columna con strides reales (forma [filas, cols, ...]).
+    let inner: usize = x.shape()[2..].iter().product();
+    let mut mean = vec![0.0; cols];
+    let mut sums = vec![0.0; cols];
+    for r in 0..rows {
+        for (c, sum) in sums.iter_mut().enumerate() {
+            let base = (r * cols + c) * inner;
+            for k in 0..inner {
+                *sum += x.data()[base + k];
+            }
+        }
+    }
+    let denom = (rows * inner.max(1)) as f64;
+    for s in sums.iter_mut() {
+        *s /= denom;
+    }
+    mean = sums;
+    let mut var = vec![0.0; cols];
+    for r in 0..rows {
+        for (c, acc) in var.iter_mut().enumerate() {
+            let base = (r * cols + c) * inner;
+            for k in 0..inner {
+                let diff = x.data()[base + k] - mean[c];
+                *acc += diff * diff;
+            }
+        }
+    }
+    for v in var.iter_mut() {
+        *v /= denom;
+    }
+    Ok((mean, var))
+}
+
+/// BatchNorm (forward puro): normaliza por columna y aplica afín.
+/// En entrenamiento usa la estadística del lote; en evaluación, las
+/// estadísticas corridas dadas. `gamma`/`beta`/`media`/`var` son 1D
+/// del tamaño del eje de columnas (shape[1]).
+pub fn batchnorm_forward(
+    x: &Tensor,
+    gamma: &Tensor,
+    beta: &Tensor,
+    run_mean: &Tensor,
+    run_var: &Tensor,
+    training: bool,
+    eps: f64,
+) -> Result<Tensor, String> {
+    if !eps.is_finite() || eps <= 0.0 {
+        return Err(format!(
+            "batchnorm: eps debe ser un número positivo y finito, pero se recibió {}",
+            eps
+        ));
+    }
+    if x.ndim() < 2 {
+        return Err(format!(
+            "batchnorm: se esperaba un tensor con al menos 2 dimensiones, pero la forma es {}",
+            format_shape(x.shape())
+        ));
+    }
+    let cols = x.shape()[1];
+    for (name, tensor) in [
+        ("gamma", gamma),
+        ("beta", beta),
+        ("media_run", run_mean),
+        ("var_run", run_var),
+    ] {
+        if tensor.ndim() != 1 || tensor.shape()[0] != cols {
+            return Err(format!(
+                "batchnorm: {} debe ser 1D de {} elementos, pero la forma es {}",
+                name,
+                cols,
+                format_shape(tensor.shape())
+            ));
+        }
+    }
+    let (mean, var) = if training {
+        batch_stats_columns(x)?
+    } else {
+        (run_mean.data().to_vec(), run_var.data().to_vec())
+    };
+    let inner: usize = x.shape()[2..].iter().product();
+    let rows = x.shape()[0];
+    let mut data = Vec::with_capacity(x.numel());
+    for r in 0..rows {
+        for c in 0..cols {
+            let denom = (var[c] + eps).sqrt();
+            let base = (r * cols + c) * inner;
+            for k in 0..inner {
+                let xn = (x.data()[base + k] - mean[c]) / denom;
+                data.push(xn * gamma.data()[c] + beta.data()[c]);
+            }
+        }
+    }
+    Ok(make(data, x.shape().to_vec()).with_meta(
+        x.dtype(),
+        x.device(),
+        crate::tensor::next_tensor_id(),
+    ))
+}
+
 /// Máscara causal aditiva `[n, n]`: `0` en la diagonal y debajo,
 /// `-1e9` arriba (posiciones futuras). Se suma a los scores antes del
 /// softmax.

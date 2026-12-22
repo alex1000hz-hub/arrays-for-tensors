@@ -1492,6 +1492,219 @@ impl<'a> Interpreter<'a> {
                 }
                 self.value_softmax(&args[0])
             }
+            "transformer.layernorm_params" => {
+                if args.len() != 1 {
+                    return Err(
+                        "transformer.layernorm_params espera (d): [gamma=1, beta=0]".to_string()
+                    );
+                }
+                let d = match &args[0] {
+                    Value::Number(n) if *n > 0 => *n as usize,
+                    Value::Decimal(dec) if dec.fract() == 0.0 && *dec > 0.0 => *dec as usize,
+                    other => {
+                        return Err(format!(
+                            "transformer.layernorm_params: d debe ser un entero positivo, pero se obtuvo {}",
+                            other.type_name()
+                        ));
+                    }
+                };
+                check_shape_limit("transformer.layernorm_params", &[d])?;
+                Ok(Value::List(vec![
+                    self.make_var(Tensor::ones(vec![d]), VarOp::Leaf, Vec::new()),
+                    self.make_var(Tensor::zeros(vec![d]), VarOp::Leaf, Vec::new()),
+                ]))
+            }
+            "transformer.batchnorm_params" => {
+                if args.len() != 1 {
+                    return Err(
+                        "transformer.batchnorm_params espera (d): [gamma=1, beta=0, media_run=0, var_run=1]"
+                            .to_string(),
+                    );
+                }
+                let d = match &args[0] {
+                    Value::Number(n) if *n > 0 => *n as usize,
+                    Value::Decimal(dec) if dec.fract() == 0.0 && *dec > 0.0 => *dec as usize,
+                    other => {
+                        return Err(format!(
+                            "transformer.batchnorm_params: d debe ser un entero positivo, pero se obtuvo {}",
+                            other.type_name()
+                        ));
+                    }
+                };
+                check_shape_limit("transformer.batchnorm_params", &[d])?;
+                Ok(Value::List(vec![
+                    self.make_var(Tensor::ones(vec![d]), VarOp::Leaf, Vec::new()),
+                    self.make_var(Tensor::zeros(vec![d]), VarOp::Leaf, Vec::new()),
+                    self.make_var(Tensor::zeros(vec![d]), VarOp::Leaf, Vec::new()),
+                    self.make_var(Tensor::ones(vec![d]), VarOp::Leaf, Vec::new()),
+                ]))
+            }
+            "transformer.layernorm_var" => {
+                if args.len() < 3 || args.len() > 4 {
+                    return Err(
+                        "transformer.layernorm_var espera (x, gamma, beta[, eps])".to_string()
+                    );
+                }
+                let eps = if args.len() == 4 {
+                    match &args[3] {
+                        Value::Number(n) => *n as f64,
+                        Value::Decimal(d) => *d,
+                        other => {
+                            return Err(format!(
+                            "transformer.layernorm_var: eps debe ser un número, pero se obtuvo {}",
+                            other.type_name()
+                        ))
+                        }
+                    }
+                } else {
+                    crate::transformer::DEFAULT_LAYERNORM_EPS
+                };
+                if !eps.is_finite() || eps <= 0.0 {
+                    return Err(format!(
+                        "transformer.layernorm_var: eps debe ser positivo y finito (se obtuvo {})",
+                        eps
+                    ));
+                }
+                let x_data = operand_tensor(&args[0]).ok_or_else(|| {
+                    "transformer.layernorm_var: x debe ser tensor o var(...)".to_string()
+                })?;
+                let gamma_data = operand_tensor(&args[1]).ok_or_else(|| {
+                    "transformer.layernorm_var: gamma debe ser tensor o var(...)".to_string()
+                })?;
+                let beta_data = operand_tensor(&args[2]).ok_or_else(|| {
+                    "transformer.layernorm_var: beta debe ser tensor o var(...)".to_string()
+                })?;
+                let out =
+                    crate::transformer::layernorm_affine(&x_data, &gamma_data, &beta_data, eps)?;
+                Ok(self.make_var(
+                    out,
+                    VarOp::LayernormAffine(eps),
+                    vec![args[0].clone(), args[1].clone(), args[2].clone()],
+                ))
+            }
+            "transformer.batchnorm_var" => {
+                if args.len() < 6 || args.len() > 8 {
+                    return Err(
+                        "transformer.batchnorm_var espera (x, gamma, beta, media_run, var_run, entrenamiento[, momentum, eps])"
+                            .to_string(),
+                    );
+                }
+                let training = match &args[5] {
+                    Value::Bool(flag) => *flag,
+                    other => {
+                        return Err(format!(
+                            "transformer.batchnorm_var: entrenamiento debe ser bool, pero se obtuvo {}",
+                            other.type_name()
+                        ));
+                    }
+                };
+                let momentum = if args.len() >= 7 {
+                    match &args[6] {
+                        Value::Number(n) => *n as f64,
+                        Value::Decimal(d) => *d,
+                        other => {
+                            return Err(format!(
+                                "transformer.batchnorm_var: momentum debe ser un número, pero se obtuvo {}",
+                                other.type_name()
+                            ))
+                        }
+                    }
+                } else {
+                    0.1
+                };
+                if !momentum.is_finite() || !(0.0..1.0).contains(&momentum) {
+                    return Err(format!(
+                        "transformer.batchnorm_var: momentum debe cumplir 0 <= momentum < 1 (se obtuvo {})",
+                        momentum
+                    ));
+                }
+                let eps = if args.len() == 8 {
+                    match &args[7] {
+                        Value::Number(n) => *n as f64,
+                        Value::Decimal(d) => *d,
+                        other => {
+                            return Err(format!(
+                            "transformer.batchnorm_var: eps debe ser un número, pero se obtuvo {}",
+                            other.type_name()
+                        ))
+                        }
+                    }
+                } else {
+                    crate::transformer::DEFAULT_LAYERNORM_EPS
+                };
+                if !eps.is_finite() || eps <= 0.0 {
+                    return Err(format!(
+                        "transformer.batchnorm_var: eps debe ser positivo y finito (se obtuvo {})",
+                        eps
+                    ));
+                }
+                let x_data = operand_tensor(&args[0]).ok_or_else(|| {
+                    "transformer.batchnorm_var: x debe ser tensor o var(...)".to_string()
+                })?;
+                let gamma_data = operand_tensor(&args[1]).ok_or_else(|| {
+                    "transformer.batchnorm_var: gamma debe ser tensor o var(...)".to_string()
+                })?;
+                let beta_data = operand_tensor(&args[2]).ok_or_else(|| {
+                    "transformer.batchnorm_var: beta debe ser tensor o var(...)".to_string()
+                })?;
+                let mean_data = operand_tensor(&args[3]).ok_or_else(|| {
+                    "transformer.batchnorm_var: media_run debe ser tensor o var(...)".to_string()
+                })?;
+                let var_data = operand_tensor(&args[4]).ok_or_else(|| {
+                    "transformer.batchnorm_var: var_run debe ser tensor o var(...)".to_string()
+                })?;
+                let out = crate::transformer::batchnorm_forward(
+                    &x_data,
+                    &gamma_data,
+                    &beta_data,
+                    &mean_data,
+                    &var_data,
+                    training,
+                    eps,
+                )?;
+                if training {
+                    // Actualizar running stats in-place sobre los handles
+                    // (no diferencian: son buffers, no parámetros).
+                    let (batch_mean, batch_var) = crate::transformer::batch_stats_columns(&x_data)?;
+                    let update = |slot: &Value, new_vals: &[f64]| {
+                        if let Value::Var(handle) = slot {
+                            let mut borrowed = handle.borrow_mut();
+                            let old = borrowed.data.data().to_vec();
+                            let mut next = Vec::with_capacity(old.len());
+                            for (o, &nv) in old.iter().zip(new_vals.iter()) {
+                                next.push(momentum * o + (1.0 - momentum) * nv);
+                            }
+                            if let Ok(t) = Tensor::new(next, borrowed.data.shape().to_vec()) {
+                                borrowed.data = t.with_meta(
+                                    borrowed.data.dtype(),
+                                    borrowed.data.device(),
+                                    crate::tensor::next_tensor_id(),
+                                );
+                            }
+                        }
+                    };
+                    update(&args[3], &batch_mean);
+                    update(&args[4], &batch_var);
+                }
+                let (op, parents) = if training {
+                    (
+                        VarOp::BatchNormTrain(eps),
+                        vec![args[0].clone(), args[1].clone(), args[2].clone()],
+                    )
+                } else {
+                    (
+                        VarOp::BatchNormEval(eps),
+                        vec![
+                            args[0].clone(),
+                            args[1].clone(),
+                            args[2].clone(),
+                            Value::Tensor(mean_data.clone()),
+                            Value::Tensor(var_data.clone()),
+                        ],
+                    )
+                };
+                Ok(self.make_var(out, op, parents))
+            }
             "transformer.layernorm" => {
                 if args.is_empty() || args.len() > 2 {
                     return Err("transformer.layernorm espera (x[, eps])".to_string());
@@ -3615,6 +3828,9 @@ impl<'a> Interpreter<'a> {
                     let is_save = id == "optimizers.guardar_int8";
                     return save_params_int8(args, is_save);
                 }
+                if id == "transformer.layernorm_params" || id == "transformer.batchnorm_params" {
+                    return self.transformer_var_call(&id, args);
+                }
                 if id.starts_with("transformer.") && args.iter().any(|a| matches!(a, Value::Var(_)))
                 {
                     return self.transformer_var_call(&id, args);
@@ -4970,6 +5186,135 @@ fn backward_contributions(
                 }
             }
             Ok(vec![(0, Tensor::new(out, shape.to_vec())?)])
+        }
+        VarOp::LayernormAffine(eps) => {
+            // Padres: [x, gamma, beta]. y = gamma ⊙ LN(x) + beta.
+            // dx: igual que Layernorm pero con grad_out·gamma por fila.
+            // dgamma_j = Σ_filas grad·xhat_j ; dbeta_j = Σ_filas grad.
+            let x = parent_data(0);
+            let gamma = parent_data(1);
+            let beta = parent_data(2);
+            let _ = &beta;
+            let shape = x.shape();
+            let last = *shape.last().unwrap_or(&0);
+            if last == 0 {
+                return Ok(vec![(0, grad.clone())]);
+            }
+            let rows = x.numel() / last;
+            let xhat = crate::transformer::layernorm_last_eps(&x, *eps)?;
+            let mut dx = vec![0.0; x.numel()];
+            let mut dgamma = vec![0.0; last];
+            let mut dbeta = vec![0.0; last];
+            for row in 0..rows {
+                let start = row * last;
+                let xs = &x.data()[start..start + last];
+                let xhats = &xhat.data()[start..start + last];
+                let gs = &grad.data()[start..start + last];
+                let mean = xs.iter().sum::<f64>() / last as f64;
+                let var = xs.iter().map(|v| (v - mean) * (v - mean)).sum::<f64>() / last as f64;
+                let inv_std = 1.0 / (var + *eps).sqrt();
+                let dnorm: Vec<f64> = gs
+                    .iter()
+                    .zip(gamma.data().iter())
+                    .map(|(g, gam)| g * gam)
+                    .collect();
+                let sum_g: f64 = dnorm.iter().sum();
+                let sum_gy: f64 = dnorm.iter().zip(xhats.iter()).map(|(g, y)| g * y).sum();
+                for i in 0..last {
+                    dx[start + i] = inv_std / last as f64
+                        * (last as f64 * dnorm[i] - sum_g - xhats[i] * sum_gy);
+                    dgamma[i] += gs[i] * xhats[i];
+                    dbeta[i] += gs[i];
+                }
+            }
+            Ok(vec![
+                (0, Tensor::new(dx, shape.to_vec())?),
+                (1, Tensor::new(dgamma, gamma.shape().to_vec())?),
+                (2, Tensor::new(dbeta, beta.shape().to_vec())?),
+            ])
+        }
+        VarOp::BatchNormTrain(eps) => {
+            // Padres: [x, gamma, beta] (las running no diferencian).
+            // Por columna: xhat = (x - μ)/√(σ²+eps); dx = γ/(N·σ)·(N·g - Σg - xhat·Σ(g·xhat)).
+            let x = parent_data(0);
+            let gamma = parent_data(1);
+            let beta = parent_data(2);
+            let _ = &beta;
+            let shape = x.shape().to_vec();
+            let rows = shape[0];
+            let cols = shape[1];
+            let inner: usize = shape[2..].iter().product();
+            let n = (rows * inner.max(1)) as f64;
+            let (mean, var) = crate::transformer::batch_stats_columns(&x)?;
+            let mut dx = vec![0.0; x.numel()];
+            let mut dgamma = vec![0.0; cols];
+            let mut dbeta = vec![0.0; cols];
+            for c in 0..cols {
+                let inv_std = 1.0 / (var[c] + *eps).sqrt();
+                let mut sum_g = 0.0;
+                let mut sum_gy = 0.0;
+                for r in 0..rows {
+                    for k in 0..inner.max(1) {
+                        let idx = (r * cols + c) * inner.max(1) + k;
+                        let xhat = (x.data()[idx] - mean[c]) * inv_std;
+                        let g = grad.data()[idx];
+                        sum_g += g * gamma.data()[c];
+                        sum_gy += g * gamma.data()[c] * xhat;
+                        dgamma[c] += g * xhat;
+                        dbeta[c] += g;
+                    }
+                }
+                for r in 0..rows {
+                    for k in 0..inner.max(1) {
+                        let idx = (r * cols + c) * inner.max(1) + k;
+                        let xhat = (x.data()[idx] - mean[c]) * inv_std;
+                        let g = grad.data()[idx] * gamma.data()[c];
+                        dx[idx] = inv_std / n * (n * g - sum_g - xhat * sum_gy);
+                    }
+                }
+            }
+            Ok(vec![
+                (0, Tensor::new(dx, shape.clone())?),
+                (1, Tensor::new(dgamma, gamma.shape().to_vec())?),
+                (2, Tensor::new(dbeta, beta.shape().to_vec())?),
+            ])
+        }
+        VarOp::BatchNormEval(eps) => {
+            // Padres: [x, gamma, beta, media_run, var_run];
+            // y = gamma⊙(x - μ_run)/σ_run + beta.
+            // dx = grad·gamma/σ_run ; dgamma = Σ grad·xhat ; dbeta = Σ grad.
+            let x = parent_data(0);
+            let gamma = parent_data(1);
+            let beta = parent_data(2);
+            let _ = &beta;
+            let shape = x.shape().to_vec();
+            let cols = shape[1];
+            let inner: usize = shape[2..].iter().product();
+            let rows = shape[0];
+            let run_mean = parent_data(3);
+            let run_var = parent_data(4);
+            let eps = *eps;
+            let mut dx = vec![0.0; x.numel()];
+            let mut dgamma = vec![0.0; cols];
+            let mut dbeta = vec![0.0; cols];
+            for c in 0..cols {
+                let denom = (run_var.data()[c] + eps).sqrt();
+                for r in 0..rows {
+                    for k in 0..inner.max(1) {
+                        let idx = (r * cols + c) * inner.max(1) + k;
+                        let xhat = (x.data()[idx] - run_mean.data()[c]) / denom;
+                        let g = grad.data()[idx];
+                        dx[idx] = g * gamma.data()[c] / denom;
+                        dgamma[c] += g * xhat;
+                        dbeta[c] += g;
+                    }
+                }
+            }
+            Ok(vec![
+                (0, Tensor::new(dx, shape.clone())?),
+                (1, Tensor::new(dgamma, gamma.shape().to_vec())?),
+                (2, Tensor::new(dbeta, beta.shape().to_vec())?),
+            ])
         }
         VarOp::Index {
             selections,

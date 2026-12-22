@@ -30,6 +30,9 @@ pub enum VarOp {
     Log,
     Softmax(usize),
     Layernorm(f64),
+    LayernormAffine(f64),
+    BatchNormTrain(f64),
+    BatchNormEval(f64),
     Index {
         selections: Vec<Selection>,
         in_shape: Vec<usize>,

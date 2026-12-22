@@ -1,0 +1,65 @@
+// Normas entrenables: LayerNorm afín y BatchNorm con running stats.
+//
+//   transformer.layernorm_params(d)   -> [gamma=1, beta=0]
+//   transformer.batchnorm_params(d)   -> [gamma=1, beta=0, media_run=0, var_run=1]
+//   transformer.layernorm_var(x, gamma, beta[, eps])
+//   transformer.batchnorm_var(x, gamma, beta, media, var, entrenamiento[, momentum, eps])
+//
+// Las running stats se actualizan solas en entrenamiento; en
+// evaluación se usan tal cual quedaron. Objetivo: aprender
+// Y = 3*x + 2 con una capa intermedia normalizada.
+collect transformer
+
+let X = [[1.0], [2.0], [3.0], [4.0]]
+let Y = [[5.0], [8.0], [11.0], [14.0]]
+
+// --- Con BatchNorm [(x en [-2,2] -> 1 col) a 8 escondidas] --------
+let W1 = linear_var(1, 8)
+let b1 = var(zeros(8))
+let bp = transformer.batchnorm_params(8)
+let gamma_b = bp[0]
+let beta_b = bp[1]
+let media_run = bp[2]
+let var_run = bp[3]
+let W2 = linear_var(8, 1)
+let b2 = var(0.0)
+let params_bn = [W1, b1, gamma_b, beta_b, W2, b2]
+let opt_bn = adam(params_bn, 0.05)
+for step in 0..400 {
+    let hpre = X @ W1.T + b1
+    let hnorm = transformer.batchnorm_var(hpre, gamma_b, beta_b, media_run, var_run, true, 0.1)
+    let h = hnorm.relu()
+    let pred = h @ W2.T + b2
+    let loss = mse(pred, Y)
+    loss.backward()
+    opt_bn.step()
+    opt_bn.zero_grad()
+}
+write("batchnorm train loss:", mse((transformer.batchnorm_var(X @ W1.T + b1, gamma_b, beta_b, media_run, var_run, true, 0.1).relu() @ W2.T + b2), Y))
+write("media_run:", media_run)
+write("var_run:", var_run)
+
+// --- Con LayerNorm afín -------------------------------------------
+let W3 = linear_var(1, 8)
+let b3 = var(zeros(8))
+let lp = transformer.layernorm_params(8)
+let gamma_l = lp[0]
+let beta_l = lp[1]
+let W4 = linear_var(8, 1)
+let b4 = var(0.0)
+let params_ln = [W3, b3, gamma_l, beta_l, W4, b4]
+let opt_ln = adam(params_ln, 0.05)
+for step in 0..400 {
+    let hpre = X @ W3.T + b3
+    let hnorm = transformer.layernorm_var(hpre, gamma_l, beta_l)
+    let h = hnorm.relu()
+    let pred = h @ W4.T + b4
+    let loss = mse(pred, Y)
+    loss.backward()
+    opt_ln.step()
+    opt_ln.zero_grad()
+}
+write("layernorm train loss:", mse(transformer.layernorm_var(X @ W3.T + b3, gamma_l, beta_l).relu() @ W4.T + b4, Y))
+write("ok")
+
+<end>

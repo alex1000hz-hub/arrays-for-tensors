@@ -421,6 +421,106 @@ write(c)
 }
 
 #[test]
+fn transformer_layernorm_var_gradientes() {
+    let output = run_source(
+        "tr_ln_var",
+        r#"collect transformer
+let p = transformer.layernorm_params(2)
+let gamma = p[0]
+let beta = p[1]
+let x = var([[1.0, 3.0]])
+let y = transformer.layernorm_var(x, gamma, beta)
+write(y)
+let loss = mse(y, [[0.0, 0.0]])
+loss.backward()
+write(gamma.grad)
+write(beta.grad)
+write(x.grad)
+"#,
+    );
+    assert!(
+        output.status.success(),
+        "exit={:?}\nstdout: {:?}\nstderr: {:?}",
+        output.status,
+        stdout_of(&output),
+        stderr_of(&output)
+    );
+    let stdout = stdout_of(&output);
+    assert!(stdout.contains("-0.99999"), "y[0]: {:?}", stdout);
+    assert!(stdout.contains("0"), "forward ok: {:?}", stdout);
+    // dgamma ≈ [-1·xhat0 - 0, ...]: con gamma=1 inicial, gradiente
+    // de gamma es dy·xhat ≈ [0.99999, 1.99998]-ish; dbeta = dy ≈ y.
+    assert!(stdout.contains("0.9999"), "dgamma: {:?}", stdout);
+}
+
+#[test]
+fn transformer_batchnorm_train_eval_y_running() {
+    let output = run_source(
+        "tr_bn",
+        r#"collect transformer
+let p = transformer.batchnorm_params(2)
+let gamma = p[0]
+let beta = p[1]
+let media_run = p[2]
+let var_run = p[3]
+let x = var([[1.0, 10.0], [3.0, 20.0]])
+let ytr = transformer.batchnorm_var(x, gamma, beta, media_run, var_run, true, 0.1)
+write(ytr)
+write(media_run)
+write(var_run)
+let yev = transformer.batchnorm_var(x, gamma, beta, media_run, var_run, false, 0.1)
+write(yev)
+let loss = mse(ytr, [[0.0, 0.0], [0.0, 0.0]])
+loss.backward()
+write(gamma.grad)
+write(beta.grad)
+write("ok")
+"#,
+    );
+    assert!(
+        output.status.success(),
+        "exit={:?}\nstdout: {:?}\nstderr: {:?}",
+        output.status,
+        stdout_of(&output),
+        stderr_of(&output)
+    );
+    let stdout = stdout_of(&output);
+    assert!(stdout.contains("ok"), "batchnorm completo: {:?}", stdout);
+    // running media tras 1 paso: momentum·0 + (1−momentum)·lote
+    // = 0.9·[2, 15] = [1.8, 13.5] (convención PyTorch).
+    assert!(
+        stdout.contains("1.8") && stdout.contains("13.5"),
+        "media_run actualizada: {:?}",
+        stdout
+    );
+}
+
+#[test]
+fn transformer_batchnorm_errores() {
+    for (source, needle) in [
+        (
+            "collect transformer\nlet p = transformer.layernorm_params(3)\nlet y = transformer.layernorm_var([[1.0, 2.0]], p[0], p[1])\n",
+            "gamma debe ser 1D de 2 elementos",
+        ),
+        (
+            "collect transformer\nlet p = transformer.batchnorm_params(3)\nlet y = transformer.batchnorm_var([[1.0, 2.0]], p[0], p[1], p[2], p[3], true)\n",
+            "gamma debe ser 1D de 2 elementos",
+        ),
+        (
+            "collect transformer\nlet p = transformer.batchnorm_params(2)\nlet y = transformer.batchnorm_var([[1.0, 2.0]], p[0], p[1], p[2], p[3], true, 1.5)\n",
+            "momentum debe cumplir",
+        ),
+        (
+            "collect transformer\nlet y = transformer.batchnorm_var([1.0, 2.0], [1.0], [0.0], [0.0], [1.0], true)\n",
+            "al menos 2 dimensiones",
+        ),
+    ] {
+        let output = run_source("tr_bn_bad", source);
+        assert_error_contains(&output, needle);
+    }
+}
+
+#[test]
 fn transformer_dimensiones_enormes_fallan_con_error_claro() {
     for (call, expected) in [
         ("transformer.embedding(5000, 5000)", "demasiado grandes"),

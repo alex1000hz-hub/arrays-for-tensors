@@ -9,6 +9,10 @@ const FUNCTIONS: &[&str] = &[
     "linear",
     "softmax",
     "layernorm",
+    "layernorm_var",
+    "layernorm_params",
+    "batchnorm_var",
+    "batchnorm_params",
     "gelu",
     "sigmoid",
     "relu",
@@ -245,6 +249,41 @@ pub fn call(id: &str, args: &[Value]) -> Result<Value, String> {
                 &x, eps,
             )?))
         }
+        "layernorm_var" => {
+            check_arity(id, args, &[3, 4])?;
+            let x = tensor_arg(&args[0], "layernorm_var", "x")?;
+            let gamma = tensor_arg(&args[1], "layernorm_var", "gamma")?;
+            let beta = tensor_arg(&args[2], "layernorm_var", "beta")?;
+            let eps = if args.len() == 4 {
+                float_arg(&args[3], "layernorm_var", "eps")?
+            } else {
+                crate::transformer::DEFAULT_LAYERNORM_EPS
+            };
+            Ok(Value::Tensor(crate::transformer::layernorm_affine(
+                &x, &gamma, &beta, eps,
+            )?))
+        }
+        "batchnorm_var" => {
+            check_arity(id, args, &[6, 7, 8])?;
+            let x = tensor_arg(&args[0], "batchnorm_var", "x")?;
+            let gamma = tensor_arg(&args[1], "batchnorm_var", "gamma")?;
+            let beta = tensor_arg(&args[2], "batchnorm_var", "beta")?;
+            let mean = tensor_arg(&args[3], "batchnorm_var", "media_run")?;
+            let var = tensor_arg(&args[4], "batchnorm_var", "var_run")?;
+            let training = bool_arg(&args[5], "batchnorm_var", "entrenamiento")?;
+            let eps = if args.len() == 8 {
+                float_arg(&args[7], "batchnorm_var", "eps")?
+            } else {
+                crate::transformer::DEFAULT_LAYERNORM_EPS
+            };
+            Ok(Value::Tensor(crate::transformer::batchnorm_forward(
+                &x, &gamma, &beta, &mean, &var, training, eps,
+            )?))
+        }
+        "layernorm_params" | "batchnorm_params" => Err(format!(
+            "{} debe llamarse desde un programa TensorLang (crea variables var(...))",
+            id
+        )),
         "gelu" => {
             check_arity(id, args, &[1])?;
             let x = tensor_arg(&args[0], "gelu", "x")?;

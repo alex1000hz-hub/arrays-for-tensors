@@ -273,6 +273,10 @@ carga lo que se usa. Todas las funciones devuelven un tensor.
 | `transformer.softmax(x)` | tensor | Softmax por fila (en 2D, cada fila suma 1) |
 | `transformer.layernorm(x)` | tensor | Normalización por capas de `x` (con `eps` por defecto `1e-5`) |
 | `transformer.layernorm(x, eps)` | tensor | Igual, con `eps` positivo elegido por vos (validado) |
+| `transformer.layernorm_params(d)` | `[gamma, beta]` vars | Parámetros afines listos para el optimizador (`gamma=1`, `beta=0`) |
+| `transformer.layernorm_var(x, gamma, beta[, eps])` | tensor/var | `gamma ⊙ LN(x) + beta` diferenciable para los tres |
+| `transformer.batchnorm_params(d)` | `[gamma, beta, media_run, var_run]` vars | Parámetros + running stats de BatchNorm |
+| `transformer.batchnorm_var(x, gamma, beta, media_run, var_run, entrenamiento[, momentum, eps])` | tensor/var | BatchNorm por columna; en entrenamiento actualiza las running (`momentum·run + (1−momentum)·lote`, default 0.1) |
 | `transformer.gelu(x)` | tensor | Activación GELU |
 | `transformer.sigmoid(x)` | tensor | Activación sigmoide `1/(1+exp(-x))` (también `.sigmoid()` en tensores y **diferenciable** en variables) |
 | `transformer.relu(x)` | tensor | Activación ReLU |
