@@ -31,7 +31,7 @@
 use crate::tensor::{DType, Tensor};
 use crate::value::{Value, VarHandle};
 
-const MEMBERS: &str = "prune/podar, ema_crear/crear_ema, ema_update/actualizar_ema, ema_apply/aplicar_ema, ema_restore/restaurar_ema, dropout, guardia, actualizar, parar, restaurar_mejor, cuantizar, desquantizar, a_f32, count_params/contar_parametros, resumen, tamano_bytes/tamano";
+const MEMBERS: &str = "prune/podar, ema_crear/crear_ema, ema_update/actualizar_ema, ema_apply/aplicar_ema, ema_restore/restaurar_ema, dropout, guardia, actualizar, parar, restaurar_mejor, cuantizar, desquantizar, guardar_int8, cargar_int8, a_f32, count_params/contar_parametros, resumen, tamano_bytes/tamano";
 
 // ---------------------------------------------------------------------------
 // Bindings y resolución (proxy lazy)
@@ -58,6 +58,8 @@ pub fn resolve_member(path: &str, member: &str) -> Result<Value, String> {
         "restaurar_mejor" | "restore_best" => "optimizers.restaurar_mejor",
         "cuantizar" | "quantize" | "quantizar_int8" => "optimizers.cuantizar",
         "desquantizar" | "dequantize" | "descuantizar" => "optimizers.desquantizar",
+        "guardar_int8" | "save_int8" => "optimizers.guardar_int8",
+        "cargar_int8" | "load_int8" => "optimizers.cargar_int8",
         "a_f32" | "to_f32" => "optimizers.a_f32",
         "count_params" | "contar_parametros" | "num_params" => "optimizers.count_params",
         "resumen" | "summary" => "optimizers.resumen",
@@ -321,6 +323,10 @@ pub fn call(id: &str, args: &[Value]) -> Result<Value, String> {
             "optimizers.dropout debe llamarse desde un programa TensorLang (necesita el autograd)"
                 .to_string(),
         ),
+        "optimizers.guardar_int8" | "optimizers.cargar_int8" => Err(format!(
+            "{} debe llamarse desde un programa TensorLang (muta las variables, igual que save_params)",
+            id
+        )),
         _ => Err(format!(
             "Función de la librería 'optimizers' no encontrada: '{}'",
             id
@@ -437,6 +443,28 @@ fn a_f32_value(value: &Value) -> Result<Value, String> {
     }
 }
 
+/// Rejilla int8 simétrica de un tensor: (escala, códigos i8, error_max).
+fn quantize_tensor(tensor: &Tensor) -> Result<(f64, Vec<i8>, f64), String> {
+    let data = tensor.data();
+    if data.is_empty() {
+        return Err("tensor vacío".to_string());
+    }
+    if data.iter().any(|v| !v.is_finite()) {
+        return Err("tensor con valores no finitos".to_string());
+    }
+    let max_abs = data.iter().map(|v| v.abs()).fold(0.0f64, f64::max);
+    let scale = if max_abs > 0.0 { max_abs / 127.0 } else { 1.0 };
+    let mut codes: Vec<i8> = Vec::with_capacity(data.len());
+    let mut error_max = 0.0f64;
+    for &v in data {
+        let code = (v / scale).round().clamp(-127.0, 127.0) as i8;
+        let approx = code as f64 * scale;
+        error_max = error_max.max((v - approx).abs());
+        codes.push(code);
+    }
+    Ok((scale, codes, error_max))
+}
+
 fn cuantizar_value(value: &Value) -> Result<Value, String> {
     let tensor = match value {
         Value::Tensor(tensor) => tensor.clone(),
@@ -457,16 +485,9 @@ fn cuantizar_value(value: &Value) -> Result<Value, String> {
     }
     let min = data.iter().copied().fold(f64::INFINITY, f64::min);
     let max = data.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    let max_abs = data.iter().map(|v| v.abs()).fold(0.0f64, f64::max);
-    let scale = if max_abs > 0.0 { max_abs / 127.0 } else { 1.0 };
-    let mut q: Vec<Value> = Vec::with_capacity(data.len());
-    let mut error_max = 0.0f64;
-    for &v in data {
-        let code = (v / scale).round().clamp(-127.0, 127.0) as i64;
-        let approx = code as f64 * scale;
-        error_max = error_max.max((v - approx).abs());
-        q.push(Value::Number(code));
-    }
+    let (scale, codes, error_max) =
+        quantize_tensor(&tensor).map_err(|e| format!("optimizers.cuantizar: {}", e))?;
+    let q: Vec<Value> = codes.iter().map(|&c| Value::Number(c as i64)).collect();
     Ok(model(vec![
         ("kind", Value::Str("int8".to_string())),
         ("n", Value::Number(data.len() as i64)),
@@ -555,6 +576,181 @@ fn desquantizar_value(packed: &Value, shape_arg: Option<&Value>) -> Result<Value
 }
 
 // ---------------------------------------------------------------------------
+// Archivo int8 `.tli`: 1 byte por peso + escala por tensor
+// ---------------------------------------------------------------------------
+//
+// Formato (little-endian, sin dependencias):
+//   magic "TLINT8\0\1" (8 bytes)
+//   u32: cantidad de tensores
+//   por tensor:
+//     u64: numel
+//     u32: ndim
+//     ndim x u64: forma
+//     f64: escala
+//     i64: zp (0, simétrico)
+//     numel x i8: códigos
+//
+// Lo usan `guardar_int8`/`cargar_int8` del intérprete (mutan handles,
+// igual que `save_params`/`load_params`); acá queda solo la rejilla y
+// el parseo defensivo (cortes, formas imposibles y basura dan error).
+
+pub const INT8_MAGIC: &[u8; 8] = b"TLINT8\x00\x01";
+
+fn push_u32(out: &mut Vec<u8>, v: u32) {
+    out.extend_from_slice(&v.to_le_bytes());
+}
+fn push_u64(out: &mut Vec<u8>, v: u64) {
+    out.extend_from_slice(&v.to_le_bytes());
+}
+fn push_i64(out: &mut Vec<u8>, v: i64) {
+    out.extend_from_slice(&v.to_le_bytes());
+}
+fn push_f64(out: &mut Vec<u8>, v: f64) {
+    out.extend_from_slice(&v.to_le_bytes());
+}
+
+/// Serializa una lista de tensores ya cuantizados a `.tli`.
+pub fn encode_int8_file(tensors: &[Tensor]) -> Result<Vec<u8>, String> {
+    let mut out: Vec<u8> = Vec::new();
+    out.extend_from_slice(INT8_MAGIC);
+    push_u32(&mut out, tensors.len() as u32);
+    for tensor in tensors {
+        let (scale, codes, _) =
+            quantize_tensor(tensor).map_err(|e| format!("guardar_int8: {}", e))?;
+        push_u64(&mut out, tensor.numel() as u64);
+        push_u32(&mut out, tensor.ndim() as u32);
+        for &dim in tensor.shape() {
+            push_u64(&mut out, dim as u64);
+        }
+        push_f64(&mut out, scale);
+        push_i64(&mut out, 0);
+        out.extend(codes.iter().map(|&c| c as u8));
+    }
+    Ok(out)
+}
+
+struct Cursor<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> Cursor<'a> {
+    fn take(&mut self, n: usize) -> Result<&'a [u8], String> {
+        let end = self
+            .pos
+            .checked_add(n)
+            .ok_or_else(|| "archivo corrupto (desborde)".to_string())?;
+        if end > self.bytes.len() {
+            return Err(format!(
+                "archivo corrupto (faltan bytes: offset {}, se pidieron {})",
+                self.pos, n
+            ));
+        }
+        let slice = &self.bytes[self.pos..end];
+        self.pos = end;
+        Ok(slice)
+    }
+    fn u32(&mut self) -> Result<u32, String> {
+        let b = self.take(4)?;
+        Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    }
+    fn u64(&mut self) -> Result<u64, String> {
+        let b = self.take(8)?;
+        Ok(u64::from_le_bytes([
+            b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
+        ]))
+    }
+    fn i64(&mut self) -> Result<i64, String> {
+        let b = self.take(8)?;
+        Ok(i64::from_le_bytes([
+            b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
+        ]))
+    }
+    fn f64(&mut self) -> Result<f64, String> {
+        let b = self.take(8)?;
+        Ok(f64::from_le_bytes([
+            b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
+        ]))
+    }
+}
+
+/// Parsea un `.tli` ya leído a tensores reconstruidos (f64).
+pub fn decode_int8_file(bytes: &[u8]) -> Result<Vec<Tensor>, String> {
+    const MAX_TENSORS: u32 = 1_000_000;
+    const MAX_DIM: u64 = 10_000_000;
+    let mut cur = Cursor { bytes, pos: 0 };
+    let magic = cur.take(8).map_err(|e| format!("cargar_int8: {}", e))?;
+    if magic != INT8_MAGIC {
+        return Err(
+            "cargar_int8: no es un archivo .tli de TensorLang (magic inválido)".to_string(),
+        );
+    }
+    let count = cur.u32().map_err(|e| format!("cargar_int8: {}", e))?;
+    if count > MAX_TENSORS {
+        return Err(format!(
+            "cargar_int8: cantidad de tensores imposible ({})",
+            count
+        ));
+    }
+    let mut tensors: Vec<Tensor> = Vec::with_capacity(count as usize);
+    for _ in 0..count {
+        let numel = cur.u64().map_err(|e| format!("cargar_int8: {}", e))?;
+        let ndim = cur.u32().map_err(|e| format!("cargar_int8: {}", e))?;
+        if ndim > 16 {
+            return Err(format!(
+                "cargar_int8: tensor con demasiadas dimensiones ({})",
+                ndim
+            ));
+        }
+        let mut shape: Vec<usize> = Vec::with_capacity(ndim as usize);
+        let mut product: u128 = 1;
+        for _ in 0..ndim {
+            let dim = cur.u64().map_err(|e| format!("cargar_int8: {}", e))?;
+            if dim > MAX_DIM {
+                return Err(format!("cargar_int8: dimensión imposible ({})", dim));
+            }
+            product = product.saturating_mul(dim as u128);
+            shape.push(dim as usize);
+        }
+        if product != numel as u128 {
+            return Err(format!(
+                "cargar_int8: la forma {} no da {} valores",
+                crate::tensor::format_shape(&shape),
+                numel
+            ));
+        }
+        if numel as usize > crate::tensor::MAX_TENSOR_ELEMENTS {
+            return Err(format!(
+                "cargar_int8: tensor demasiado grande ({} elementos, máximo {})",
+                numel,
+                crate::tensor::MAX_TENSOR_ELEMENTS
+            ));
+        }
+        let scale = cur.f64().map_err(|e| format!("cargar_int8: {}", e))?;
+        if !scale.is_finite() || scale <= 0.0 {
+            return Err(format!("cargar_int8: escala inválida ({})", scale));
+        }
+        let zp = cur.i64().map_err(|e| format!("cargar_int8: {}", e))?;
+        let raw = cur
+            .take(numel as usize)
+            .map_err(|e| format!("cargar_int8: {}", e))?;
+        let data: Vec<f64> = raw
+            .iter()
+            .map(|&b| ((b as i8 as i64 - zp) as f64) * scale)
+            .collect();
+        let tensor = Tensor::new(data, shape).map_err(|e| format!("cargar_int8: {}", e))?;
+        tensors.push(tensor);
+    }
+    if cur.pos != bytes.len() {
+        return Err(format!(
+            "cargar_int8: sobran {} bytes al final del archivo",
+            bytes.len() - cur.pos
+        ));
+    }
+    Ok(tensors)
+}
+
+// ---------------------------------------------------------------------------
 // Tests unitarios
 // ---------------------------------------------------------------------------
 
@@ -608,6 +804,33 @@ mod tests {
             "optimizers.cuantizar"
         );
         assert!(resolve_member("optimizers", "noexiste").is_err());
+    }
+
+    #[test]
+    fn int8_archivo_roundtrip_y_corrupcion() {
+        let tensors = vec![
+            Tensor::new(vec![0.0, 1.27, -2.54, 0.635], vec![2, 2]).unwrap(),
+            Tensor::new(vec![3.0], vec![1]).unwrap(),
+        ];
+        let bytes = encode_int8_file(&tensors).unwrap();
+        // 8 magic + 4 count + por tensor (8 numel + 4 ndim + 8*ndim +
+        // 8 scale + 8 zp + numel): t1 = 8+4+16+8+8+4 = 48; t2 = 8+4+8+8+8+1 = 37
+        assert_eq!(bytes.len(), 8 + 4 + 48 + 37);
+        let back = decode_int8_file(&bytes).unwrap();
+        assert_eq!(back.len(), 2);
+        assert_eq!(back[0].shape(), &[2, 2]);
+        assert!(approx(back[0].data()[2], -2.54));
+        assert!(approx(back[1].data()[0], 3.0));
+
+        // Corrupciones: magic, truncado, escala y bytes de más.
+        let mut bad = bytes.clone();
+        bad[0] = b'X';
+        assert!(decode_int8_file(&bad).unwrap_err().contains("magic"));
+        assert!(decode_int8_file(&bytes[..bytes.len() - 1]).is_err());
+        assert!(decode_int8_file(&[]).is_err());
+        let mut extra = bytes.clone();
+        extra.push(0);
+        assert!(decode_int8_file(&extra).unwrap_err().contains("sobran"));
     }
 
     #[test]

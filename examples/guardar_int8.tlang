@@ -1,0 +1,39 @@
+// Archivo int8 `.tli`: el modelo pesa ~8x menos que el JSON de
+// save_params, con error de reconstrucción chico y medido.
+//
+// 1 byte por peso + escala por tensor. El roundtrip conserva forma
+// y valores dentro de `error_max` de la rejilla (acá: < 0.01).
+collect optimizers
+collect paths
+
+// Modelo chico entrenado: mismo problema que examples/guardia.tlang
+let X = [[1.0, 0.0], [0.5, 0.5], [0.0, 1.0], [0.2, 0.8]]
+let ys = [0, 0, 1, 1]
+let W = var(zeros(2, 2))
+let b = var(zeros(2))
+let opt = adam([W, b], 0.1)
+for step in 0..100 {
+    let loss = cross_entropy(X @ W + b, ys)
+    loss.backward()
+    opt.step()
+    opt.zero_grad()
+}
+write("loss entrenada:", cross_entropy(X @ W + b, ys))
+
+let ruta_json = relative.path(__here__) + "modelo_guardia.json"
+let ruta_int8 = relative.path(__here__) + "modelo_guardia.tli"
+save_params(ruta_json, [W, b])
+optimizers.guardar_int8(ruta_int8, [W, b])
+
+let mj = paths.metadata(ruta_json)
+let mi = paths.metadata(ruta_int8)
+write("JSON:", mj.tamano, "bytes | int8:", mi.tamano, "bytes | factor:", mj.tamano / mi.tamano, "x")
+
+// Recargar en variables nuevas y comparar.
+let W2 = var(zeros(2, 2))
+let b2 = var(zeros(2))
+optimizers.cargar_int8(ruta_int8, [W2, b2])
+write("loss recargada:", cross_entropy(X @ W2 + b2, ys))
+write("ok")
+
+<end>

@@ -3020,6 +3020,27 @@ impl<'a> Interpreter<'a> {
             return Ok(Value::Bool(true));
         }
 
+        // `guardar_int8` / `cargar_int8` como builtins cortos tras
+        // `collect optimizers` (mismo camino que por librería).
+        if name == "guardar_int8" || name == "cargar_int8" {
+            if args.len() != 2 {
+                return Err(format!("{} espera (ruta, [params])", name));
+            }
+            let path = match self.eval_expr(&args[0])? {
+                Value::Str(text) => text,
+                other => {
+                    return Err(format!(
+                        "{} espera la ruta como stringt, pero se obtuvo {}",
+                        name,
+                        other.type_name()
+                    ))
+                }
+            };
+            let params_value = self.eval_expr(&args[1])?;
+            let is_save = name == "guardar_int8";
+            return save_params_int8_values(&path, &params_value, is_save);
+        }
+
         // Forma corta tras `collect`: una variable con un NativeFn
         // (ej. `processor()` / `os()` de la librería computer).
         if let Some(Value::NativeFn(id)) = self.lookup(name) {
@@ -3467,6 +3488,10 @@ impl<'a> Interpreter<'a> {
                 if id == "optimizers.dropout" {
                     return self.dropout_call(args);
                 }
+                if id == "optimizers.guardar_int8" || id == "optimizers.cargar_int8" {
+                    let is_save = id == "optimizers.guardar_int8";
+                    return save_params_int8(args, is_save);
+                }
                 if id.starts_with("transformer.") && args.iter().any(|a| matches!(a, Value::Var(_)))
                 {
                     return self.transformer_var_call(&id, args);
@@ -3783,6 +3808,82 @@ fn collect_ids(value: &Value, what: &str) -> Result<Vec<usize>, String> {
             value.type_name()
         )),
     }
+}
+
+/// `optimizers.guardar_int8` / `cargar_int8` sobre valores ya
+/// evaluados: 1 byte por peso + escala por tensor (formato `.tli`).
+fn save_params_int8(args: &[Value], is_save: bool) -> Result<Value, String> {
+    let name = if is_save {
+        "guardar_int8"
+    } else {
+        "cargar_int8"
+    };
+    if args.len() != 2 {
+        return Err(format!("{} espera (ruta, [params])", name));
+    }
+    let path = match &args[0] {
+        Value::Str(text) => text.clone(),
+        other => {
+            return Err(format!(
+                "{} espera la ruta como stringt, pero se obtuvo {}",
+                name,
+                other.type_name()
+            ));
+        }
+    };
+    save_params_int8_values(&path, &args[1], is_save)
+}
+
+fn save_params_int8_values(
+    path: &str,
+    params_value: &Value,
+    is_save: bool,
+) -> Result<Value, String> {
+    let name = if is_save {
+        "guardar_int8"
+    } else {
+        "cargar_int8"
+    };
+    let mut handles: Vec<VarHandle> = Vec::new();
+    collect_var_handles(params_value, &mut handles);
+    if handles.is_empty() {
+        return Err(format!(
+            "{} espera una variable var(...) o una lista de variables",
+            name
+        ));
+    }
+    if is_save {
+        let tensors: Vec<Tensor> = handles.iter().map(|h| h.borrow().data.clone()).collect();
+        let bytes = crate::libraries::optimizers::encode_int8_file(&tensors)
+            .map_err(|e| format!("{}: {}", name, e))?;
+        std::fs::write(path, bytes)
+            .map_err(|e| format!("No se pudieron guardar los parámetros en '{}': {}", path, e))?;
+    } else {
+        let bytes = std::fs::read(path)
+            .map_err(|e| format!("No se pudieron leer los parámetros de '{}': {}", path, e))?;
+        let tensors = crate::libraries::optimizers::decode_int8_file(&bytes)
+            .map_err(|e| format!("{}: {}", name, e))?;
+        if tensors.len() != handles.len() {
+            return Err(format!(
+                "{}: el archivo tiene {} tensors pero se pasaron {} variables",
+                name,
+                tensors.len(),
+                handles.len()
+            ));
+        }
+        for (tensor, handle) in tensors.into_iter().zip(handles.iter()) {
+            if tensor.shape() != handle.borrow().data.shape() {
+                return Err(format!(
+                    "{}: forma {} no coincide con la variable {}",
+                    name,
+                    format_shape(tensor.shape()),
+                    format_shape(handle.borrow().data.shape())
+                ));
+            }
+            handle.borrow_mut().data = tensor;
+        }
+    }
+    Ok(Value::Bool(true))
 }
 
 fn collect_var_handles(value: &Value, out: &mut Vec<VarHandle>) {

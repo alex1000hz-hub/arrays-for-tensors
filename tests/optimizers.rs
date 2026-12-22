@@ -268,6 +268,64 @@ write("ok")
 }
 
 #[test]
+fn archivo_int8_roundtrip_y_errores() {
+    let dir = unique_dir("int8file");
+    let code = r#"collect optimizers
+collect paths
+let w = var([[0.0, 1.27], [-2.54, 0.635]])
+let b = var([3.0])
+let ruta = relative.path(__here__) + "modelo.tli"
+write(optimizers.guardar_int8(ruta, [w, b]))
+let meta = paths.metadata(ruta)
+write(meta.tamano > 0)
+let w2 = var(zeros(2, 2))
+let b2 = var(zeros(1))
+write(optimizers.cargar_int8(ruta, [w2, b2]))
+write(w2)
+write(b2)
+write("ok")
+"#;
+    let output = run_program(&dir, code);
+    let stdout = assert_success(&output);
+    assert!(stdout.contains("true"), "guardar/cargar: {:?}", stdout);
+    assert!(
+        stdout.contains("-2.54") && stdout.contains("1.28"),
+        "valor reconstruido: {:?}",
+        stdout
+    );
+    let _ = fs::remove_dir_all(&dir);
+
+    // Cantidad equivocada de variables.
+    let dir2 = unique_dir("int8file_err");
+    let code2 = r#"collect optimizers
+collect paths
+let w = var([[1.0, 2.0], [3.0, 4.0]])
+let ruta = relative.path(__here__) + "m.tli"
+optimizers.guardar_int8(ruta, [w])
+let w2 = var([[0.0, 0.0], [0.0, 0.0]])
+let b2 = var([0.0])
+optimizers.cargar_int8(ruta, [w2, b2])
+"#;
+    let output2 = run_program(&dir2, code2);
+    assert_error_contains(&output2, "el archivo tiene 1 tensors");
+    let _ = fs::remove_dir_all(&dir2);
+
+    // Forma equivocada.
+    let dir3 = unique_dir("int8file_shape");
+    let code3 = r#"collect optimizers
+collect paths
+let w = var([[1.0, 2.0], [3.0, 4.0]])
+let ruta = relative.path(__here__) + "s.tli"
+optimizers.guardar_int8(ruta, [w])
+let w2 = var([0.0, 0.0, 0.0, 0.0])
+optimizers.cargar_int8(ruta, [w2])
+"#;
+    let output3 = run_program(&dir3, code3);
+    assert_error_contains(&output3, "forma [2, 2] no coincide");
+    let _ = fs::remove_dir_all(&dir3);
+}
+
+#[test]
 fn ejemplo_entrena_y_pesa_menos() {
     let dir = unique_dir("ejemplo");
     let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/optimizers.tlang");

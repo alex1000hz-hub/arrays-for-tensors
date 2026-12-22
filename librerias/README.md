@@ -909,6 +909,7 @@ promedio móvil, la poda y la cuantización int8.
 | Pesos que ocupan menos | `prune(params, umbral)` (poda por umbral), `a_f32(params)` (baja a precisión simple), `cuantizar(x)` → `Model{kind, n, scale, zp, min, max, error_max, q}`, `desquantizar(empaquetado[, forma])` |
 | Anti-overfitting | `dropout(x, p)` (inverted dropout diferenciable), `guardia(params, paciencia)`, `actualizar(estado, val_loss)`, `parar(estado)`, `restaurar_mejor(estado)` |
 | Medir antes de tocar | `count_params(params)`, `resumen(params)` → `n_params`, `ceros`, `min/max/media`, `bytes_f64/f32/f16/int8`, `tamano_bytes(params[, formato])` |
+| Archivo que pesa menos | `guardar_int8(ruta, params)`, `cargar_int8(ruta, params)` (formato `.tli`: 1 byte por peso + escala por tensor) |
 
 La poda pone a cero los pesos con `|w| <= umbral` (muta las
 variables; sobre un tensor suelto devuelve una copia podada). El
@@ -934,6 +935,14 @@ Por defecto también entrena mejor sin tocar nada: `adam(params, lr)`
 trae `weight_decay = 0.01`, `cross_entropy(...)` trae suavizado 0.05
 y `constructors.training` trae warmup del 5% de steps con scheduler
 cosine. Todo se apaga pasando el valor viejo explícito (`0.0`).
+
+Archivo int8 (`.tli`): `guardar_int8(ruta, params)` escribe 1 byte
+por peso más la escala por tensor, y `cargar_int8(ruta, params)`
+reconstruye las variables (misma cantidad y formas, o error claro).
+El JSON de `save_params` sigue siendo el formato exacto; el `.tli`
+es el que pesa ~8x menos, con error acotado por la rejilla
+(`cuantizar(...).error_max`). Ejemplo:
+[`examples/guardar_int8.tlang`](../examples/guardar_int8.tlang).
 
 Ejemplo completo y ejecutable:
 [`examples/optimizers.tlang`](../examples/optimizers.tlang).

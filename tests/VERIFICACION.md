@@ -1828,6 +1828,35 @@ ejemplos permanentes quedaron en `examples/` y en
   gana a PyTorch en velocidad/ecosistema; el punto es entrenar
   bien por defecto en modelos chicos CPU.
 
+### Release 1.5.5: archivo int8 `.tli` (2026-12-21)
+
+- `optimizers.guardar_int8(ruta, params)` / `cargar_int8(ruta,
+  params)` (+ formas cortas `guardar_int8(...)`/`cargar_int8(...)`
+  tras `collect optimizers`, despachadas en el intérprete igual que
+  `save_params`/`load_params` porque mutan handles). Formato
+  little-endian propio: magic `TLINT8\0\1`, conteo u32, por tensor
+  numel u64, ndim u32, forma u64×ndim, escala f64, zp i64, códigos
+  i8. `encode_int8_file`/`decode_int8_file` viven en
+  `src/libraries/optimizers.rs` con la rejilla extraída a
+  `quantize_tensor` (la comparte `cuantizar` en memoria).
+- Parseo defensivo: magic inválido, archivo cortado, escala no
+  positiva/no finita, `ndim > 16`, dimensión > 10M, producto ≠
+  numel, tensor > `MAX_TENSOR_ELEMENTS` y bytes sobrantes dan
+  error claro. Al cargar: misma cantidad de variables y mismas
+  formas o error (igual que `load_params`).
+- Tests: unitario `int8_archivo_roundtrip_y_corrupcion` (tamaño
+  exacto 97 B para [[2,2],[1]], roundtrip, magic/corte/vacío/
+  sobrantes) e integración `archivo_int8_roundtrip_y_errores`
+  (ruta real vía `paths.metadata().tamano`, reconstrucción a
+  1.28/−2.54, cantidad y forma equivocadas). Suite completa:
+  **469 pasados, 0 fallidos, 3 ignorados** en ambos modos;
+  `fmt --check` y `clippy -D warnings` limpios en ambos. Nota:
+  `block_causal_entrena` es flaky preexistente (inicialización sin
+  semilla; pasó solo en la corrida siguiente) — no es de esta ronda.
+- Ejemplo: `examples/guardar_int8.tlang` (entrena, guarda JSON e
+  int8, compara tamaños con `paths.metadata().tamano` y recarga:
+  JSON 139 B vs int8 98 B en 6 pesos; loss 0.17563 → 0.17567).
+
 #### Asset `.exe` del Release 1.5.2 sin Inno Setup (2026-12-20)
 
 - Esta máquina no tiene Inno Setup ni NSIS, así que el instalador
