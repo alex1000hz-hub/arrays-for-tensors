@@ -34,8 +34,9 @@ pub enum VarOp {
         selections: Vec<Selection>,
         in_shape: Vec<usize>,
     },
-    CrossEntropy(Vec<usize>),
+    CrossEntropy(Vec<usize>, f64),
     BinaryCrossEntropy(crate::tensor::Tensor),
+    Dropout(crate::tensor::Tensor),
     Embed(Vec<usize>),
 }
 

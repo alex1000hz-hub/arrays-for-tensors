@@ -140,6 +140,18 @@ struct EmaState {
     paso: i64,
 }
 
+/// Guardia anti-overfitting de `optimizers`: vigila la pérdida de
+/// validación, guarda el mejor snapshot de pesos y dice cuándo parar.
+struct GuardiaState {
+    params: Vec<VarHandle>,
+    paciencia: i64,
+    mejor_val: f64,
+    mejor_snapshot: Vec<Tensor>,
+    sin_mejora: i64,
+    paso: i64,
+    parar: bool,
+}
+
 const MAX_CALL_DEPTH: usize = 25;
 const MAX_LOOP_STEPS: usize = 1000000;
 const MAX_STRING_CHARS: usize = 1_000_000;
@@ -152,6 +164,7 @@ struct Interpreter<'a> {
     loaded: HashSet<String>,
     optimizers: Vec<AdamState>,
     ema_states: Vec<EmaState>,
+    guardias: Vec<GuardiaState>,
     loaders: Vec<LoaderState>,
     call_depth: usize,
     steps: usize,
@@ -165,6 +178,7 @@ impl<'a> Interpreter<'a> {
             loaded: HashSet::new(),
             optimizers: Vec::new(),
             ema_states: Vec::new(),
+            guardias: Vec::new(),
             loaders: Vec::new(),
             call_depth: 0,
             steps: 0,
@@ -766,6 +780,251 @@ impl<'a> Interpreter<'a> {
                     param.borrow_mut().data = saved.clone();
                 }
                 Ok(snapshot(index, state.factor, state.paso))
+            }
+            _ => Err(format!(
+                "Función de la librería 'optimizers' no encontrada: '{}'",
+                id
+            )),
+        }
+    }
+
+    /// `optimizers.dropout(x, p)`: inverted dropout diferenciable.
+    /// Con `p = 0` es identidad. La máscara aleatoria sale del mismo
+    /// generador xorshift de `rand` (sin semilla fija, como el resto).
+    fn dropout_call(&mut self, args: &[Value]) -> Result<Value, String> {
+        if args.len() != 2 {
+            return Err(format!(
+                "'optimizers.dropout' espera 2 argumento(s) (x, p), pero recibió {}",
+                args.len()
+            ));
+        }
+        let p = match &args[1] {
+            Value::Number(n) => *n as f64,
+            Value::Decimal(d) => *d,
+            other => {
+                return Err(format!(
+                    "optimizers.dropout: p debe ser un número, pero se obtuvo {}",
+                    other.type_name()
+                ));
+            }
+        };
+        if !(0.0..1.0).contains(&p) {
+            return Err(format!(
+                "optimizers.dropout: p debe cumplir 0 <= p < 1 (se obtuvo {})",
+                p
+            ));
+        }
+        let data = operand_tensor(&args[0]).ok_or_else(|| {
+            "optimizers.dropout espera un tensor o una variable var(...)".to_string()
+        })?;
+        if p == 0.0 {
+            return match &args[0] {
+                Value::Var(_) => Ok(args[0].clone()),
+                _ => Ok(Value::Tensor(data.clone())),
+            };
+        }
+        let keep_scale = 1.0 / (1.0 - p);
+        let random = Tensor::rand(data.shape().to_vec());
+        let mut mask_data = Vec::with_capacity(data.numel());
+        for &u in random.data() {
+            mask_data.push(if u < 1.0 - p { keep_scale } else { 0.0 });
+        }
+        let mask = Tensor::new(mask_data, data.shape().to_vec())
+            .map_err(|e| format!("optimizers.dropout: {}", e))?;
+        match &args[0] {
+            Value::Var(_) => Ok(self.make_var(
+                data.elementwise(&mask, ElemOp::Mul)
+                    .map_err(|e| format!("optimizers.dropout: {}", e))?,
+                VarOp::Dropout(mask.clone()),
+                vec![args[0].clone()],
+            )),
+            _ => Ok(Value::Tensor(
+                data.elementwise(&mask, ElemOp::Mul)
+                    .map_err(|e| format!("optimizers.dropout: {}", e))?,
+            )),
+        }
+    }
+
+    /// Guardia anti-overfitting de `optimizers`.
+    ///
+    /// - `guardia(params, paciencia)` crea el estado (snapshot inicial).
+    /// - `actualizar(estado, val_loss)` registra la validación del
+    ///   paso: guarda snapshot si mejora, suma sin-mejora si no, y
+    ///   marca `parar` al agotar la paciencia.
+    /// - `parar(estado)` → bool.
+    /// - `restaurar_mejor(estado)` copia el mejor snapshot a los pesos.
+    fn guardia_call(&mut self, id: &str, args: &[Value]) -> Result<Value, String> {
+        fn snapshot(index: usize, state: &GuardiaState) -> Value {
+            Value::Model(vec![
+                ("kind".to_string(), Value::Str("guardia".to_string())),
+                ("id".to_string(), Value::Number(index as i64)),
+                ("paciencia".to_string(), Value::Number(state.paciencia)),
+                ("mejor_val".to_string(), Value::Decimal(state.mejor_val)),
+                ("sin_mejora".to_string(), Value::Number(state.sin_mejora)),
+                ("paso".to_string(), Value::Number(state.paso)),
+                ("parar".to_string(), Value::Bool(state.parar)),
+            ])
+        }
+        fn state_index(value: &Value, what: &str) -> Result<usize, String> {
+            let fields = match value {
+                Value::Model(fields) => fields,
+                other => {
+                    return Err(format!(
+                        "{} espera el estado devuelto por guardia, pero se obtuvo {}",
+                        what,
+                        other.type_name()
+                    ));
+                }
+            };
+            match fields.iter().find(|(k, _)| k == "id") {
+                Some((_, Value::Number(n))) if *n >= 0 => Ok(*n as usize),
+                _ => Err(format!("{}: estado de guardia inválido (sin id)", what)),
+            }
+        }
+        match id {
+            "optimizers.guardia" => {
+                if args.len() != 2 {
+                    return Err(format!(
+                        "'{}' espera 2 argumento(s) ([params], paciencia), pero recibió {}",
+                        id,
+                        args.len()
+                    ));
+                }
+                let paciencia = match &args[1] {
+                    Value::Number(n) => *n,
+                    Value::Decimal(d) if d.fract() == 0.0 => *d as i64,
+                    other => {
+                        return Err(format!(
+                            "optimizers.guardia: la paciencia debe ser un entero, pero se obtuvo {}",
+                            other.type_name()
+                        ));
+                    }
+                };
+                if paciencia <= 0 {
+                    return Err(format!(
+                        "optimizers.guardia: la paciencia debe ser mayor que cero (se obtuvo {})",
+                        paciencia
+                    ));
+                }
+                let mut handles: Vec<VarHandle> = Vec::new();
+                collect_unique_var_handles(&args[0], &mut handles);
+                if handles.is_empty() {
+                    return Err(
+                        "optimizers.guardia espera variables var(...) o una lista de variables"
+                            .to_string(),
+                    );
+                }
+                let snapshot_init: Vec<Tensor> =
+                    handles.iter().map(|h| h.borrow().data.clone()).collect();
+                self.guardias.push(GuardiaState {
+                    params: handles,
+                    paciencia,
+                    mejor_val: f64::INFINITY,
+                    mejor_snapshot: snapshot_init,
+                    sin_mejora: 0,
+                    paso: 0,
+                    parar: false,
+                });
+                let index = self.guardias.len() - 1;
+                Ok(snapshot(index, &self.guardias[index]))
+            }
+            "optimizers.actualizar" => {
+                if args.len() != 2 {
+                    return Err(format!(
+                        "'{}' espera 2 argumento(s) (estado, val_loss), pero recibió {}",
+                        id,
+                        args.len()
+                    ));
+                }
+                let val = match &args[1] {
+                    Value::Number(n) => *n as f64,
+                    Value::Decimal(d) => *d,
+                    Value::Var(handle) => {
+                        let borrowed = handle.borrow();
+                        borrowed.data.data().first().copied().unwrap_or(f64::NAN)
+                    }
+                    Value::Tensor(tensor) => {
+                        // Un literal como [3.0] o vals[i] es tensor 1D.
+                        if tensor.numel() == 1 {
+                            tensor.data()[0]
+                        } else {
+                            return Err(format!(
+                                "optimizers.actualizar: val_loss tensor debe tener 1 valor (tiene {})",
+                                tensor.numel()
+                            ));
+                        }
+                    }
+                    other => {
+                        return Err(format!(
+                            "optimizers.actualizar: val_loss debe ser un número, pero se obtuvo {}",
+                            other.type_name()
+                        ));
+                    }
+                };
+                if !val.is_finite() {
+                    return Err("optimizers.actualizar: val_loss debe ser finito".to_string());
+                }
+                let index = state_index(&args[0], id)?;
+                if index >= self.guardias.len() {
+                    return Err(
+                        "optimizers.actualizar: estado de guardia inválido (id fuera de rango)"
+                            .to_string(),
+                    );
+                }
+                let state = &mut self.guardias[index];
+                state.paso += 1;
+                if val < state.mejor_val {
+                    state.mejor_val = val;
+                    state.sin_mejora = 0;
+                    state.mejor_snapshot = state
+                        .params
+                        .iter()
+                        .map(|h| h.borrow().data.clone())
+                        .collect();
+                    state.parar = false;
+                } else {
+                    state.sin_mejora += 1;
+                    state.parar = state.sin_mejora >= state.paciencia;
+                }
+                Ok(snapshot(index, &self.guardias[index]))
+            }
+            "optimizers.parar" => {
+                if args.len() != 1 {
+                    return Err(format!(
+                        "'{}' espera 1 argumento(s) (estado), pero recibió {}",
+                        id,
+                        args.len()
+                    ));
+                }
+                let index = state_index(&args[0], id)?;
+                if index >= self.guardias.len() {
+                    return Err(
+                        "optimizers.parar: estado de guardia inválido (id fuera de rango)"
+                            .to_string(),
+                    );
+                }
+                Ok(Value::Bool(self.guardias[index].parar))
+            }
+            "optimizers.restaurar_mejor" => {
+                if args.len() != 1 {
+                    return Err(format!(
+                        "'{}' espera 1 argumento(s) (estado), pero recibió {}",
+                        id,
+                        args.len()
+                    ));
+                }
+                let index = state_index(&args[0], id)?;
+                if index >= self.guardias.len() {
+                    return Err(
+                        "optimizers.restaurar_mejor: estado de guardia inválido (id fuera de rango)"
+                            .to_string(),
+                    );
+                }
+                let state = &self.guardias[index];
+                for (param, saved) in state.params.iter().zip(state.mejor_snapshot.iter()) {
+                    param.borrow_mut().data = saved.clone();
+                }
+                Ok(snapshot(index, state))
             }
             _ => Err(format!(
                 "Función de la librería 'optimizers' no encontrada: '{}'",
@@ -2272,8 +2531,8 @@ impl<'a> Interpreter<'a> {
         }
 
         if name == "cross_entropy" {
-            if args.len() != 2 {
-                return Err("cross_entropy espera (logits, targets)".to_string());
+            if args.len() != 2 && args.len() != 3 {
+                return Err("cross_entropy espera (logits, targets[, suavizado])".to_string());
             }
             let logits = self.eval_expr(&args[0])?;
             let targets_value = self.eval_expr(&args[1])?;
@@ -2323,18 +2582,53 @@ impl<'a> Interpreter<'a> {
                     targets.len()
                 ));
             }
+            // Suavizado de etiquetas (label smoothing): por defecto 0.05
+            // (evita perseguir confianza 1.0 y el overfitting que trae);
+            // con 0.0 explícito es la entropía cruzada clásica.
+            let smoothing = if args.len() == 3 {
+                match self.eval_expr(&args[2])? {
+                    Value::Number(number) => number as f64,
+                    Value::Decimal(dec) => dec,
+                    other => {
+                        return Err(format!(
+                            "cross_entropy: el suavizado debe ser un número, pero se obtuvo {}",
+                            other.type_name()
+                        ));
+                    }
+                }
+            } else {
+                0.05
+            };
+            if !(0.0..1.0).contains(&smoothing) {
+                return Err(format!(
+                    "cross_entropy: el suavizado debe cumplir 0 <= s < 1 (se obtuvo {})",
+                    smoothing
+                ));
+            }
+            let nll_smooth = |target_y: f64, uniform_y: f64| {
+                (1.0 - smoothing) * target_y + smoothing * uniform_y
+            };
             let mut total = 0.0;
             for (row, target) in targets.iter().enumerate() {
                 let slice = &logits_data.data()[row * cols..(row + 1) * cols];
                 let max = slice.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
                 let log_sum_exp = max + slice.iter().map(|v| (v - max).exp()).sum::<f64>().ln();
-                total += log_sum_exp - slice[*target];
+                let row_loss: f64 = slice
+                    .iter()
+                    .enumerate()
+                    .map(|(c, &logit)| {
+                        let y = if c == *target { 1.0 } else { 0.0 };
+                        let u = 1.0 / cols as f64;
+                        nll_smooth(y, u) * (log_sum_exp - logit)
+                    })
+                    .sum();
+                total += row_loss;
             }
             let loss = total / rows as f64;
             return match &logits {
                 Value::Var(_) => Ok(self.make_var(
                     Tensor::scalar(loss),
-                    VarOp::CrossEntropy(targets),
+                    VarOp::CrossEntropy(targets, smoothing),
                     vec![logits.clone()],
                 )),
                 _ => Ok(Value::Decimal(loss)),
@@ -2620,7 +2914,9 @@ impl<'a> Interpreter<'a> {
                     }
                 }
             } else {
-                0.0
+                // Default bueno: decay chico siempre, salvo que el
+                // usuario pase 0.0 explícito para apagarlo.
+                0.01
             };
             if weight_decay < 0.0 {
                 return Err("adam: el weight decay no puede ser negativo".to_string());
@@ -3158,6 +3454,18 @@ impl<'a> Interpreter<'a> {
                 }
                 if id.starts_with("optimizers.ema_") {
                     return self.ema_call(&id, args);
+                }
+                if matches!(
+                    id.as_str(),
+                    "optimizers.guardia"
+                        | "optimizers.actualizar"
+                        | "optimizers.parar"
+                        | "optimizers.restaurar_mejor"
+                ) {
+                    return self.guardia_call(&id, args);
+                }
+                if id == "optimizers.dropout" {
+                    return self.dropout_call(args);
                 }
                 if id.starts_with("transformer.") && args.iter().any(|a| matches!(a, Value::Var(_)))
                 {
@@ -4491,13 +4799,18 @@ fn backward_contributions(
             }
             Ok(vec![(0, Tensor::new(grad_table, table.shape().to_vec())?)])
         }
-        VarOp::CrossEntropy(targets) => {
+        VarOp::CrossEntropy(targets, smoothing) => {
             let logits = parent_data(0);
             let probs = softmax_axis_tensor(&logits, 1);
             let (rows, cols) = (logits.shape()[0], logits.shape()[1]);
             let mut grad_logits = probs.data().to_vec();
             for (row, target) in targets.iter().enumerate() {
-                grad_logits[row * cols + *target] -= 1.0;
+                for c in 0..cols {
+                    let y = if c == *target { 1.0 } else { 0.0 };
+                    let u = 1.0 / cols as f64;
+                    let smooth_y = (1.0 - *smoothing) * y + *smoothing * u;
+                    grad_logits[row * cols + c] -= smooth_y;
+                }
             }
             for value in grad_logits.iter_mut() {
                 *value /= rows as f64;
@@ -4528,6 +4841,11 @@ fn backward_contributions(
                 0,
                 Tensor::new(grad_logits, logits.shape().to_vec())?,
             )])
+        }
+        VarOp::Dropout(mask) => {
+            // El gradiente pasa por la misma máscara del forward.
+            let scaled = grad.elementwise(mask, ElemOp::Mul)?;
+            Ok(vec![(0, scaled)])
         }
     }
 }

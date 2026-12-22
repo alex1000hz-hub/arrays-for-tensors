@@ -116,7 +116,7 @@ write(constructors.describe(constructors.chat()))
     assert_eq!(lines.len(), 6, "stdout: {:?}", stdout);
     assert_eq!(
         lines[0],
-        "training(steps=1000, epochs=none, batch_size=32, gradient_accumulation_steps=1, block_size=128, max_seq_len=128, lr=0.001, weight_decay=0.01, warmup_steps=0, lr_scheduler=\"linear\", grad_clip=1, seed=42, device=\"auto\", precision=\"f32\", log_every=100, save_every=500, output_dir=\"./outputs\")"
+        "training(steps=1000, epochs=none, batch_size=32, gradient_accumulation_steps=1, block_size=128, max_seq_len=128, lr=0.001, weight_decay=0.01, warmup_steps=50, lr_scheduler=\"cosine\", grad_clip=1, seed=42, device=\"auto\", precision=\"f32\", log_every=100, save_every=500, output_dir=\"./outputs\")"
     );
     assert_eq!(
         lines[1],
@@ -164,7 +164,7 @@ write(c.role_format)
     assert_eq!(lines[0], "1000");
     assert_eq!(lines[1], "", "epochs por defecto es none (Nil)");
     assert_eq!(lines[2], "0.001");
-    assert_eq!(lines[3], "linear");
+    assert_eq!(lines[3], "cosine");
     assert_eq!(lines[4], "mini-llm");
     assert_eq!(lines[5], "64");
     assert_eq!(lines[6], "4");
@@ -208,6 +208,32 @@ write(cfg.output_dir)
         assert_success(&output),
         "250\n8\n4\n64\n64\n0.0005\ncosine\ncpu\nbf16\n0.01\n42\n./outputs\n"
     );
+}
+
+#[test]
+fn training_warmup_por_defecto_es_5_porciento() {
+    let source = r#"collect constructors
+let a = constructors.training()
+write(a.warmup_steps)
+model {
+    steps := 200
+}
+let b = constructors.training(model)
+write(b.warmup_steps)
+model {
+    steps := 200
+    warmup_steps := 7
+}
+let c = constructors.training(model)
+write(c.warmup_steps)
+model {
+    steps := 40
+}
+let d = constructors.training(model)
+write(d.warmup_steps)
+"#;
+    let output = run_source("warmup_default", source);
+    assert_eq!(assert_success(&output), "50\n10\n7\n2\n");
 }
 
 #[test]

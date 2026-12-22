@@ -198,8 +198,8 @@ impl Kind {
                 field("max_seq_len", num(128)),
                 field("lr", dec(0.001)),
                 field("weight_decay", dec(0.01)),
-                field("warmup_steps", num(0)),
-                field("lr_scheduler", text("linear")),
+                field("warmup_steps", num(50)),
+                field("lr_scheduler", text("cosine")),
                 field("grad_clip", dec(1.0)),
                 field("seed", num(42)),
                 field("device", text("auto")),
@@ -258,6 +258,19 @@ impl Kind {
                 return Err(format!(
                     "constructors.model: d_model ({}) debe ser divisible por n_heads ({}); ajustá d_model o n_heads",
                     d_model, n_heads
+                ));
+            }
+        }
+        if self == Kind::Training {
+            // El warmup lo normaliza `normalize_training_warmup` en
+            // `construct` (depende de steps); acá solo se valida el
+            // rango ya resuelto.
+            let steps = field_int(fields, "steps");
+            let warmup = field_int(fields, "warmup_steps");
+            if warmup < 0 || (steps > 0 && warmup > steps) {
+                return Err(format!(
+                    "constructors.training: warmup_steps ({}) debe estar entre 0 y steps ({})",
+                    warmup, steps
                 ));
             }
         }
@@ -821,8 +834,31 @@ fn construct(kind: Kind, args: &[Value]) -> Result<Value, String> {
             }
         }
     }
+    if kind == Kind::Training {
+        normalize_training_warmup(&mut fields);
+    }
     kind.validate(&fields)?;
     Ok(Value::Model(fields))
+}
+
+/// Warmup por defecto de `training`: 5% de los steps (redondeo hacia
+/// arriba, con mínimo 1 si hay steps). Si el usuario fijó
+/// `warmup_steps` a mano en las sobrescrituras, eso manda; solo se
+/// recalcula cuando quedó el default de la tabla (50 con steps=1000,
+/// que es justo el 5% de 1000).
+fn normalize_training_warmup(fields: &mut Vec<(String, Value)>) {
+    let steps = field_int(fields, "steps");
+    let warmup = field_int(fields, "warmup_steps");
+    if warmup != 50 {
+        return; // lo fijó el usuario (o vino de una base): no tocar
+    }
+    let default_warmup = if steps <= 0 {
+        0
+    } else {
+        ((steps as f64) * 0.05).ceil() as i64
+    };
+    let cap = steps.max(0);
+    put(fields, "warmup_steps", num(default_warmup.min(cap)));
 }
 
 fn describe(args: &[Value]) -> Result<Value, String> {
@@ -968,8 +1004,8 @@ mod tests {
         assert_eq!(get(&fields, "max_seq_len"), &Value::Number(128));
         assert_eq!(get(&fields, "lr"), &Value::Decimal(0.001));
         assert_eq!(get(&fields, "weight_decay"), &Value::Decimal(0.01));
-        assert_eq!(get(&fields, "warmup_steps"), &Value::Number(0));
-        assert_eq!(get(&fields, "lr_scheduler"), &text("linear"));
+        assert_eq!(get(&fields, "warmup_steps"), &Value::Number(50));
+        assert_eq!(get(&fields, "lr_scheduler"), &text("cosine"));
         assert_eq!(get(&fields, "grad_clip"), &Value::Decimal(1.0));
         assert_eq!(get(&fields, "seed"), &Value::Number(42));
         assert_eq!(get(&fields, "device"), &text("auto"));

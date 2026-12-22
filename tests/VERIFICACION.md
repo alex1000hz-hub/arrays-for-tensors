@@ -1784,6 +1784,50 @@ ejemplos permanentes quedaron en `examples/` y en
   `target/debug/incremental` y etapas viejas de release (6,3 GB
   liberados) y `check/test/clippy --features cuda` salieron verdes.
 
+### Release 1.5.4: entrenar bien por defecto (2026-12-21)
+
+- Defaults buenos sin cambiar firmas viejas:
+  - `adam(params, lr)` → `weight_decay = 0.01` por defecto (antes
+    0). `adam(params, lr, 0.0)` explícito lo apaga; el camino GPU
+    (`tl_adam`, decay desacoplado) no cambia.
+  - `cross_entropy(logits, targets[, s])` → label smoothing **0.05**
+    por defecto; `s = 0.0` explícito es la clásica. Forward:
+    `Σ_y [(1-s)·1[y=t] + s/C]·(logsumexp - logit)`; backward:
+    `p - y_suave` (mismo `VarOp::CrossEntropy(targets, s)`).
+    Tests que fijaban valores exactos se actualizaron a rangos
+    reales (`entrena_clasificacion_cross_entropy`: inicial ≈ ln2
+    con tolerancia 0.05, final < 0.15 con piso anti-overconfidence
+    ~0.117; `save_load_params`: < 0.2 con decay por defecto).
+  - `constructors.training`: `warmup_steps` = 5% de `steps`
+    (redondeo hacia arriba; steps=1000 → 50) y
+    `lr_scheduler = "cosine"` (antes 0 / `"linear"`). La
+    normalización vive en `normalize_training_warmup` (en
+    `construct`, tras aplicar sobrescrituras): si el usuario fijó
+    `warmup_steps` a mano, manda. `validate` solo chequea rango.
+- `optimizers.dropout(x, p)`: inverted dropout diferenciable
+  (`VarOp::Dropout(máscara)`), `p = 0` identidad, `p` en `[0, 1)`.
+  Despacho especial en `call_value` (igual que EMA/guardia) porque
+  necesita el autograd del intérprete.
+- `optimizers.guardia(params, paciencia)` anti-overfitting:
+  `actualizar(estado, val_loss)` (acepta número, var o tensor 1D
+  de 1 valor), `parar(estado)`, `restaurar_mejor(estado)`. Estado
+  `GuardiaState` en el intérprete, junto a `EmaState`.
+- Tests nuevos: `cross_entropy_suavizado_puro_y_gradiente`
+  (clásica con 0.0, piso con default, gradiente [-0.475, 0.475] y
+  errores), `training_warmup_por_defecto_es_5_porciento`
+  (50/10/manual 7/2), unitario `training_defaults_completos`
+  actualizado (warmup 50, cosine), `dropout_diferenciable` y
+  `guardia_corta_y_restaura_el_mejor` (vía `opt.step` real, no
+  reasignando el handle: `w = w + 1` crea variable nueva y la
+  guardia seguiría mirando la vieja). Suite completa: **467
+  pasados, 0 fallidos, 3 ignorados** en ambos modos; `fmt --check`
+  y `clippy -D warnings` limpios en ambos.
+- Ejemplo: `examples/guardia.tlang` (split 50%: sin guardia train
+  0.117 / val 3.58 memorizando; con guardia corta en el paso 31 y
+  restaura, train 0.52 / val 0.90). Nota de honestidad: no se le
+  gana a PyTorch en velocidad/ecosistema; el punto es entrenar
+  bien por defecto en modelos chicos CPU.
+
 #### Asset `.exe` del Release 1.5.2 sin Inno Setup (2026-12-20)
 
 - Esta máquina no tiene Inno Setup ni NSIS, así que el instalador

@@ -169,12 +169,15 @@ fn entrena_clasificacion_cross_entropy() {
     assert_eq!(lines.len(), 2, "stdout: {:?}", stdout);
     let initial_loss = first_float(lines[0]);
     let final_loss = first_float(lines[1]);
+    // Con label smoothing 0.05 por defecto el loss inicial ya no es
+    // ln(2) exacto (queda un poco arriba) y el final tiene piso
+    // anti-overconfidence: no persigue 0.
     assert!(
-        (initial_loss - std::f64::consts::LN_2).abs() < 0.01,
+        (initial_loss - std::f64::consts::LN_2).abs() < 0.05,
         "loss inicial: {}",
         initial_loss
     );
-    assert!(final_loss < 0.05, "loss final: {}", final_loss);
+    assert!(final_loss < 0.15, "loss final: {}", final_loss);
 }
 
 #[test]
@@ -265,7 +268,7 @@ fn save_load_params() {
         loaded_loss,
         original_loss
     );
-    assert!(loaded_loss < 0.1, "loss cargada: {}", loaded_loss);
+    assert!(loaded_loss < 0.2, "loss cargada: {}", loaded_loss);
 }
 
 #[test]
@@ -561,6 +564,76 @@ fn binary_cross_entropy_gradiente() {
         stdout
     );
     assert_eq!(lines[1], "[[-0.25, 0.25]]", "stdout: {:?}", stdout);
+}
+
+#[test]
+fn cross_entropy_suavizado_puro_y_gradiente() {
+    // Clásica (0.0 explícito): logits [0,0], target 0 -> ln(2).
+    let output = run_source(
+        "ce_smooth_clasica",
+        concat!(
+            "let l = cross_entropy([[0.0, 0.0]], [0], 0.0)\n",
+            "write(l > 0.693147 && l < 0.693148)\n",
+            "let d = cross_entropy([[10.0, 0.0]], [0], 0.0)\n",
+            "write(d < 0.001)\n",
+            "<end>\n",
+        ),
+    );
+    let stdout = assert_success(&output);
+    assert_eq!(stdout, "true\ntrue\n", "stdout: {:?}", stdout);
+
+    // Con suavizado 0.05 (el default de 2 argumentos): el loss
+    // perfecto ya no tiende a 0; queda un piso > 0.
+    let output = run_source(
+        "ce_smooth_default",
+        concat!(
+            "let d = cross_entropy([[10.0, 0.0]], [0])\n",
+            "write(d > 0.05)\n",
+            "let m = cross_entropy([[10.0, 0.0]], [0], 0.05)\n",
+            "write(m > 0.05)\n",
+            "<end>\n",
+        ),
+    );
+    let stdout = assert_success(&output);
+    assert_eq!(stdout, "true\ntrue\n", "stdout: {:?}", stdout);
+
+    // Gradiente suavizado: en logits [0,0] con target 0 y s=0.05,
+    // grad = p - y_suave = [0.5-0.975, 0.5-0.025] = [-0.475, 0.475] / 1 fila.
+    let output = run_source(
+        "ce_smooth_grad",
+        concat!(
+            "let x = var([[0.0, 0.0]])\n",
+            "let loss = cross_entropy(x, [0], 0.05)\n",
+            "loss.backward()\n",
+            "write(x.grad)\n",
+            "<end>\n",
+        ),
+    );
+    let stdout = assert_success(&output);
+    let grad_line = stdout.lines().next().unwrap_or("");
+    assert!(
+        grad_line.contains("-0.475") && grad_line.contains("0.475"),
+        "grad suavizado: {:?}",
+        stdout
+    );
+
+    for (source, needle) in [
+        (
+            "cross_entropy([[0.0]], [0], 1.0)\n<end>\n",
+            "suavizado debe cumplir",
+        ),
+        (
+            "cross_entropy([[0.0]], [0], -0.1)\n<end>\n",
+            "suavizado debe cumplir",
+        ),
+        (
+            "cross_entropy([[0.0]], [0], \"x\")\n<end>\n",
+            "suavizado debe ser un número",
+        ),
+    ] {
+        let output = run_source("ce_smooth_bad", source);
+        assert_error_contains(&output, needle);
+    }
 }
 
 #[test]

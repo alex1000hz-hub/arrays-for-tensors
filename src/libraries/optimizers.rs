@@ -7,7 +7,7 @@
 //!
 //! | Bloque | Funciones |
 //! |---|---|
-//! | Pesos que entrenan mejor | `ema_crear` (promedio móvil exponencial), `ema_update`, `ema_apply`, `ema_restore` |
+//! | Pesos que entrenan mejor | `ema_crear` (promedio móvil exponencial), `ema_update`, `ema_apply`, `ema_restore`, `dropout`, `guardia`/`actualizar`/`parar`/`restaurar_mejor` |
 //! | Pesos que ocupan menos | `prune` (poda por umbral), `a_f32` (bajar a precisión simple), `cuantizar` / `desquantizar` (int8 simétrico por tensor) |
 //! | Medir antes de tocar | `count_params`, `resumen`, `tamano_bytes` |
 //!
@@ -31,7 +31,7 @@
 use crate::tensor::{DType, Tensor};
 use crate::value::{Value, VarHandle};
 
-const MEMBERS: &str = "prune/podar, ema_crear/crear_ema, ema_update/actualizar_ema, ema_apply/aplicar_ema, ema_restore/restaurar_ema, cuantizar, desquantizar, a_f32, count_params/contar_parametros, resumen, tamano_bytes/tamano";
+const MEMBERS: &str = "prune/podar, ema_crear/crear_ema, ema_update/actualizar_ema, ema_apply/aplicar_ema, ema_restore/restaurar_ema, dropout, guardia, actualizar, parar, restaurar_mejor, cuantizar, desquantizar, a_f32, count_params/contar_parametros, resumen, tamano_bytes/tamano";
 
 // ---------------------------------------------------------------------------
 // Bindings y resolución (proxy lazy)
@@ -51,6 +51,11 @@ pub fn resolve_member(path: &str, member: &str) -> Result<Value, String> {
         "ema_update" | "actualizar_ema" | "update_ema" => "optimizers.ema_update",
         "ema_apply" | "aplicar_ema" | "apply_ema" => "optimizers.ema_apply",
         "ema_restore" | "restaurar_ema" | "restore_ema" => "optimizers.ema_restore",
+        "dropout" | "abandonar" => "optimizers.dropout",
+        "guardia" | "guard" => "optimizers.guardia",
+        "actualizar" | "update" => "optimizers.actualizar",
+        "parar" | "should_stop" => "optimizers.parar",
+        "restaurar_mejor" | "restore_best" => "optimizers.restaurar_mejor",
         "cuantizar" | "quantize" | "quantizar_int8" => "optimizers.cuantizar",
         "desquantizar" | "dequantize" | "descuantizar" => "optimizers.desquantizar",
         "a_f32" | "to_f32" => "optimizers.a_f32",
@@ -305,6 +310,17 @@ pub fn call(id: &str, args: &[Value]) -> Result<Value, String> {
             "{} debe llamarse desde un programa TensorLang (el estado EMA vive en el intérprete)",
             id
         )),
+        "optimizers.guardia"
+        | "optimizers.actualizar"
+        | "optimizers.parar"
+        | "optimizers.restaurar_mejor" => Err(format!(
+            "{} debe llamarse desde un programa TensorLang (el estado de la guardia vive en el intérprete)",
+            id
+        )),
+        "optimizers.dropout" => Err(
+            "optimizers.dropout debe llamarse desde un programa TensorLang (necesita el autograd)"
+                .to_string(),
+        ),
         _ => Err(format!(
             "Función de la librería 'optimizers' no encontrada: '{}'",
             id

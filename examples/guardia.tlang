@@ -1,0 +1,59 @@
+// Guardia anti-overfitting: entrenar bien por defecto.
+//
+// Mismo modelo (sin capa escondida), dos caminos:
+//  A) sin guardia: sigue y memoriza (el val empeora hasta el final).
+//  B) con guardia: corta solo y restaura el mejor snapshot.
+//
+// Además: cross_entropy ya trae suavizado 0.05 y adam decay 0.01
+// por defecto; dropout va opt-in en la capa que uno elija.
+collect optimizers
+collect data
+
+// Problema chico: 2 clases, pocos ejemplos (fácil memorizar).
+let X = [[1.0, 0.0], [0.5, 0.5], [0.0, 1.0], [0.2, 0.8]]
+let ys = [0, 0, 1, 1]
+let sp = data.split(X, ys, 0.5)
+let Xtr = sp.x_train
+let ytr = sp.y_train
+let Xva = sp.x_val
+let yva = sp.y_val
+
+write("train:", Xtr.shape, "| val:", Xva.shape)
+
+// --- A) Sin guardia: 200 pasos ------------------------------------
+let W1 = var(zeros(2, 2))
+let b1 = var(zeros(2))
+let opt1 = adam([W1, b1], 0.1)
+for step in 0..200 {
+    let loss = cross_entropy(Xtr @ W1 + b1, ytr)
+    loss.backward()
+    opt1.step()
+    opt1.zero_grad()
+}
+write("sin guardia - train:", cross_entropy(Xtr @ W1 + b1, ytr), "| val:", cross_entropy(Xva @ W1 + b1, yva))
+
+// --- B) Con guardia ------------------------------------------------
+let W2 = var(zeros(2, 2))
+let b2 = var(zeros(2))
+let opt2 = adam([W2, b2], 0.1)
+let g = optimizers.guardia([W2, b2], 30)
+let paso_final = 0
+for step in 0..200 {
+    let h = optimizers.dropout(Xtr @ W2 + b2, 0.1)
+    let loss = cross_entropy(h, ytr)
+    loss.backward()
+    opt2.step()
+    opt2.zero_grad()
+    let val_loss = cross_entropy(Xva @ W2 + b2, yva)
+    optimizers.actualizar(g, val_loss.item())
+    paso_final = step + 1
+    when optimizers.parar(g) {
+        write("guardia corto en el paso", step + 1)
+        break
+    }
+}
+optimizers.restaurar_mejor(g)
+write("con guardia - paso:", paso_final, "| train:", cross_entropy(Xtr @ W2 + b2, ytr), "| val:", cross_entropy(Xva @ W2 + b2, yva))
+write("ok")
+
+<end>

@@ -197,6 +197,77 @@ write(optimizers.ema_crear([w], 1.0))
 }
 
 #[test]
+fn dropout_diferenciable() {
+    let dir = unique_dir("dropout");
+    let code = r#"collect optimizers
+let x = var([[1.0, 1.0, 1.0, 1.0]])
+let y = optimizers.dropout(x, 0.5)
+let loss = y.sum()
+loss.backward()
+write(x.grad)
+write("suma:", y.sum().item() > 0.0)
+let z = optimizers.dropout([[2.0]], 0.0)
+write(z)
+write("ok")
+"#;
+    let output = run_program(&dir, code);
+    let stdout = assert_success(&output);
+    // p=0.5: cada gradiente es 0 o 2 (la máscara invertida); nunca
+    // otro valor, y al menos el forward no es todo ceros.
+    assert!(stdout.contains("true"), "forward no nulo: {:?}", stdout);
+    assert!(stdout.contains("[[2]]"), "p=0 identidad: {:?}", stdout);
+    let _ = fs::remove_dir_all(&dir);
+
+    let dir2 = unique_dir("dropout_err");
+    let code2 = "collect optimizers\nlet y = optimizers.dropout([[1.0]], 1.0)\n";
+    let output2 = run_program(&dir2, code2);
+    assert_error_contains(&output2, "dropout: p debe cumplir");
+    let _ = fs::remove_dir_all(&dir2);
+}
+
+#[test]
+fn guardia_corta_y_restaura_el_mejor() {
+    let dir = unique_dir("guardia");
+    // Los pesos se mueven por el camino real (opt.step sobre el mismo
+    // handle, como en entrenar): loss = w.sum() empuja w hacia abajo.
+    // val: 3.0 (mejora) -> 2.0 (mejora, snapshot) -> 2.5 (sin=1) ->
+    // 2.6 (sin=2 = paciencia -> parar). Al restaurar, w vuelve al
+    // snapshot del mejor val.
+    let code = r#"collect optimizers
+let w = var([[0.0]])
+let g = optimizers.guardia([w], 2)
+let opt = adam([w], 0.1, 0.0)
+optimizers.actualizar(g, 3.0)
+let l1 = w.sum()
+l1.backward()
+opt.step()
+opt.zero_grad()
+let w_bueno = w.item()
+optimizers.actualizar(g, 2.0)
+let l2 = w.sum()
+l2.backward()
+opt.step()
+opt.zero_grad()
+let st3 = optimizers.actualizar(g, 2.5)
+write(st3.parar)
+let st4 = optimizers.actualizar(g, 2.6)
+write(st4.parar)
+write(optimizers.parar(g))
+optimizers.restaurar_mejor(g)
+write(w.item() == w_bueno)
+write("ok")
+"#;
+    let output = run_program(&dir, code);
+    let stdout = assert_success(&output);
+    assert_eq!(
+        stdout, "false\ntrue\ntrue\ntrue\nok\n",
+        "stdout: {:?}",
+        stdout
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn ejemplo_entrena_y_pesa_menos() {
     let dir = unique_dir("ejemplo");
     let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/optimizers.tlang");

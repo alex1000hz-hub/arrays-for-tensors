@@ -907,6 +907,7 @@ promedio móvil, la poda y la cuantización int8.
 |---|---|
 | Pesos que entrenan mejor | `ema_crear(params, factor)`, `ema_update(estado)`, `ema_apply(estado)`, `ema_restore(estado)` (promedio móvil exponencial; `factor` en `[0, 1)`) |
 | Pesos que ocupan menos | `prune(params, umbral)` (poda por umbral), `a_f32(params)` (baja a precisión simple), `cuantizar(x)` → `Model{kind, n, scale, zp, min, max, error_max, q}`, `desquantizar(empaquetado[, forma])` |
+| Anti-overfitting | `dropout(x, p)` (inverted dropout diferenciable), `guardia(params, paciencia)`, `actualizar(estado, val_loss)`, `parar(estado)`, `restaurar_mejor(estado)` |
 | Medir antes de tocar | `count_params(params)`, `resumen(params)` → `n_params`, `ceros`, `min/max/media`, `bytes_f64/f32/f16/int8`, `tamano_bytes(params[, formato])` |
 
 La poda pone a cero los pesos con `|w| <= umbral` (muta las
@@ -919,6 +920,20 @@ la rejilla int8 simétrica por tensor (escala + códigos) dentro del
 la API; `desquantizar` reconstruye el tensor. `tamano_bytes` estima
 bytes de datos puros; un archivo real suma encabezados o el JSON de
 `save_params`.
+
+Anti-overfitting: `dropout(x, p)` es inverted dropout diferenciable
+(`p = 0` es identidad). La guardia vigila la validación:
+`guardia(params, paciencia)` crea el estado, `actualizar(estado,
+val_loss)` guarda el mejor snapshot y marca el tope, `parar(estado)`
+dice si hay que cortar y `restaurar_mejor(estado)` vuelve al mejor
+punto. Ejemplo: [`examples/guardia.tlang`](../examples/guardia.tlang)
+(sin guardia el val termina en 3.58 memorizando; con guardia corta
+en el paso 31 y restaura, val 0.90).
+
+Por defecto también entrena mejor sin tocar nada: `adam(params, lr)`
+trae `weight_decay = 0.01`, `cross_entropy(...)` trae suavizado 0.05
+y `constructors.training` trae warmup del 5% de steps con scheduler
+cosine. Todo se apaga pasando el valor viejo explícito (`0.0`).
 
 Ejemplo completo y ejecutable:
 [`examples/optimizers.tlang`](../examples/optimizers.tlang).
