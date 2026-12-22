@@ -404,3 +404,77 @@ fn data_one_hot_errores() {
         assert_error_contains(&output, needle);
     }
 }
+
+#[test]
+fn data_aumentar_ruido_flip_mixup() {
+    let source = r#"collect data
+let x = [[1.0, 2.0], [3.0, 4.0]]
+let y = [0, 1]
+let r = data.aumentar(x, y, "ruido", 0.0, 2, 42)
+write(r.filas)
+write(r.x.shape)
+write(r.y)
+let r2 = data.aumentar(x, y, "ruido", 0.1, 1, 42)
+write(r2.filas)
+let r3 = data.aumentar(x, y, "ruido", 0.1, 1, 42)
+write((r2.x - r3.x).abs().sum() == 0.0)
+let f = data.aumentar(x, y, "flip", 1.0, 42)
+write(f.x)
+write(f.y)
+let m = data.aumentar(x, y, "mixup", 0.0, 2, 42)
+write(m.filas)
+write(m.x.shape)
+write("ok")
+"#;
+    let output = run_source("aumentar", source);
+    let stdout = assert_success(&output);
+    // ruido escala 0: originales + 2 copias exactas (filas=6)
+    assert!(stdout.starts_with("6\n"), "ruido filas: {:?}", stdout);
+    assert!(
+        stdout.contains("[0, 1, 0, 1, 0, 1]"),
+        "y repetida: {:?}",
+        stdout
+    );
+    // misma semilla => mismo ruido
+    assert!(
+        stdout.contains("true"),
+        "determinismo con semilla: {:?}",
+        stdout
+    );
+    // flip prob 1: cada fila espejada
+    assert!(stdout.contains("[[2, 1], [4, 3]]"), "flip: {:?}", stdout);
+    assert!(stdout.contains("\nok\n"), "mixup completo: {:?}", stdout);
+}
+
+#[test]
+fn data_aumentar_errores() {
+    for (source, needle) in [
+        (
+            "collect data\nlet x = [[1.0], [2.0]]\nlet y = [0, 1]\nwrite(data.aumentar(x, y, \"zoom\", 1))\n",
+            "modo desconocido",
+        ),
+        (
+            "collect data\nlet x = [[1.0], [2.0]]\nlet y = [0, 1]\nwrite(data.aumentar(x, y, \"ruido\", -1.0, 1))\n",
+            "escala debe ser finita",
+        ),
+        (
+            "collect data\nlet x = [[1.0], [2.0]]\nlet y = [0, 1]\nwrite(data.aumentar(x, y, \"flip\", 2.0, 42))\n",
+            "probabilidad debe estar entre 0 y 1",
+        ),
+        (
+            "collect data\nlet x = [[1.0], [2.0]]\nlet y = [0, 1]\nwrite(data.aumentar(x, y, \"mixup\", -1.0))\n",
+            "alfa debe ser finito",
+        ),
+        (
+            "collect data\nlet x = [[1.0], [2.0]]\nlet y = [0, 1, 2]\nwrite(data.aumentar(x, y, \"flip\", 0.5))\n",
+            "x tiene 2 filas pero y tiene 3",
+        ),
+        (
+            "collect data\nlet x = [[1.0], [2.0]]\nlet y = [0, 1]\nwrite(data.aumentar(x, y, \"ruido\", 0.1, -1))\n",
+            "debe ser mayor o igual que cero",
+        ),
+    ] {
+        let output = run_source("aumentar_bad", source);
+        assert_error_contains(&output, needle);
+    }
+}

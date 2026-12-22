@@ -1,0 +1,56 @@
+// Augmentación de datos anti-overfitting con data.aumentar.
+//
+// Mismo problema que examples/guardia.tlang (pocos datos, fácil
+// memorizar), pero ahora el train trae copias con ruido gaussiano
+// antes de entrenar. El val no se toca (solo se mira).
+//
+// data.aumentar(x, y, "ruido", escala, n[, semilla])
+// data.aumentar(x, y, "flip", prob[, semilla])
+// data.aumentar(x, y, "mixup", alfa[, n, semilla])
+//
+// Ojo: mixup produce etiquetas suaves (0.3/0.7) y cross_entropy
+// exige ids enteros; por eso acá solo se usa "ruido" (conserva las
+// etiquetas). Para mezclar hace falta una loss de regresión.
+collect data
+collect optimizers
+
+let X = [[1.0, 0.0], [0.5, 0.5], [0.0, 1.0], [0.2, 0.8]]
+let ys = [0, 0, 1, 1]
+let sp = data.split(X, ys, 0.5)
+let Xtr0 = sp.x_train
+let ytr0 = sp.y_train
+let Xva = sp.x_val
+let yva = sp.y_val
+
+write("train base:", Xtr0.shape, "| val:", Xva.shape)
+
+// Aumentar solo el train: 6 copias con ruido chico y semilla fija.
+let aug = data.aumentar(Xtr0, ytr0, "ruido", 0.05, 6, 42)
+let Xtr = aug.x
+let ytr = aug.y
+write("train aumentado:", Xtr.shape, "| filas:", aug.filas)
+
+// Entrenar con guardia, igual que en guardia.tlang.
+let W = var(zeros(2, 2))
+let b = var(zeros(2))
+let opt = adam([W, b], 0.1)
+let g = optimizers.guardia([W, b], 30)
+let paso_final = 0
+for step in 0..200 {
+    let loss = cross_entropy(Xtr @ W + b, ytr)
+    loss.backward()
+    opt.step()
+    opt.zero_grad()
+    let val_loss = cross_entropy(Xva @ W + b, yva)
+    optimizers.actualizar(g, val_loss.item())
+    paso_final = step + 1
+    when optimizers.parar(g) {
+        write("guardia corto en el paso", step + 1)
+        break
+    }
+}
+optimizers.restaurar_mejor(g)
+write("con aumento - paso:", paso_final, "| train:", cross_entropy(Xtr @ W + b, ytr), "| val:", cross_entropy(Xva @ W + b, yva))
+write("ok")
+
+<end>

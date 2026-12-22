@@ -378,6 +378,9 @@ porque devuelve un objeto con métodos.
 | `data.normalizar(x)` | Modelo con `x` (por columna), `media`, `desviacion` | Media y desviación (poblacional) por columna; una desviación 0 queda en 1 |
 | `data.aplicar(x, media, desviacion)` | tensor | Aplica `(x - media) / desviacion` con broadcast por fila o escalar; desviación 0 se trata como 1 |
 | `datos.dataloader(x, y, tamano[, barajar[, semilla]])` | loader | Crea un dataloader con métodos `lote()`, `reiniciar()`, `len()`, `estado()`, `epoch()` y `lotes_restantes()` |
+| `data.aumentar(x, y, "ruido", escala, n[, semilla])` | Modelo con `x`, `y`, `filas` | Originales + `n` copias con ruido gaussiano `N(0, escala)` |
+| `data.aumentar(x, y, "flip", prob[, semilla])` | Modelo con `x`, `y`, `filas` | Espeja cada fila (invierte columnas) con probabilidad `prob` por fila |
+| `data.aumentar(x, y, "mixup", alfa[, n, semilla])` | Modelo con `x`, `y`, `filas` | Originales + `n` mezclas `λ·a + (1−λ)·b`, `λ ~ Beta(alfa, alfa)`; `alfa = 0` no mezcla |
 
 `normalizar` y `aplicar` rechazan tensores sin filas o con filas vacías
 (por ejemplo `zeros([0, 2])` o `zeros([2, 0])`) con un error claro en
@@ -412,6 +415,13 @@ let estado = loader.estado()
 write(lote.x)
 write(estado.lotes_restantes)
 ```
+
+Con semilla fija la augmentación es determinista; sin semilla usa
+el reloj (como `randn`). El mixup produce etiquetas suaves, así que
+pide una loss de regresión (`mse`): `cross_entropy` sigue exigiendo
+ids enteros. Ejemplo entrenable:
+[`../examples/aumentar.tlang`](../examples/aumentar.tlang) (ruido
+sobre el train de `guardia.tlang`, con guardia).
 
 Ejemplo completo: [`../examples/datos_aft.tlang`](../examples/datos_aft.tlang)
 con su [`../examples/datos_demo.csv`](../examples/datos_demo.csv):

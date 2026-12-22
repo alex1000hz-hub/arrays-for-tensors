@@ -1857,6 +1857,33 @@ ejemplos permanentes quedaron en `examples/` y en
   int8, compara tamaños con `paths.metadata().tamano` y recarga:
   JSON 139 B vs int8 98 B en 6 pesos; loss 0.17563 → 0.17567).
 
+### Release 1.5.6: `data.aumentar` (2026-12-21)
+
+- `data.aumentar(x, y, modo[, ...])` (alias `augment`) en la
+  librería `data`/`datos`, con la forma de `split`/`shuffle`
+  (`Model{x, y, filas}`) y validación de pares con `check_pair`.
+  - `"ruido"`: originales + `n` copias con `N(0, escala)`.
+  - `"flip"`: espeja cada fila (invierte columnas) con
+    probabilidad `prob` por fila.
+  - `"mixup"`: originales + `n` mezclas con `λ ~ Beta(alfa, alfa)`
+    (Gamma Marsaglia–Tsang; `alfa = 0` → `λ ∈ {0, 1}`). Sin
+    semilla usa el reloj; con semilla es determinista (RNG
+    xorshift64* + Box–Muller propio, `AugRng`).
+  - Límites: `check_shape_limit` sobre el total antes de reservar;
+    `cross_entropy` sigue exigiendo ids enteros, así que el mixup
+    con etiquetas suaves pide `mse`.
+- Tests: `data_aumentar_ruido_flip_mixup` (escala 0 = copias
+  exactas, determinismo con semilla, flip prob 1 = espejo exacto,
+  mixup alfa 0) y `data_aumentar_errores` (modo desconocido,
+  escala/prob/alfa fuera de rango, filas desparejas, `n < 0`).
+  Suite completa: **471 pasados, 0 fallidos, 3 ignorados** en
+  ambos modos; `fmt --check` y `clippy -D warnings` limpios en
+  ambos (3 lints nuevos corregidos: `neg_cmp_op_on_partial_ord`,
+  `len_zero` ×2).
+- Ejemplo: `examples/aumentar.tlang` (ruido ×6 sobre el train de
+  `guardia.tlang` con guardia; con 2 ejemplos el val queda igual
+  que sin aumento — el demo muestra el camino, no promete magia).
+
 #### Asset `.exe` del Release 1.5.2 sin Inno Setup (2026-12-20)
 
 - Esta máquina no tiene Inno Setup ni NSIS, así que el instalador

@@ -44,8 +44,11 @@ pub fn resolve_member(path: &str, member: &str) -> Result<Value, String> {
         ("data", "normalizar") => Ok(Value::NativeFn("data.normalizar".to_string())),
         ("data", "aplicar") => Ok(Value::NativeFn("data.aplicar".to_string())),
         ("data", "dataloader") => Ok(Value::NativeFn("data.dataloader".to_string())),
+        ("data", "aumentar") | ("data", "augment") => {
+            Ok(Value::NativeFn("data.aumentar".to_string()))
+        }
         _ => Err(format!(
-            "La librería '{}' no tiene '{}'. En 'data/datos': csv, csv_text, shuffle, split, secuencias, one_hot, normalizar, aplicar, dataloader",
+            "La librería '{}' no tiene '{}'. En 'data/datos': csv, csv_text, shuffle, split, secuencias, one_hot, normalizar, aplicar, dataloader, aumentar",
             path, member
         )),
     }
@@ -193,8 +196,20 @@ pub fn call(id: &str, args: &[Value]) -> Result<Value, String> {
             "datos.dataloader se crea desde el intérprete (una sola forma: datos.dataloader(x, y, tamano[, barajar[, semilla]]))"
                 .to_string(),
         ),
+        "data.aumentar" => {
+            if args.len() < 3 || args.len() > 6 {
+                return Err(
+                    "datos.aumentar espera (x, y, modo[, ...]): \"ruido\" (escala, n[, semilla]), \"flip\" (prob[, semilla]), \"mixup\" (alfa[, n, semilla])"
+                        .to_string(),
+                );
+            }
+            let x = expect_tensor(&args[0], "datos.aumentar: x")?;
+            let y = expect_tensor(&args[1], "datos.aumentar: y")?;
+            let modo = expect_string(&args[2], "datos.aumentar: el modo")?;
+            aumentar(&x, &y, &modo, &args[3..])
+        }
         _ => Err(format!(
-            "Función de librería no encontrada: '{}'. Disponibles: data.csv, data.csv_text, data.shuffle, data.split, data.secuencias, data.one_hot, data.normalizar, data.aplicar, data.dataloader",
+            "Función de librería no encontrada: '{}'. Disponibles: data.csv, data.csv_text, data.shuffle, data.split, data.secuencias, data.one_hot, data.normalizar, data.aplicar, data.dataloader, data.aumentar",
             id
         )),
     }
@@ -623,6 +638,281 @@ fn aplicar(x: &Tensor, media: &Tensor, desviacion: &Tensor) -> Result<Tensor, St
         data.push((x.data()[index] - m) / d);
     }
     Tensor::new(data, x.shape().to_vec())
+}
+
+/// RNG chico con semilla (xorshift64*), mismo estilo que
+/// `Tensor::rand`/`randn`. Sin semilla se siembra del reloj.
+struct AugRng {
+    state: u64,
+}
+
+impl AugRng {
+    fn new(seed: Option<i64>) -> Self {
+        let state = match seed {
+            Some(s) => {
+                let v = (s as u64) ^ 0x9E3779B97F4A7C15;
+                if v == 0 {
+                    0x2545F4914F6CDD1D
+                } else {
+                    v
+                }
+            }
+            None => {
+                let nanos = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos() as u64)
+                    .unwrap_or(0);
+                let v = nanos ^ ((std::process::id() as u64) << 32) ^ 0x9E3779B97F4A7C15;
+                if v == 0 {
+                    0x2545F4914F6CDD1D
+                } else {
+                    v
+                }
+            }
+        };
+        AugRng { state }
+    }
+
+    fn next_u64(&mut self) -> u64 {
+        self.state ^= self.state >> 12;
+        self.state ^= self.state << 25;
+        self.state ^= self.state >> 27;
+        self.state.wrapping_mul(0x2545F4914F6CDD1D)
+    }
+
+    /// Uniforme en [0, 1).
+    fn uniform(&mut self) -> f64 {
+        ((self.next_u64() >> 11) as f64) / ((1u64 << 53) as f64)
+    }
+
+    /// Normal (0, 1) por Box–Muller (consume dos uniformes).
+    fn normal(&mut self) -> f64 {
+        let u1 = 1.0 - self.uniform(); // (0, 1]
+        let u2 = self.uniform();
+        (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos()
+    }
+
+    /// Gamma(shape, 1) por Marsaglia–Tsang (shape >= 1 va directo;
+    /// para shape < 1 usa la identidad Gamma(a) = Gamma(a+1)·U^(1/a)).
+    fn gamma(&mut self, shape: f64) -> f64 {
+        if shape.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) || !shape.is_finite() {
+            return 1.0;
+        }
+        if shape < 1.0 {
+            let u = self.uniform().max(f64::MIN_POSITIVE);
+            return self.gamma(shape + 1.0) * u.powf(1.0 / shape);
+        }
+        let d = shape - 1.0 / 3.0;
+        let c = 1.0 / (9.0 * d).sqrt();
+        loop {
+            let mut x = self.normal();
+            let mut v = 1.0 + c * x;
+            while v <= 0.0 {
+                x = self.normal();
+                v = 1.0 + c * x;
+            }
+            v = v * v * v;
+            let u = self.uniform();
+            if u < 1.0 - 0.0331 * x.powi(4) {
+                return d * v;
+            }
+            if u.ln() < 0.5 * x * x + d * (1.0 - v + v.ln()) {
+                return d * v;
+            }
+        }
+    }
+
+    /// Beta(a, a) simétrica para mixup.
+    fn beta_symmetric(&mut self, alpha: f64) -> f64 {
+        if alpha <= 0.0 {
+            return if self.uniform() < 0.5 { 0.0 } else { 1.0 };
+        }
+        let a = self.gamma(alpha);
+        let b = self.gamma(alpha);
+        if a + b <= 0.0 {
+            0.5
+        } else {
+            a / (a + b)
+        }
+    }
+}
+
+fn expect_f64(value: &Value, what: &str) -> Result<f64, String> {
+    match value {
+        Value::Number(n) => Ok(*n as f64),
+        Value::Decimal(d) => Ok(*d),
+        other => Err(format!(
+            "{} debe ser un número, pero se obtuvo {}",
+            what,
+            other.type_name()
+        )),
+    }
+}
+
+fn expect_count(value: &Value, what: &str) -> Result<usize, String> {
+    let n = expect_int(value, what)?;
+    if n < 0 {
+        return Err(format!("{} debe ser mayor o igual que cero", what));
+    }
+    Ok(n as usize)
+}
+
+fn with_rows(tensor: &Tensor, rows: usize, data: Vec<f64>) -> Result<Tensor, String> {
+    let mut shape = tensor.shape().to_vec();
+    if shape.is_empty() {
+        return Err("datos.aumentar: se esperaba un tensor con filas".to_string());
+    }
+    shape[0] = rows;
+    let result = Tensor::new(data, shape)?;
+    Ok(result.with_meta(
+        tensor.dtype(),
+        tensor.device(),
+        crate::tensor::next_tensor_id(),
+    ))
+}
+
+fn aumentar(x: &Tensor, y: &Tensor, modo: &str, rest: &[Value]) -> Result<Value, String> {
+    let rows = check_pair(x, y, "datos.aumentar")?;
+    let per_row_x = row_numel(x);
+    let per_row_y = row_numel(y);
+    if per_row_x == 0 || per_row_y == 0 {
+        return Err("datos.aumentar: las filas no pueden estar vacías".to_string());
+    }
+    match modo {
+        "ruido" | "noise" => {
+            if rest.len() < 2 || rest.len() > 3 {
+                return Err("datos.aumentar \"ruido\" espera (escala, n[, semilla])".to_string());
+            }
+            let escala = expect_f64(&rest[0], "datos.aumentar: la escala")?;
+            if !escala.is_finite() || escala < 0.0 {
+                return Err(format!(
+                    "datos.aumentar \"ruido\": la escala debe ser finita y mayor o igual que cero (se obtuvo {})",
+                    escala
+                ));
+            }
+            let n = expect_count(&rest[1], "datos.aumentar: n")?;
+            let seed = if rest.len() == 3 {
+                Some(expect_int(&rest[2], "la semilla")?)
+            } else {
+                None
+            };
+            let total = rows
+                .checked_add(rows.saturating_mul(n))
+                .ok_or_else(|| "datos.aumentar: demasiadas copias (desborde)".to_string())?;
+            check_shape_limit("datos.aumentar", &[total, per_row_x.max(1)])?;
+            check_shape_limit("datos.aumentar", &[total, per_row_y.max(1)])?;
+            let mut rng = AugRng::new(seed);
+            let mut x_data: Vec<f64> = Vec::with_capacity(total * per_row_x);
+            let mut y_data: Vec<f64> = Vec::with_capacity(total * per_row_y);
+            x_data.extend_from_slice(x.data());
+            y_data.extend_from_slice(y.data());
+            for _ in 0..n {
+                for &v in x.data() {
+                    // Con escala 0 el ruido es 0: copia exacta (sin
+                    // consumir normales no importa, el resultado es el mismo).
+                    x_data.push(v + escala * rng.normal());
+                }
+                y_data.extend_from_slice(y.data());
+            }
+            Ok(Value::Model(vec![
+                ("x".to_string(), Value::Tensor(with_rows(x, total, x_data)?)),
+                ("y".to_string(), Value::Tensor(with_rows(y, total, y_data)?)),
+                ("filas".to_string(), Value::Number(total as i64)),
+            ]))
+        }
+        "flip" | "espejar" => {
+            if rest.is_empty() || rest.len() > 2 {
+                return Err("datos.aumentar \"flip\" espera (prob[, semilla])".to_string());
+            }
+            let prob = expect_f64(&rest[0], "datos.aumentar: la probabilidad")?;
+            if !(0.0..=1.0).contains(&prob) || !prob.is_finite() {
+                return Err(format!(
+                    "datos.aumentar \"flip\": la probabilidad debe estar entre 0 y 1 (se obtuvo {})",
+                    prob
+                ));
+            }
+            let seed = if rest.len() == 2 {
+                Some(expect_int(&rest[1], "la semilla")?)
+            } else {
+                None
+            };
+            let mut rng = AugRng::new(seed);
+            let mut x_data: Vec<f64> = Vec::with_capacity(x.numel());
+            for row in x.data().chunks(per_row_x.max(1)) {
+                let mut flipped: Vec<f64> = row.to_vec();
+                flipped.reverse();
+                let use_flipped = rng.uniform() < prob;
+                x_data.extend_from_slice(if use_flipped { &flipped } else { row });
+            }
+            Ok(Value::Model(vec![
+                ("x".to_string(), Value::Tensor(with_rows(x, rows, x_data)?)),
+                ("y".to_string(), Value::Tensor(y.clone())),
+                ("filas".to_string(), Value::Number(rows as i64)),
+            ]))
+        }
+        "mixup" => {
+            if rest.is_empty() || rest.len() > 3 {
+                return Err("datos.aumentar \"mixup\" espera (alfa[, n, semilla])".to_string());
+            }
+            let alfa = expect_f64(&rest[0], "datos.aumentar: alfa")?;
+            if !alfa.is_finite() || alfa < 0.0 {
+                return Err(format!(
+                    "datos.aumentar \"mixup\": alfa debe ser finito y mayor o igual que cero (se obtuvo {})",
+                    alfa
+                ));
+            }
+            let n = if rest.len() >= 2 {
+                expect_count(&rest[1], "datos.aumentar: n")?
+            } else {
+                rows
+            };
+            let seed = if rest.len() == 3 {
+                Some(expect_int(&rest[2], "la semilla")?)
+            } else {
+                None
+            };
+            let total = rows
+                .checked_add(n)
+                .ok_or_else(|| "datos.aumentar: demasiadas mezclas (desborde)".to_string())?;
+            check_shape_limit("datos.aumentar", &[total, per_row_x.max(1)])?;
+            check_shape_limit("datos.aumentar", &[total, per_row_y.max(1)])?;
+            let mut rng = AugRng::new(seed);
+            let mut x_data: Vec<f64> = Vec::with_capacity(total * per_row_x);
+            let mut y_data: Vec<f64> = Vec::with_capacity(total * per_row_y);
+            x_data.extend_from_slice(x.data());
+            y_data.extend_from_slice(y.data());
+            for _ in 0..n {
+                let i = (rng.next_u64() % rows as u64) as usize;
+                let mut j = i;
+                if rows > 1 {
+                    j = (rng.next_u64() % (rows - 1) as u64) as usize;
+                    if j >= i {
+                        j += 1;
+                    }
+                }
+                let lambda = rng.beta_symmetric(alfa);
+                let xi = &x.data()[i * per_row_x..(i + 1) * per_row_x];
+                let xj = &x.data()[j * per_row_x..(j + 1) * per_row_x];
+                for k in 0..per_row_x {
+                    x_data.push(lambda * xi[k] + (1.0 - lambda) * xj[k]);
+                }
+                let yi = &y.data()[i * per_row_y..(i + 1) * per_row_y];
+                let yj = &y.data()[j * per_row_y..(j + 1) * per_row_y];
+                for k in 0..per_row_y {
+                    y_data.push(lambda * yi[k] + (1.0 - lambda) * yj[k]);
+                }
+            }
+            Ok(Value::Model(vec![
+                ("x".to_string(), Value::Tensor(with_rows(x, total, x_data)?)),
+                ("y".to_string(), Value::Tensor(with_rows(y, total, y_data)?)),
+                ("filas".to_string(), Value::Number(total as i64)),
+            ]))
+        }
+        other => Err(format!(
+            "datos.aumentar: modo desconocido \"{}\". Modos: \"ruido\", \"flip\", \"mixup\"",
+            other
+        )),
+    }
 }
 
 fn normalizar(x: &Tensor) -> Result<Value, String> {
