@@ -1,0 +1,50 @@
+// Tres optimizadores sobre el mismo problema: Y = 3*x + 2.
+//
+//   adamw([w,b], lr)                 AdamW legible (decay desacoplado)
+//   rmsprop([w,b], lr[, alfa[, eps[, wd]]])
+//   sgd([w,b], lr[, momentum[, wd]]) SGD con momentum como objeto
+//
+// Los tres devuelven el mismo tipo de objeto que adam(...):
+// opt.step() / opt.zero_grad() / opt.set_lr(x) / opt.lr().
+// El sgd_step([params], lr) viejo sigue existiendo (sin momentum).
+let X = [[1.0], [2.0], [3.0], [4.0]]
+let Y = [[5.0], [8.0], [11.0], [14.0]]
+
+write("--- adamw ---")
+let w1 = var([[0.0]])
+let b1 = var(0.0)
+let opt1 = adamw([w1, b1], 0.05)
+for step in 0..400 {
+    let loss = mse(X @ w1 + b1, Y)
+    loss.backward()
+    opt1.step()
+    opt1.zero_grad()
+}
+write("loss:", mse(X @ w1 + b1, Y), "| w:", w1, "| b:", b1)
+
+write("--- rmsprop ---")
+let w2 = var([[0.0]])
+let b2 = var(0.0)
+let opt2 = rmsprop([w2, b2], 0.05)
+for step in 0..400 {
+    let loss = mse(X @ w2 + b2, Y)
+    loss.backward()
+    opt2.step()
+    opt2.zero_grad()
+}
+write("loss:", mse(X @ w2 + b2, Y), "| w:", w2, "| b:", b2)
+
+write("--- sgd con momentum ---")
+let w3 = var([[0.0]])
+let b3 = var(0.0)
+let opt3 = sgd([w3, b3], 0.05, 0.9)
+for step in 0..400 {
+    let loss = mse(X @ w3 + b3, Y)
+    loss.backward()
+    opt3.step()
+    opt3.zero_grad()
+}
+write("loss:", mse(X @ w3 + b3, Y), "| w:", w3, "| b:", b3)
+write("ok")
+
+<end>

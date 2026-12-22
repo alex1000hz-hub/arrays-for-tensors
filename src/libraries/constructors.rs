@@ -79,7 +79,16 @@ const DATA_FIELDS: &[&str] = &[
     "num_workers",
 ];
 
-const OPTIMIZER_FIELDS: &[&str] = &["name", "lr", "beta1", "beta2", "epsilon", "weight_decay"];
+const OPTIMIZER_FIELDS: &[&str] = &[
+    "name",
+    "lr",
+    "beta1",
+    "beta2",
+    "epsilon",
+    "alpha",
+    "momentum",
+    "weight_decay",
+];
 
 const TOKENIZER_FIELDS: &[&str] = &["type", "vocab_size", "special_tokens"];
 
@@ -231,6 +240,8 @@ impl Kind {
                 field("beta1", dec(0.9)),
                 field("beta2", dec(0.999)),
                 field("epsilon", dec(0.00000001)),
+                field("alpha", dec(0.99)),
+                field("momentum", dec(0.9)),
                 field("weight_decay", dec(0.01)),
             ],
             Kind::Tokenizer => vec![
@@ -665,7 +676,7 @@ fn apply_field(
         },
         Kind::Optimizer => match name {
             "name" => {
-                let v = enum_field(kind, name, value, &["adam", "adamw", "sgd"])?;
+                let v = enum_field(kind, name, value, &["adam", "adamw", "sgd", "rmsprop"])?;
                 put(fields, "name", v);
             }
             "lr" => {
@@ -695,6 +706,26 @@ fn apply_field(
             "epsilon" => {
                 let v = dec_field(kind, name, value, |d| d > 0.0, "mayor que 0")?;
                 put(fields, "epsilon", v);
+            }
+            "alpha" => {
+                let v = dec_field(
+                    kind,
+                    name,
+                    value,
+                    |d| (0.0..1.0).contains(&d),
+                    "un valor en [0, 1)",
+                )?;
+                put(fields, "alpha", v);
+            }
+            "momentum" => {
+                let v = dec_field(
+                    kind,
+                    name,
+                    value,
+                    |d| (0.0..1.0).contains(&d),
+                    "un valor en [0, 1)",
+                )?;
+                put(fields, "momentum", v);
             }
             "weight_decay" => {
                 let v = dec_field(kind, name, value, |d| d >= 0.0, "mayor o igual que 0")?;
@@ -1145,10 +1176,23 @@ mod tests {
     fn optimizer_tokenizer_chat_y_data_validan() {
         let error = call(
             "constructors.optimizer",
-            &[model_of(&[("name", text("rmsprop"))])],
+            &[model_of(&[("name", text("nadam"))])],
         )
         .unwrap_err();
-        assert!(error.contains("adam, adamw, sgd"), "error: {}", error);
+        assert!(
+            error.contains("adam, adamw, sgd, rmsprop"),
+            "error: {}",
+            error
+        );
+
+        // rmsprop es un nombre válido desde 1.5.7.
+        let Ok(Value::Model(fields)) = call(
+            "constructors.optimizer",
+            &[model_of(&[("name", text("rmsprop"))])],
+        ) else {
+            panic!("rmsprop debería ser válido");
+        };
+        assert_eq!(get(&fields, "name"), &text("rmsprop"));
 
         let error = call(
             "constructors.optimizer",

@@ -1884,6 +1884,35 @@ ejemplos permanentes quedaron en `examples/` y en
   `guardia.tlang` con guardia; con 2 ejemplos el val queda igual
   que sin aumento — el demo muestra el camino, no promete magia).
 
+### Release 1.5.7: adamw / rmsprop / sgd con momentum (2026-12-21)
+
+- El estado `AdamState` se generalizó con `kind` (Adam/Rmsprop/Sgd)
+  y `beta1/beta2/epsilon/alpha/momentum` (defaults 0.9/0.999/1e-8/
+  0.99/0.9); `optimizer_method` despacha por `kind`.
+  `adam(...)` vieja no cambia firma ni valores (mismo `m`/`v`, `t`,
+  betas y camino GPU `tl_adam`); `adamw(...)` es el nombre legible
+  del mismo paso desacoplado.
+- `rmsprop(params, lr[, alpha[, epsilon[, weight_decay]]])`:
+  `v = alpha·v + (1−alpha)·g²`, paso `lr·g/(√v + ε)` con decay
+  desacoplado (`Tensor::rmsprop_update`, CPU; sin kernel GPU).
+  Defaults `alpha = 0.99`, `epsilon = 1e-8`, `weight_decay = 0.01`.
+- `sgd(params, lr[, momentum[, weight_decay]]])` como objeto:
+  `vel = momentum·vel + g + wd·w`, `w -= lr·vel`
+  (`Tensor::sgd_momentum_update`, estilo PyTorch). Defaults
+  `momentum = 0.9`, `weight_decay = 0.01`. `sgd_step([params], lr)`
+  (sin momentum ni estado) intacto.
+- `constructors.optimizer`: `"rmsprop"` válido (antes rechazado) +
+  campos `alpha`/`momentum` en defaults y validación `[0, 1)`.
+- Tests: `adamw_y_rmsprop_y_sgd_momentum_entrenan` (los tres bajan
+  `mse` en `y = 3x + 2`, 800 pasos), `optimizadores_nuevos_errores_claros`
+  (lr 0, alpha/epsilon/momentum fuera de rango, aridad, sin vars) y
+  los de `constructors` actualizados (`describe` con `alpha`/
+  `momentum`, `rmsprop` válido, `nadam` rechazado). Suite
+  completa: **473 pasados, 0 fallidos, 3 ignorados** en ambos
+  modos; `fmt --check` y `clippy -D warnings` limpios en ambos.
+- Ejemplo: `examples/optimizadores.tlang` (400 pasos: adamw loss
+  0.026, rmsprop 0.00023, sgd+momentum 0.00017 en el mismo problema).
+
 #### Asset `.exe` del Release 1.5.2 sin Inno Setup (2026-12-20)
 
 - Esta máquina no tiene Inno Setup ni NSIS, así que el instalador

@@ -209,6 +209,76 @@ fn adam_entrena_regresion() {
 }
 
 #[test]
+fn adamw_y_rmsprop_y_sgd_momentum_entrenan() {
+    for (label, opt_line, final_limit) in [
+        ("adamw_regresion", "let opt = adamw([w, b], 0.05)\n", 0.05),
+        (
+            "rmsprop_regresion",
+            "let opt = rmsprop([w, b], 0.05, 0.99, 0.00000001, 0.0)\n",
+            0.1,
+        ),
+        (
+            "sgdm_regresion",
+            "let opt = sgd([w, b], 0.05, 0.9, 0.0)\n",
+            0.1,
+        ),
+    ] {
+        let full = format!(
+            "let X = [[1.0], [2.0], [3.0], [4.0]]\nlet Y = [[5.0], [8.0], [11.0], [14.0]]\nlet w = var([[0.0]])\nlet b = var(0.0)\n{opt_line}for step in 0..800 {{\n    let loss = mse(X @ w + b, Y)\n    loss.backward()\n    opt.step()\n    opt.zero_grad()\n}}\nwrite(mse(X @ w + b, Y))\n<end>\n"
+        );
+        let output = run_source(label, &full);
+        let stdout = assert_success(&output);
+        let final_loss = first_float(stdout.lines().last().unwrap_or(""));
+        assert!(
+            final_loss < final_limit,
+            "{} loss final: {} ({:?})",
+            label,
+            final_loss,
+            stdout
+        );
+    }
+}
+
+#[test]
+fn optimizadores_nuevos_errores_claros() {
+    for (label, source, needle) in [
+        (
+            "rmsprop_lr_cero",
+            "let w = var([[0.0]])\nlet o = rmsprop([w], 0.0)\n<end>\n",
+            "rmsprop: la tasa debe ser positiva",
+        ),
+        (
+            "rmsprop_alpha_malo",
+            "let w = var([[0.0]])\nlet o = rmsprop([w], 0.01, 1.5)\n<end>\n",
+            "rmsprop: alpha debe cumplir",
+        ),
+        (
+            "rmsprop_eps_cero",
+            "let w = var([[0.0]])\nlet o = rmsprop([w], 0.01, 0.99, 0.0)\n<end>\n",
+            "rmsprop: epsilon debe ser positivo",
+        ),
+        (
+            "sgd_momentum_malo",
+            "let w = var([[0.0]])\nlet o = sgd([w], 0.01, 1.0)\n<end>\n",
+            "sgd: el momentum debe cumplir",
+        ),
+        (
+            "adamw_aridad",
+            "let w = var([[0.0]])\nlet o = adamw([w])\n<end>\n",
+            "adam espera (params, lr",
+        ),
+        (
+            "sgd_sin_vars",
+            "let o = sgd([[1.0]], 0.01)\n<end>\n",
+            "sgd espera una variable",
+        ),
+    ] {
+        let output = run_source(label, source);
+        assert_error_contains(&output, needle);
+    }
+}
+
+#[test]
 fn gather_argmax_item() {
     let code = concat!(
         "let tabla = var([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]])\n",

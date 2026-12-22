@@ -128,7 +128,7 @@ write(constructors.describe(constructors.chat()))
     );
     assert_eq!(
         lines[3],
-        "optimizer(name=\"adam\", lr=0.001, beta1=0.9, beta2=0.999, epsilon=0.00000001, weight_decay=0.01)"
+        "optimizer(name=\"adam\", lr=0.001, beta1=0.9, beta2=0.999, epsilon=0.00000001, alpha=0.99, momentum=0.9, weight_decay=0.01)"
     );
     assert_eq!(
         lines[4],
@@ -519,7 +519,11 @@ fn errores_de_rango_y_enums_de_data_optimizer_tokenizer_chat() {
         ("data", "max_length := 0", "mayor o igual que 1"),
         ("data", "num_workers := -1", "mayor o igual que 0"),
         ("data", "path := 123", "debe ser un texto"),
-        ("optimizer", "name := \"rmsprop\"", "adam, adamw, sgd"),
+        (
+            "optimizer",
+            "name := \"nadam\"",
+            "adam, adamw, sgd, rmsprop",
+        ),
         ("optimizer", "lr := 0.0", "mayor que 0"),
         ("optimizer", "beta1 := 1.0", "[0, 1)"),
         ("optimizer", "beta2 := -0.1", "[0, 1)"),

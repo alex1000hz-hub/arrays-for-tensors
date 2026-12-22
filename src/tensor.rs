@@ -1073,6 +1073,66 @@ impl Tensor {
         }
     }
 
+    /// Un paso de RMSprop: `v = alpha·v + (1−alpha)·g²`,
+    /// `w -= lr·g/(√v + ε)` con decay desacoplado (`wd·w`).
+    pub fn rmsprop_update(
+        &mut self,
+        grad: &Tensor,
+        v: &mut Tensor,
+        lr: f64,
+        weight_decay: f64,
+        alpha: f64,
+        epsilon: f64,
+    ) {
+        self.version = self.version.saturating_add(1);
+        v.version = v.version.saturating_add(1);
+        for i in 0..self.data.len() {
+            self.data[i] -= lr * weight_decay * self.data[i];
+            let g = grad.data[i];
+            v.data[i] = alpha * v.data[i] + (1.0 - alpha) * g * g;
+            self.data[i] -= lr * g / (v.data[i].sqrt() + epsilon);
+        }
+        if self.dtype == DType::F32 {
+            for value in &mut self.data {
+                *value = DType::F32.cast(*value);
+            }
+        }
+        if v.dtype == DType::F32 {
+            for value in &mut v.data {
+                *value = DType::F32.cast(*value);
+            }
+        }
+    }
+
+    /// Un paso de SGD con momentum clásico: `vel = momentum·vel + g +
+    /// wd·w`, `w -= lr·vel` (decay sobre el gradiente, estilo PyTorch).
+    pub fn sgd_momentum_update(
+        &mut self,
+        grad: &Tensor,
+        velocity: &mut Tensor,
+        lr: f64,
+        weight_decay: f64,
+        momentum: f64,
+    ) {
+        self.version = self.version.saturating_add(1);
+        velocity.version = velocity.version.saturating_add(1);
+        for i in 0..self.data.len() {
+            let g = grad.data[i] + weight_decay * self.data[i];
+            velocity.data[i] = momentum * velocity.data[i] + g;
+            self.data[i] -= lr * velocity.data[i];
+        }
+        if self.dtype == DType::F32 {
+            for value in &mut self.data {
+                *value = DType::F32.cast(*value);
+            }
+        }
+        if velocity.dtype == DType::F32 {
+            for value in &mut velocity.data {
+                *value = DType::F32.cast(*value);
+            }
+        }
+    }
+
     pub fn sqrt(&self) -> Result<Tensor, String> {
         if self.data.iter().any(|v| *v < 0.0) {
             return Err("sqrt de un número negativo".to_string());

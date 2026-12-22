@@ -120,12 +120,26 @@ struct LoaderState {
     cursor: usize,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum OptKind {
+    Adam,
+    Rmsprop,
+    Sgd,
+}
+
 struct AdamState {
     params: Vec<VarHandle>,
     lr: f64,
     weight_decay: f64,
+    kind: OptKind,
+    beta1: f64,
+    beta2: f64,
+    epsilon: f64,
+    alpha: f64,
+    momentum: f64,
     m: Vec<Tensor>,
     v: Vec<Tensor>,
+    velocity: Vec<Tensor>,
     t: i64,
 }
 
@@ -584,15 +598,51 @@ impl<'a> Interpreter<'a> {
                 let t = self.optimizers[index].t;
                 let lr = self.optimizers[index].lr;
                 let wd = self.optimizers[index].weight_decay;
+                let kind = self.optimizers[index].kind;
+                let beta1 = self.optimizers[index].beta1;
+                let beta2 = self.optimizers[index].beta2;
+                let epsilon = self.optimizers[index].epsilon;
+                let alpha = self.optimizers[index].alpha;
+                let momentum = self.optimizers[index].momentum;
                 let params = self.optimizers[index].params.clone();
                 for (i, param) in params.iter().enumerate() {
                     let grad = param.borrow().grad.clone();
                     if let Some(grad) = grad {
                         let mut borrowed = param.borrow_mut();
-                        let AdamState { m, v, .. } = &mut self.optimizers[index];
-                        borrowed
-                            .data
-                            .adam_update(&grad, &mut m[i], &mut v[i], lr, wd, 0.9, 0.999, t);
+                        let state = &mut self.optimizers[index];
+                        match kind {
+                            OptKind::Adam => {
+                                borrowed.data.adam_update(
+                                    &grad,
+                                    &mut state.m[i],
+                                    &mut state.v[i],
+                                    lr,
+                                    wd,
+                                    beta1,
+                                    beta2,
+                                    t,
+                                );
+                            }
+                            OptKind::Rmsprop => {
+                                borrowed.data.rmsprop_update(
+                                    &grad,
+                                    &mut state.v[i],
+                                    lr,
+                                    wd,
+                                    alpha,
+                                    epsilon,
+                                );
+                            }
+                            OptKind::Sgd => {
+                                borrowed.data.sgd_momentum_update(
+                                    &grad,
+                                    &mut state.velocity[i],
+                                    lr,
+                                    wd,
+                                    momentum,
+                                );
+                            }
+                        }
                     }
                 }
                 Ok(Value::Nil)
@@ -2887,61 +2937,134 @@ impl<'a> Interpreter<'a> {
             return Ok(Value::Decimal(correct as f64 / rows as f64));
         }
 
-        if name == "adam" {
-            if args.len() != 2 && args.len() != 3 {
-                return Err("adam espera (params, lr[, weight_decay])".to_string());
+        if matches!(name, "adam" | "adamw" | "rmsprop" | "sgd") {
+            fn opt_number(value: &Value, what: &str) -> Result<f64, String> {
+                match value {
+                    Value::Number(number) => Ok(*number as f64),
+                    Value::Decimal(dec) => Ok(*dec),
+                    other => Err(format!(
+                        "{} espera un número, pero se obtuvo {}",
+                        what,
+                        other.type_name()
+                    )),
+                }
+            }
+            let is_adam = name == "adam" || name == "adamw";
+            let kind = match name {
+                "rmsprop" => OptKind::Rmsprop,
+                "sgd" => OptKind::Sgd,
+                _ => OptKind::Adam,
+            };
+            let expected = match name {
+                "adam" | "adamw" => (2..=3).contains(&args.len()),
+                "sgd" => (2..=4).contains(&args.len()),
+                _ => (2..=5).contains(&args.len()),
+            };
+            if !expected {
+                return Err(match name {
+                    "adam" | "adamw" => "adam espera (params, lr[, weight_decay])".to_string(),
+                    "sgd" => "sgd espera (params, lr[, momentum[, weight_decay]])".to_string(),
+                    _ => "rmsprop espera (params, lr[, alpha[, epsilon[, weight_decay]]])"
+                        .to_string(),
+                });
             }
             let params_value = self.eval_expr(&args[0])?;
-            let lr = match self.eval_expr(&args[1])? {
-                Value::Number(number) => number as f64,
-                Value::Decimal(dec) => dec,
-                other => {
-                    return Err(format!(
-                        "adam espera el learning rate como número, pero se obtuvo {}",
-                        other.type_name()
-                    ))
+            let lr = opt_number(&self.eval_expr(&args[1])?, name)?;
+            if !lr.is_finite() || lr <= 0.0 {
+                return Err(format!(
+                    "{}: la tasa debe ser positiva y finita (se obtuvo {})",
+                    name, lr
+                ));
+            }
+            // Defaults buenos: decay chico siempre, salvo 0.0 explícito.
+            let mut weight_decay = 0.01f64;
+            let mut momentum = 0.9f64;
+            let mut alpha = 0.99f64;
+            let mut epsilon = 1e-8f64;
+            if is_adam {
+                if args.len() == 3 {
+                    weight_decay = opt_number(&self.eval_expr(&args[2])?, name)?;
                 }
-            };
-            let weight_decay = if args.len() == 3 {
-                match self.eval_expr(&args[2])? {
-                    Value::Number(number) => number as f64,
-                    Value::Decimal(dec) => dec,
-                    other => {
-                        return Err(format!(
-                            "adam espera el weight decay como número, pero se obtuvo {}",
-                            other.type_name()
-                        ))
-                    }
+                if weight_decay < 0.0 || !weight_decay.is_finite() {
+                    return Err(format!(
+                        "{}: el weight decay no puede ser negativo ni no finito (se obtuvo {})",
+                        name, weight_decay
+                    ));
+                }
+            } else if kind == OptKind::Sgd {
+                if args.len() >= 3 {
+                    momentum = opt_number(&self.eval_expr(&args[2])?, name)?;
+                }
+                if args.len() == 4 {
+                    weight_decay = opt_number(&self.eval_expr(&args[3])?, name)?;
+                }
+                if !momentum.is_finite() || momentum < 0.0 || momentum >= 1.0 {
+                    return Err(format!(
+                        "sgd: el momentum debe cumplir 0 <= momentum < 1 (se obtuvo {})",
+                        momentum
+                    ));
+                }
+                if weight_decay < 0.0 || !weight_decay.is_finite() {
+                    return Err(format!(
+                        "sgd: el weight decay no puede ser negativo ni no finito (se obtuvo {})",
+                        weight_decay
+                    ));
                 }
             } else {
-                // Default bueno: decay chico siempre, salvo que el
-                // usuario pase 0.0 explícito para apagarlo.
-                0.01
-            };
-            if weight_decay < 0.0 {
-                return Err("adam: el weight decay no puede ser negativo".to_string());
+                // rmsprop: alpha, epsilon, weight_decay en ese orden.
+                if args.len() >= 3 {
+                    alpha = opt_number(&self.eval_expr(&args[2])?, name)?;
+                }
+                if args.len() >= 4 {
+                    epsilon = opt_number(&self.eval_expr(&args[3])?, name)?;
+                }
+                if args.len() == 5 {
+                    weight_decay = opt_number(&self.eval_expr(&args[4])?, name)?;
+                }
+                if !alpha.is_finite() || !(0.0..1.0).contains(&alpha) {
+                    return Err(format!(
+                        "rmsprop: alpha debe cumplir 0 <= alpha < 1 (se obtuvo {})",
+                        alpha
+                    ));
+                }
+                if !epsilon.is_finite() || epsilon <= 0.0 {
+                    return Err(format!(
+                        "rmsprop: epsilon debe ser positivo y finito (se obtuvo {})",
+                        epsilon
+                    ));
+                }
+                if weight_decay < 0.0 || !weight_decay.is_finite() {
+                    return Err(format!(
+                        "rmsprop: el weight decay no puede ser negativo ni no finito (se obtuvo {})",
+                        weight_decay
+                    ));
+                }
             }
             let mut handles: Vec<VarHandle> = Vec::new();
             collect_var_handles(&params_value, &mut handles);
             if handles.is_empty() {
-                return Err(
-                    "adam espera una variable var(...) o una lista de variables".to_string()
-                );
+                return Err(format!(
+                    "{} espera una variable var(...) o una lista de variables",
+                    name
+                ));
             }
-            let m = handles
-                .iter()
-                .map(|h| Tensor::zeros(h.borrow().data.shape().to_vec()))
-                .collect();
-            let v = handles
-                .iter()
-                .map(|h| Tensor::zeros(h.borrow().data.shape().to_vec()))
-                .collect();
+            let zeros = |h: &VarHandle| Tensor::zeros(h.borrow().data.shape().to_vec());
+            let m: Vec<Tensor> = handles.iter().map(&zeros).collect();
+            let v: Vec<Tensor> = handles.iter().map(&zeros).collect();
+            let velocity: Vec<Tensor> = handles.iter().map(&zeros).collect();
             self.optimizers.push(AdamState {
                 params: handles,
                 lr,
                 weight_decay,
+                kind,
+                beta1: 0.9,
+                beta2: 0.999,
+                epsilon,
+                alpha,
+                momentum,
                 m,
                 v,
+                velocity,
                 t: 0,
             });
             let id = (self.optimizers.len() - 1) as i64;

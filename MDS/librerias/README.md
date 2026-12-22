@@ -548,11 +548,13 @@ write(chat.role_format)
 
 | Campo | Defecto | Validación / significado |
 |---|---|---|
-| `name` | `"adam"` | `adam`, `adamw` o `sgd` |
+| `name` | `"adam"` | `adam`, `adamw`, `sgd` o `rmsprop` |
 | `lr` | `0.001` | Decimal `> 0`: pisa la tasa de `training` |
 | `beta1` | `0.9` | Decimal en `[0, 1)` |
 | `beta2` | `0.999` | Decimal en `[0, 1)` |
 | `epsilon` | `1e-8` | Decimal `> 0` |
+| `alpha` | `0.99` | Decimal en `[0, 1)`: decay de RMSprop |
+| `momentum` | `0.9` | Decimal en `[0, 1)`: momentum de SGD |
 | `weight_decay` | `0.01` | Decimal `>= 0` |
 
 `tokenizer`:
@@ -945,6 +947,15 @@ Por defecto también entrena mejor sin tocar nada: `adam(params, lr)`
 trae `weight_decay = 0.01`, `cross_entropy(...)` trae suavizado 0.05
 y `constructors.training` trae warmup del 5% de steps con scheduler
 cosine. Todo se apaga pasando el valor viejo explícito (`0.0`).
+
+Optimizadores como objetos (mismo `opt.step()` / `zero_grad()` /
+`set_lr` / `lr()` que `adam(...)`): `adamw(params, lr[, wd])` es el
+AdamW desacoplado con nombre legible; `rmsprop(params, lr[, alpha[,
+epsilon[, wd]]])` (defaults `alpha = 0.99`, `epsilon = 1e-8`,
+`wd = 0.01`); `sgd(params, lr[, momentum[, wd]]])` con momentum
+clásico como objeto (defaults `momentum = 0.9`, `wd = 0.01`). El
+`sgd_step([params], lr)` viejo (sin momentum) sigue existiendo.
+Ejemplo: [`examples/optimizadores.tlang`](../examples/optimizadores.tlang).
 
 Archivo int8 (`.tli`): `guardar_int8(ruta, params)` escribe 1 byte
 por peso más la escala por tensor, y `cargar_int8(ruta, params)`
