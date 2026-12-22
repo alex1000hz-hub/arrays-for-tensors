@@ -129,6 +129,17 @@ struct AdamState {
     t: i64,
 }
 
+/// Estado EMA de la librería `optimizers` (promedio móvil exponencial
+/// de los pesos): `shadow` acumula el promedio, `original` guarda los
+/// pesos al crear para poder restaurar.
+struct EmaState {
+    params: Vec<VarHandle>,
+    factor: f64,
+    shadow: Vec<Tensor>,
+    original: Vec<Tensor>,
+    paso: i64,
+}
+
 const MAX_CALL_DEPTH: usize = 25;
 const MAX_LOOP_STEPS: usize = 1000000;
 const MAX_STRING_CHARS: usize = 1_000_000;
@@ -140,6 +151,7 @@ struct Interpreter<'a> {
     functions: HashMap<String, (&'a [String], &'a [Stmt])>,
     loaded: HashSet<String>,
     optimizers: Vec<AdamState>,
+    ema_states: Vec<EmaState>,
     loaders: Vec<LoaderState>,
     call_depth: usize,
     steps: usize,
@@ -152,6 +164,7 @@ impl<'a> Interpreter<'a> {
             functions: HashMap::new(),
             loaded: HashSet::new(),
             optimizers: Vec::new(),
+            ema_states: Vec::new(),
             loaders: Vec::new(),
             call_depth: 0,
             steps: 0,
@@ -607,6 +620,156 @@ impl<'a> Interpreter<'a> {
             _ => Err(format!(
                 "'optimizer' no tiene el método '{}'. Métodos: step, zero_grad, set_lr, lr",
                 name
+            )),
+        }
+    }
+
+    /// EMA de la librería `optimizers`: el estado vive acá (como el
+    /// `AdamState` de `adam(...)`) porque los handles son `Rc`, que no
+    /// pueden ir en un registro global `Sync`.
+    fn ema_call(&mut self, id: &str, args: &[Value]) -> Result<Value, String> {
+        fn snapshot(index: usize, factor: f64, paso: i64) -> Value {
+            Value::Model(vec![
+                ("kind".to_string(), Value::Str("ema".to_string())),
+                ("id".to_string(), Value::Number(index as i64)),
+                ("factor".to_string(), Value::Decimal(factor)),
+                ("paso".to_string(), Value::Number(paso)),
+            ])
+        }
+        fn state_index(value: &Value, what: &str) -> Result<usize, String> {
+            let fields = match value {
+                Value::Model(fields) => fields,
+                other => {
+                    return Err(format!(
+                        "{} espera el estado devuelto por ema_crear, pero se obtuvo {}",
+                        what,
+                        other.type_name()
+                    ));
+                }
+            };
+            match fields.iter().find(|(k, _)| k == "id") {
+                Some((_, Value::Number(n))) if *n >= 0 => Ok(*n as usize),
+                _ => Err(format!("{}: estado EMA inválido (sin id)", what)),
+            }
+        }
+        match id {
+            "optimizers.ema_crear" => {
+                if args.len() != 2 {
+                    return Err(format!(
+                        "'{}' espera 2 argumento(s) ([params], factor), pero recibió {}",
+                        id,
+                        args.len()
+                    ));
+                }
+                let factor = match &args[1] {
+                    Value::Number(n) => *n as f64,
+                    Value::Decimal(d) => *d,
+                    other => {
+                        return Err(format!(
+                            "optimizers.ema_crear: el factor debe ser un número, pero se obtuvo {}",
+                            other.type_name()
+                        ));
+                    }
+                };
+                if !(0.0..1.0).contains(&factor) {
+                    return Err(format!(
+                        "optimizers.ema_crear: el factor debe cumplir 0 <= factor < 1 (se obtuvo {})",
+                        factor
+                    ));
+                }
+                let mut handles: Vec<VarHandle> = Vec::new();
+                collect_unique_var_handles(&args[0], &mut handles);
+                if handles.is_empty() {
+                    return Err(
+                        "optimizers.ema_crear espera variables var(...) o una lista de variables"
+                            .to_string(),
+                    );
+                }
+                let shadow: Vec<Tensor> = handles.iter().map(|h| h.borrow().data.clone()).collect();
+                let original = shadow.clone();
+                self.ema_states.push(EmaState {
+                    params: handles,
+                    factor,
+                    shadow,
+                    original,
+                    paso: 0,
+                });
+                let index = self.ema_states.len() - 1;
+                Ok(snapshot(index, factor, 0))
+            }
+            "optimizers.ema_update" => {
+                if args.len() != 1 {
+                    return Err(format!(
+                        "'{}' espera 1 argumento(s) (estado), pero recibió {}",
+                        id,
+                        args.len()
+                    ));
+                }
+                let index = state_index(&args[0], id)?;
+                if index >= self.ema_states.len() {
+                    return Err(
+                        "optimizers.ema_update: estado EMA inválido (id fuera de rango)"
+                            .to_string(),
+                    );
+                }
+                self.ema_states[index].paso += 1;
+                let factor = self.ema_states[index].factor;
+                let params = self.ema_states[index].params.clone();
+                for (i, param) in params.iter().enumerate() {
+                    let data = param.borrow().data.clone();
+                    if self.ema_states[index].shadow[i].shape() == data.shape() {
+                        let shadow_data: Vec<f64> = self.ema_states[index].shadow[i]
+                            .data()
+                            .iter()
+                            .zip(data.data().iter())
+                            .map(|(old, current)| factor * old + (1.0 - factor) * current)
+                            .collect();
+                        let shape = self.ema_states[index].shadow[i].shape().to_vec();
+                        let dtype = self.ema_states[index].shadow[i].dtype();
+                        let device = self.ema_states[index].shadow[i].device();
+                        match Tensor::new(shadow_data, shape) {
+                            Ok(t) => {
+                                self.ema_states[index].shadow[i] =
+                                    t.with_meta(dtype, device, crate::tensor::next_tensor_id());
+                            }
+                            Err(_) => {
+                                self.ema_states[index].shadow[i] = data.clone();
+                            }
+                        }
+                    } else {
+                        self.ema_states[index].shadow[i] = data;
+                    }
+                }
+                let state = &self.ema_states[index];
+                Ok(snapshot(index, state.factor, state.paso))
+            }
+            "optimizers.ema_apply" | "optimizers.ema_restore" => {
+                if args.len() != 1 {
+                    return Err(format!(
+                        "'{}' espera 1 argumento(s) (estado), pero recibió {}",
+                        id,
+                        args.len()
+                    ));
+                }
+                let is_apply = id == "optimizers.ema_apply";
+                let index = state_index(&args[0], id)?;
+                if index >= self.ema_states.len() {
+                    return Err(format!("{}: estado EMA inválido (id fuera de rango)", id));
+                }
+                let state = &self.ema_states[index];
+                let source = if is_apply {
+                    &state.shadow
+                } else {
+                    &state.original
+                };
+                for (param, saved) in state.params.iter().zip(source.iter()) {
+                    param.borrow_mut().data = saved.clone();
+                }
+                Ok(snapshot(index, state.factor, state.paso))
+            }
+            _ => Err(format!(
+                "Función de la librería 'optimizers' no encontrada: '{}'",
+                id
             )),
         }
     }
@@ -2992,6 +3155,9 @@ impl<'a> Interpreter<'a> {
                 self.loaded.insert(id.clone());
                 if id == "data.dataloader" {
                     return self.make_dataloader(args);
+                }
+                if id.starts_with("optimizers.ema_") {
+                    return self.ema_call(&id, args);
                 }
                 if id.starts_with("transformer.") && args.iter().any(|a| matches!(a, Value::Var(_)))
                 {

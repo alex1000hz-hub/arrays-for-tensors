@@ -1740,6 +1740,50 @@ ejemplos permanentes quedaron en `examples/` y en
   VMC; lo único sin verificar en hardware sigue siendo la
   ejecución real de los kernels CUDA en una GPU (Colab T4).
 
+### Release 1.5.3: librería `optimizers` (2026-12-21)
+
+- Librería nueva `optimizers` (aliases `optimizadores`, `optimizar`):
+  optimizar pesos y que el modelo pese menos, apoyada en lo que ya
+  existe (`adam(...)`, `sgd_step`, `.to(f32)`, `save_params(...)`)
+  sin romper APIs ni tests previos.
+- EMA: `ema_crear(params, factor)`, `ema_update(estado)`,
+  `ema_apply(estado)`, `ema_restore(estado)` (factor en `[0, 1)`). El
+  estado vive en el intérprete (`ema_states`), junto al `AdamState`
+  de `adam(...)`: los handles `var(...)` son `Rc` y no pueden ir en
+  un registro global `Sync` (primer intento con `Mutex` global falló
+  al compilar con E0277 y se rediseñó así).
+- Poda: `prune(params, umbral)` pone a cero `|w| <= umbral` (muta las
+  variables; tensor suelto devuelve copia) →
+  `Model{podados, total, fraccion_podada}`.
+- Precisión: `a_f32(params)` baja vars/tensores a f32 en el lugar.
+- Cuantización int8 simétrica por tensor: `cuantizar(x)` →
+  `Model{kind, n, scale, zp, min, max, error_max, q}` y
+  `desquantizar(empaquetado[, forma])`. La rejilla queda lista para
+  empaquetar en archivo sin cambiar la API; el formato binario de
+  disco queda para una pasada aparte (`save_params` sigue en JSON).
+- Medir: `count_params(params)`, `resumen(params)` →
+  `Model{n_params, ceros, fraccion_ceros, min, max, media,
+  bytes_f64/f32/f16/int8}`, `tamano_bytes(params[, fmt])`.
+- Tests: unitarios en `src/libraries/optimizers.rs` (+5:
+  bindings/resolve, prune muta vars y copia tensor, cuantizar/
+  desquantizar roundtrip, resumen/tamaño/conteo, a_f32) e
+  integración `tests/optimizers.rs` (+5: prune y conteo, EMA
+  aplica/restaura con un paso SGD real, cuantizar y tamaño, sin
+  collect y errores claros, ejemplo completo). El EMA no se testea
+  en unitarios porque el estado vive en el intérprete: va end-to-end.
+  Detalle atrapado por los tests: `w = var(...)` crea una variable
+  nueva (no muta el handle), así que el ejemplo y el test de EMA
+  mueven los pesos con el optimizador, como en entrenar de verdad.
+- Ejemplo: `examples/optimizers.tlang` (Adam + EMA 200 pasos:
+  loss 11.5 → ~2e-8; poda 2/36; f32; int8 con `error_max` 0.0094;
+  guarda con `save_params`). Suite completa: **463 pasados, 0
+  fallidos, 3 ignorados** en ambos modos (sin CUDA: 452 + 11
+  nuevos); `fmt --check` y `clippy -D warnings` limpios en ambos.
+  La corrida con CUDA estuvo bloqueada un rato por disco lleno en
+  E: (0 bytes libres por incremental debug de 5,5 GB): se borró
+  `target/debug/incremental` y etapas viejas de release (6,3 GB
+  liberados) y `check/test/clippy --features cuda` salieron verdes.
+
 #### Asset `.exe` del Release 1.5.2 sin Inno Setup (2026-12-20)
 
 - Esta máquina no tiene Inno Setup ni NSIS, así que el instalador

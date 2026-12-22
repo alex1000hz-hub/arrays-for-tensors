@@ -1,0 +1,213 @@
+//! Tests de integración de la librería `optimizers`: poda, EMA,
+//! cuantización int8, precisión f32 y conteo de parámetros.
+//!
+//! Ejecutan el binario como caja negra en una carpeta temporal única.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+static COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+fn unique_dir(label: &str) -> PathBuf {
+    let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    std::env::temp_dir().join(format!(
+        "tensorlang_optimizers_{}_{}_{}_{}",
+        label,
+        std::process::id(),
+        nanos,
+        n
+    ))
+}
+
+fn ensure_end(source: &str) -> String {
+    if source.trim_end().ends_with("<end>") {
+        source.to_string()
+    } else {
+        format!("{}\n<end>\n", source.trim_end())
+    }
+}
+
+fn run_program(dir: &Path, source: &str) -> Output {
+    fs::create_dir_all(dir).expect("crear carpeta temporal");
+    let path = dir.join("prog.tlang");
+    fs::write(&path, ensure_end(source)).expect("escribir programa temporal");
+    Command::new(env!("CARGO_BIN_EXE_tensorlang"))
+        .arg(&path)
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .output()
+        .expect("ejecutar el binario tensorlang")
+}
+
+fn stdout_of(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+fn stderr_of(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+fn assert_success(output: &Output) -> String {
+    assert!(
+        output.status.success(),
+        "exit={:?}\nstdout: {:?}\nstderr: {:?}",
+        output.status,
+        stdout_of(output),
+        stderr_of(output)
+    );
+    stdout_of(output)
+}
+
+fn assert_error_contains(output: &Output, needle: &str) {
+    assert!(
+        !output.status.success(),
+        "se esperaba exit != 0\nstdout: {:?}\nstderr: {:?}",
+        stdout_of(output),
+        stderr_of(output)
+    );
+    let stderr = stderr_of(output);
+    assert!(
+        stderr.contains(needle),
+        "stderr {:?} debería contener {:?}",
+        stderr,
+        needle
+    );
+}
+
+#[test]
+fn prune_y_conteo() {
+    let dir = unique_dir("prune");
+    let code = r#"collect optimizers
+let w = var([[0.001, 2.0], [0.0, -0.005]])
+write(optimizers.count_params([w]))
+let r = optimizers.prune([w], 0.01)
+write(r.podados)
+write(r.total)
+write(w)
+write(optimizers.resumen([w]).ceros)
+write("ok")
+"#;
+    let output = run_program(&dir, code);
+    let stdout = assert_success(&output);
+    assert!(
+        stdout.contains("\n3\n4\n"),
+        "stdout debería mostrar podados=3 total=4: {:?}",
+        stdout
+    );
+    assert!(stdout.contains("3\nok\n"), "ceros tras podar: {:?}", stdout);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn ema_aplica_y_restaura() {
+    let dir = unique_dir("ema");
+    // Un paso de SGD sobre el mismo handle (como en entrenar de
+    // verdad): en w = 0 el gradiente de (w-2)^2 vale -4, así que con
+    // lr 1, w = 4.0. El EMA con factor 0.5 promedia 0.5*0 + 0.5*4 = 2.
+    let code = r#"collect optimizers
+let w = var([[0.0]])
+let ema = optimizers.ema_crear([w], 0.5)
+let loss = (w - 2.0) * (w - 2.0)
+loss.backward()
+sgd_step([w], 1.0)
+zero_grad([w])
+write(w)
+write(optimizers.ema_update(ema).paso)
+optimizers.ema_apply(ema)
+write(w)
+optimizers.ema_restore(ema)
+write(w)
+write("ok")
+"#;
+    let output = run_program(&dir, code);
+    let stdout = assert_success(&output);
+    assert!(stdout.contains("[[4]]"), "SGD llevo w a 4: {:?}", stdout);
+    assert!(stdout.contains("\n1\n"), "paso 1: {:?}", stdout);
+    assert!(
+        stdout.contains("[[2]]"),
+        "EMA aplicado 0.5*0+0.5*4=2: {:?}",
+        stdout
+    );
+    assert!(stdout.contains("[[0]]"), "restaurado a 0: {:?}", stdout);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn cuantizar_y_tamano() {
+    let dir = unique_dir("cuantizar");
+    let code = r#"collect optimizers
+let t = [[0.0, 1.27], [-2.54, 0.635]]
+let p = optimizers.cuantizar(t)
+write(p.n)
+write(p.scale > 0.019 && p.scale < 0.021)
+write(p.error_max < 0.000001)
+let r = optimizers.desquantizar(p, t.shape)
+write(r.shape)
+write(optimizers.tamano_bytes(t, "f32"))
+write(optimizers.tamano_bytes(t, "int8"))
+write(optimizers.resumen(t).bytes_f64)
+write("ok")
+"#;
+    let output = run_program(&dir, code);
+    let stdout = assert_success(&output);
+    assert!(stdout.contains("\n4\n"), "n=4: {:?}", stdout);
+    assert!(stdout.contains("true\n"), "scale/error: {:?}", stdout);
+    assert!(
+        stdout.contains("[2, 2]"),
+        "shape reconstruida: {:?}",
+        stdout
+    );
+    assert!(stdout.contains("\n16\n"), "f32 4x4=16: {:?}", stdout);
+    assert!(stdout.contains("\n4\n"), "int8 4x1=4: {:?}", stdout);
+    assert!(stdout.contains("\n32\n"), "f64 4x8=32: {:?}", stdout);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn sin_collect_falla_y_errores_claros() {
+    let dir = unique_dir("sincollect");
+    let code = "write(optimizers.prune([var([[1.0]])], 0.1))\n";
+    let output = run_program(&dir, code);
+    assert!(!output.status.success(), "sin collect debe fallar");
+    let _ = fs::remove_dir_all(&dir);
+
+    let dir2 = unique_dir("errores");
+    let code2 = r#"collect optimizers
+write(optimizers.prune("x", 0.1))
+"#;
+    let output2 = run_program(&dir2, code2);
+    assert_error_contains(&output2, "optimizers.prune");
+    let _ = fs::remove_dir_all(&dir2);
+
+    let dir3 = unique_dir("errores2");
+    let code3 = r#"collect optimizers
+let w = var([[1.0]])
+write(optimizers.ema_crear([w], 1.0))
+"#;
+    let output3 = run_program(&dir3, code3);
+    assert_error_contains(&output3, "ema_crear");
+    let _ = fs::remove_dir_all(&dir3);
+}
+
+#[test]
+fn ejemplo_entrena_y_pesa_menos() {
+    let dir = unique_dir("ejemplo");
+    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/optimizers.tlang");
+    let source = fs::read_to_string(&example).expect("leer examples/optimizers.tlang");
+    let output = run_program(&dir, &source);
+    let stdout = assert_success(&output);
+    assert!(stdout.contains("ok\n"), "ejemplo completo: {:?}", stdout);
+    assert!(
+        stdout.contains("int8:"),
+        "cuantización reportada: {:?}",
+        stdout
+    );
+    let _ = fs::remove_dir_all(&dir);
+}

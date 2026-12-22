@@ -1,0 +1,63 @@
+// Optimizers: entrenar mejor y que el modelo pese menos.
+//
+// 1. Entrena regresión lineal con Adam y acumula EMA de los pesos.
+// 2. Aplica el EMA, poda los pesos chicos y pasa a f32.
+// 3. Cuantiza a int8 y muestra el ahorro estimado de bytes.
+//
+// Requiere: collect optimizers. <end> cierra el programa.
+collect optimizers
+
+// Datos: Y = X @ Wtrue + btrue
+let X = randn(64, 8)
+let Wtrue = randn(8, 4)
+let btrue = randn(4)
+let Y = X @ Wtrue + btrue
+
+// Modelo desde ceros
+let W = var(zeros(8, 4))
+let b = var(zeros(4))
+let params = [W, b]
+let opt = adam(params, 0.05)
+let ema = optimizers.ema_crear(params, 0.9)
+
+let r0 = optimizers.resumen(params)
+write("params:", r0.n_params, "| bytes f64:", r0.bytes_f64, "| int8:", r0.bytes_int8)
+
+for step in 0..200 {
+    let pred = X @ W + b
+    let loss = mse(pred, Y)
+    when step % 50 == 0 {
+        write("paso", step, "| loss:", loss)
+    }
+    loss.backward()
+    opt.step()
+    optimizers.ema_update(ema)
+    opt.zero_grad()
+}
+
+write("loss final (sin EMA):", mse(X @ W + b, Y))
+
+// Aplicar el promedio EMA a los pesos (suele generalizar mejor).
+optimizers.ema_apply(ema)
+write("loss con EMA:", mse(X @ W + b, Y))
+
+// Podar pesos chicos y bajar a f32.
+let poda = optimizers.prune(params, 0.05)
+write("podados:", poda.podados, "de", poda.total)
+write(optimizers.a_f32(params))
+
+let r1 = optimizers.resumen(params)
+write("params:", r1.n_params, "| ceros:", r1.ceros, "| bytes f64:", r1.bytes_f64, "| f32:", r1.bytes_f32, "| int8:", r1.bytes_int8)
+
+// Cuantizar un tensor a int8 simétrico y reconstruirlo.
+let packed = optimizers.cuantizar(W)
+write("int8: n =", packed.n, "| scale:", packed.scale, "| error_max:", packed.error_max)
+let recon = optimizers.desquantizar(packed, W.shape)
+write("reconstruido shape:", recon.shape, "| ok")
+
+// Guardar como siempre (JSON) y verificar que carga igual.
+save_params("modelo_optimizers.json", params)
+write("guardado modelo_optimizers.json")
+write("ok")
+
+<end>

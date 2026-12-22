@@ -990,6 +990,20 @@ impl Tensor {
         }
     }
 
+    /// Reemplaza cada valor in-place aplicando `f` (lo usan poda y EMA
+    /// de la librería `optimizers` sobre variables `var(...)`).
+    pub fn apply_in_place<F: FnMut(f64) -> f64>(&mut self, mut f: F) {
+        self.version = self.version.saturating_add(1);
+        for value in &mut self.data {
+            *value = f(*value);
+        }
+        if self.dtype == DType::F32 {
+            for value in &mut self.data {
+                *value = DType::F32.cast(*value);
+            }
+        }
+    }
+
     /// `self -= scale * grad` (paso de SGD del autograd).
     pub fn sub_scaled(&mut self, grad: &Tensor, scale: f64) {
         self.version = self.version.saturating_add(1);

@@ -896,6 +896,47 @@ write(metrics.metricas_clasificacion([1, 1, 0], [1, 0, 0], 1).accuracy)
 <end>
 ```
 
+## `optimizers`
+
+Optimizar pesos y que el modelo pese menos, con `collect optimizers`
+(aliases `optimizadores` y `optimizar`). Se apoya en lo que ya existe
+(`adam(...)`, `opt.step()`, `.to(f32)`, `save_params(...)`) y suma el
+promedio móvil, la poda y la cuantización int8.
+
+| Bloque | Funciones |
+|---|---|
+| Pesos que entrenan mejor | `ema_crear(params, factor)`, `ema_update(estado)`, `ema_apply(estado)`, `ema_restore(estado)` (promedio móvil exponencial; `factor` en `[0, 1)`) |
+| Pesos que ocupan menos | `prune(params, umbral)` (poda por umbral), `a_f32(params)` (baja a precisión simple), `cuantizar(x)` → `Model{kind, n, scale, zp, min, max, error_max, q}`, `desquantizar(empaquetado[, forma])` |
+| Medir antes de tocar | `count_params(params)`, `resumen(params)` → `n_params`, `ceros`, `min/max/media`, `bytes_f64/f32/f16/int8`, `tamano_bytes(params[, formato])` |
+
+La poda pone a cero los pesos con `|w| <= umbral` (muta las
+variables; sobre un tensor suelto devuelve una copia podada). El
+estado EMA vive en el intérprete (como el `optimizer` de `adam(...)`):
+`ema_update` acumula el promedio, `ema_apply` lo copia a los pesos y
+`ema_restore` vuelve a los pesos de cuando se creó. `cuantizar` guarda
+la rejilla int8 simétrica por tensor (escala + códigos) dentro del
+`Model`: es el formato listo para empaquetar en archivo sin cambiar
+la API; `desquantizar` reconstruye el tensor. `tamano_bytes` estima
+bytes de datos puros; un archivo real suma encabezados o el JSON de
+`save_params`.
+
+Ejemplo completo y ejecutable:
+[`examples/optimizers.tlang`](../examples/optimizers.tlang).
+
+```tlang
+collect optimizers
+
+let w = var([[0.001, 2.0]])
+let ema = optimizers.ema_crear([w], 0.9)
+let p = optimizers.prune([w], 0.01)
+write(p.podados)
+write(optimizers.resumen([w]).bytes_f64)
+let packed = optimizers.cuantizar(w)
+write(packed.scale)
+
+<end>
+```
+
 ## `notebooks`
 
 Lee notas `.note` de MathNote (JSON `TENSORLANG-NOTE` con una o varias
