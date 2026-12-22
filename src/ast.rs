@@ -12,6 +12,12 @@ pub enum Stmt {
         params: Vec<String>,
         body: Vec<Stmt>,
     },
+    TreeDecl {
+        name: String,
+        params: Vec<(String, Option<String>)>,
+        ret: Option<String>,
+        body: Vec<Stmt>,
+    },
     Expr(Expr),
     When {
         arms: Vec<(Expr, Vec<Stmt>)>,

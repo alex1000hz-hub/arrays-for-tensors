@@ -11,6 +11,7 @@ pub enum TokenKind {
     Decimal(f64),
     Str(String),
     Let,
+    Tree,
     When,
     These,
     Didnt,
@@ -35,6 +36,7 @@ pub enum TokenKind {
     DotDot,
     Colon,
     ColonAssign,
+    Arrow,
     Assign,
     EqEq,
     NotEq,
@@ -184,6 +186,8 @@ pub fn tokenize(src: &str) -> Result<Vec<Token>, String> {
                 let text: String = chars[start..i].iter().collect();
                 let kind = if text == "let" {
                     TokenKind::Let
+                } else if text == "tree" {
+                    TokenKind::Tree
                 } else if text == "when" {
                     TokenKind::When
                 } else if text == "these" {
@@ -365,11 +369,19 @@ pub fn tokenize(src: &str) -> Result<Vec<Token>, String> {
                 i += 1;
             }
             '-' => {
-                tokens.push(Token {
-                    kind: TokenKind::Minus,
-                    line,
-                });
-                i += 1;
+                if chars.get(i + 1) == Some(&'>') {
+                    tokens.push(Token {
+                        kind: TokenKind::Arrow,
+                        line,
+                    });
+                    i += 2;
+                } else {
+                    tokens.push(Token {
+                        kind: TokenKind::Minus,
+                        line,
+                    });
+                    i += 1;
+                }
             }
             '*' => {
                 if chars.get(i + 1) == Some(&'*') {

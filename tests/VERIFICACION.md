@@ -1986,6 +1986,38 @@ ejemplos permanentes quedaron en `examples/` y en
   auditoría (0 bytes por incremental debug de 3,6 GB): se borró
   `target/debug/incremental` (3,9 GB liberados) y todo cerró verde.
 
+### Release 1.5.10: funciones con contrato `tree` (2026-12-22)
+
+- `tree nombre(param[: tipo], ...) [-> tipo] { ... }`: declaración
+  separada de `let f(...)` (esa sigue sin cambios). Lexer suma
+  keyword `tree` y token `->`; AST suma `Stmt::TreeDecl`; parser
+  valida nombres de tipo contra `validate_type` y rechaza
+  parámetros repetidos en la declaración.
+- Intérprete: `tree_functions` + `contracts` junto a `functions`.
+  Al llamar se valida cada argumento contra su tipo (con coerción
+  `number→decimal` de `validate_type`) y al retornar contra
+  `-> tipo`; romperlo da `Contrato roto en 'f': ...` con línea.
+  Prometer retorno y caer sin `return` también rompe. Sin
+  `: tipo`/`-> tipo` no hay chequeo en ese punto. Redeclarar con
+  `let` borra el contrato previo (y `tree` pisa a `let`).
+- GUI: `tree`, `bool`, `imagen` suman a keywords de resaltado.
+- Tests nuevos en `tests/language.rs` (+8):
+  `tree_contrato_cumple`, `tree_parametro_roto_falla`,
+  `tree_retorno_roto_falla`, `tree_sin_return_prometido_falla`,
+  `tree_coercion_number_a_decimal`,
+  `tree_sin_retorno_declarado_no_chequea_salida`,
+  `let_redefine_tree_borra_contrato`,
+  `tree_errores_de_declaracion`. Ejemplo `examples/tree.tlang`
+  corrido con la release (salida `hola ana / 12 / 2.5 / ok`) y
+  contrato roto demostrado en vivo (`area("tres", 4)` → error
+  claro, exit 1). Suite completa: **486 pasados, 0 fallidos,
+  3 ignorados** en ambos modos; `fmt --check` y
+  `clippy -D warnings` limpios en ambos (1 lint
+  `type_complexity` corregido con alias de tipo).
+- Nota de proceso: la corrida completa con CUDA quedó cortada
+  dos veces por reinicios del servidor; se repitió solo esa
+  corrida (sin repetir las ya verdes) y cerró exit 0.
+
 #### Asset `.exe` del Release 1.5.2 sin Inno Setup (2026-12-20)
 
 - Esta máquina no tiene Inno Setup ni NSIS, así que el instalador

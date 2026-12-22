@@ -192,6 +192,28 @@ Salida:
 Hola Atom
 ```
 
+### Función con contrato `tree`
+
+A diferencia de `let f(...)`, `tree` pone en un solo árbol lo que
+recibe y lo que promete devolver. Llamarla con un tipo equivocado
+o devolver otro tipo da `Contrato roto en 'f': ...`:
+
+```tlang
+tree area(ancho: number, alto: number) -> number {
+    return ancho * alto
+}
+
+write(area(3, 4))
+
+<end>
+```
+
+Salida:
+
+```text
+12
+```
+
 ### Loops con `for` / `while` y asignación sin `let`
 
 La asignación sin `let` muta una variable ya declarada (si no existe, da

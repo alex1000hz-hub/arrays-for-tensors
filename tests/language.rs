@@ -307,6 +307,167 @@ fn error_division_por_cero() {
     assert_error(&output);
 }
 
+// 12. `tree`: contrato de función (parámetros tipados + retorno prometido).
+#[test]
+fn tree_contrato_cumple() {
+    let output = run_source(
+        "tree_cumple",
+        r#"tree area(ancho: number, alto: number) -> number {
+    return ancho * alto
+}
+write(area(3, 4))
+"#,
+    );
+    assert_success_with_stdout(&output, "12\n");
+}
+
+#[test]
+fn tree_parametro_roto_falla() {
+    let output = run_source(
+        "tree_param_roto",
+        r#"tree saluda(nombre: number) -> stringt {
+    return "hola"
+}
+write(saluda("ana"))
+"#,
+    );
+    assert_error(&output);
+    let stderr = stderr_of(&output);
+    assert!(
+        stderr.contains("Contrato roto en 'saluda'"),
+        "stderr: {:?}",
+        stderr
+    );
+    assert!(stderr.contains("esperaba number"), "stderr: {:?}", stderr);
+}
+
+#[test]
+fn tree_retorno_roto_falla() {
+    let output = run_source(
+        "tree_retorno_roto",
+        r#"tree doble(n: number) -> number {
+    return "no es numero"
+}
+write(doble(2))
+"#,
+    );
+    assert_error(&output);
+    let stderr = stderr_of(&output);
+    assert!(
+        stderr.contains("Contrato roto en 'doble'"),
+        "stderr: {:?}",
+        stderr
+    );
+    assert!(stderr.contains("al retornar"), "stderr: {:?}", stderr);
+}
+
+#[test]
+fn tree_sin_return_prometido_falla() {
+    let output = run_source(
+        "tree_sin_return",
+        r#"tree eco(x: number) -> number {
+    let y = x + 1
+}
+write(eco(2))
+"#,
+    );
+    assert_error(&output);
+    assert!(
+        stderr_of(&output).contains("prometió retornar"),
+        "stderr: {:?}",
+        stderr_of(&output)
+    );
+}
+
+#[test]
+fn tree_coercion_number_a_decimal() {
+    // La misma coerción que `let x: decimal`: number entra como decimal.
+    let output = run_source(
+        "tree_decimal",
+        r#"tree mitad(n: decimal) -> decimal {
+    return n / 2.0
+}
+write(mitad(5))
+"#,
+    );
+    assert_success_with_stdout(&output, "2.5\n");
+}
+
+#[test]
+fn tree_sin_retorno_declarado_no_chequea_salida() {
+    let output = run_source(
+        "tree_sin_retorno",
+        r#"tree saluda(nombre: stringt) {
+    write("hola " + nombre)
+}
+saluda("ana")
+"#,
+    );
+    assert_success_with_stdout(&output, "hola ana\n");
+}
+
+#[test]
+fn let_redefine_tree_borra_contrato() {
+    // Redeclarar con `let` (sin tipos) pisa el contrato de `tree`.
+    let output = run_source(
+        "let_pisa_tree",
+        r#"tree f(n: number) -> number {
+    return n * 2
+}
+let f(n) {
+    return "texto"
+}
+write(f("cualquiera"))
+"#,
+    );
+    assert_success_with_stdout(&output, "texto\n");
+}
+
+#[test]
+fn tree_errores_de_declaracion() {
+    let output = run_source(
+        "tree_tipo_invalido",
+        r#"tree f(n: entero) -> number {
+    return n
+}
+"#,
+    );
+    assert_error(&output);
+    assert!(
+        stderr_of(&output).contains("tipo inválido"),
+        "stderr: {:?}",
+        stderr_of(&output)
+    );
+
+    let output = run_source(
+        "tree_retorno_invalido",
+        r#"tree f(n: number) -> entero {
+    return n
+}
+"#,
+    );
+    assert_error(&output);
+    assert!(
+        stderr_of(&output).contains("tipo inválido"),
+        "stderr: {:?}",
+        stderr_of(&output)
+    );
+
+    let output = run_source(
+        "tree_param_repetido",
+        r#"tree f(n: number, n: number) -> number {
+    return n
+}
+"#,
+    );
+    assert_error(&output);
+    assert!(
+        stderr_of(&output).contains("parámetro repetido"),
+        "stderr: {:?}",
+        stderr_of(&output)
+    );
+}
+
 // 11. Error de tipo: una anotación `number` no acepta un stringt.
 #[test]
 fn error_tipo_asignacion_a_number() {

@@ -175,6 +175,7 @@ impl Parser {
         self.chain_ops = 0;
         match self.peek_kind().clone() {
             TokenKind::Let => self.parse_let(),
+            TokenKind::Tree => self.parse_tree(),
             TokenKind::When => self.parse_when(),
             TokenKind::Model => self.parse_model_decl(),
             TokenKind::Collect => self.parse_collect(),
@@ -346,6 +347,95 @@ impl Parser {
             name,
             declared_type,
             value,
+        })
+    }
+
+    /// Tipo válido en un contrato `tree` (los mismos que acepta
+    /// `validate_type` para `let x: tipo`).
+    fn expect_contract_type(&mut self, what: &str) -> Result<String, String> {
+        if self.consume_if(&TokenKind::Colon) {
+            let type_line = self.peek_line();
+            let type_name = self.expect_identifier(what)?;
+            if !matches!(
+                type_name.as_str(),
+                "number" | "decimal" | "stringt" | "bool" | "tensor" | "model" | "imagen"
+            ) {
+                return Err(format!(
+                    "Error en línea {}: tipo inválido '{}' (tipos válidos: number, decimal, stringt, bool, tensor, model, imagen)",
+                    type_line, type_name
+                ));
+            }
+            Ok(type_name)
+        } else {
+            Err("sin tipo".to_string())
+        }
+    }
+
+    /// `tree nombre(param[: tipo], ...) [-> tipo] { ... }`
+    ///
+    /// Árbol de contrato: lo que la función necesita recibir (tipos
+    /// de parámetros) y lo que promete devolver (tipo de retorno).
+    /// A diferencia de `let f(...)`, cada parámetro puede declarar
+    /// su tipo y el retorno se promete con `-> tipo`.
+    fn parse_tree(&mut self) -> Result<Stmt, String> {
+        self.advance(); // tree
+        let name =
+            self.expect_identifier("se esperaba el nombre de la función después de 'tree'")?;
+        self.expect(
+            &TokenKind::LParen,
+            "se esperaba '(' después del nombre en la declaración 'tree'",
+        )?;
+        let mut params: Vec<(String, Option<String>)> = Vec::new();
+        if !self.is(&TokenKind::RParen) {
+            loop {
+                let param = self.expect_identifier("se esperaba el nombre de un parámetro")?;
+                if params.iter().any(|(existing, _)| existing == &param) {
+                    return Err(format!(
+                        "Error en línea {}: parámetro repetido '{}' en 'tree {}'",
+                        self.peek_line(),
+                        param,
+                        name
+                    ));
+                }
+                let declared = if self.is(&TokenKind::Colon) {
+                    Some(self.expect_contract_type(
+                        "se esperaba un tipo después de ':' en el parámetro",
+                    )?)
+                } else {
+                    None
+                };
+                params.push((param, declared));
+                if !self.consume_if(&TokenKind::Comma) {
+                    break;
+                }
+            }
+        }
+        self.expect(
+            &TokenKind::RParen,
+            "se esperaba ')' después de los parámetros",
+        )?;
+        let ret = if self.consume_if(&TokenKind::Arrow) {
+            let type_line = self.peek_line();
+            let type_name = self.expect_identifier("se esperaba un tipo después de '->'")?;
+            if !matches!(
+                type_name.as_str(),
+                "number" | "decimal" | "stringt" | "bool" | "tensor" | "model" | "imagen"
+            ) {
+                return Err(format!(
+                    "Error en línea {}: tipo inválido '{}' (tipos válidos: number, decimal, stringt, bool, tensor, model, imagen)",
+                    type_line, type_name
+                ));
+            }
+            Some(type_name)
+        } else {
+            None
+        };
+        let body = self.parse_block()?;
+        Ok(Stmt::TreeDecl {
+            name,
+            params,
+            ret,
+            body,
         })
     }
 

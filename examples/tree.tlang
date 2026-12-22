@@ -1,0 +1,36 @@
+// Funciones con contrato `tree`: lo que necesita recibir y lo que
+// promete devolver, todo en el árbol de la declaración.
+//
+//   tree nombre(param: tipo, ...) -> tipo { ... }
+//
+// - Al llamar, cada argumento se valida contra su tipo declarado.
+// - Al retornar, el valor se valida contra el `-> tipo` prometido.
+// - `let f(...)` viejo sigue igual, sin contratos.
+//
+// Si un contrato se rompe, el error lo dice antes de seguir:
+//   Contrato roto en 'area': el parámetro 'ancho' esperaba number,
+//   pero se obtuvo stringt
+tree area(ancho: number, alto: number) -> number {
+    return ancho * alto
+}
+
+tree saluda(nombre: stringt) -> stringt {
+    return "hola " + nombre
+}
+
+tree mitad(n: decimal) -> decimal {
+    return n / 2.0
+}
+
+write(saluda("ana"))
+write(area(3, 4))
+write(mitad(5))
+
+// Descomenta cualquiera de estas dos líneas para ver el contrato
+// romper con error claro (exit != 0):
+// write(area("tres", 4))
+// write(area(3))
+
+write("ok")
+
+<end>

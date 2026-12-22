@@ -172,9 +172,25 @@ const MAX_STRING_CHARS: usize = 1_000_000;
 const MAX_LIST_ITEMS: usize = 1_000_000;
 const MAX_LIST_DEPTH: usize = 100;
 
+/// Contrato de una función `tree`: tipos de parámetros y tipo
+/// prometido de retorno. Las funciones `let` viejas no tienen
+/// contrato (sin chequeo).
+#[derive(Clone)]
+struct Contract {
+    params: Vec<(String, Option<String>)>,
+    ret: Option<String>,
+}
+
+type TreeParams<'a> = &'a [(String, Option<String>)];
+type TreeBody<'a> = &'a [Stmt];
+
 struct Interpreter<'a> {
     scopes: Vec<HashMap<String, Value>>,
+    // `let f(...)`: nombres del AST. `tree f(...)`: tuplas del AST
+    // (nombre, tipo opcional); se unifican derivando nombres al llamar.
     functions: HashMap<String, (&'a [String], &'a [Stmt])>,
+    tree_functions: HashMap<String, (TreeParams<'a>, TreeBody<'a>)>,
+    contracts: HashMap<String, Contract>,
     loaded: HashSet<String>,
     optimizers: Vec<AdamState>,
     ema_states: Vec<EmaState>,
@@ -189,6 +205,8 @@ impl<'a> Interpreter<'a> {
         Interpreter {
             scopes: vec![HashMap::new()],
             functions: HashMap::new(),
+            tree_functions: HashMap::new(),
+            contracts: HashMap::new(),
             loaded: HashSet::new(),
             optimizers: Vec::new(),
             ema_states: Vec::new(),
@@ -2052,6 +2070,28 @@ impl<'a> Interpreter<'a> {
             Stmt::FnDecl { name, params, body } => {
                 self.functions
                     .insert(name.clone(), (params.as_slice(), body.as_slice()));
+                // Redeclarar con `let` borra cualquier contrato previo.
+                self.tree_functions.remove(name);
+                self.contracts.remove(name);
+                Ok(Flow::Normal)
+            }
+            Stmt::TreeDecl {
+                name,
+                params,
+                ret,
+                body,
+            } => {
+                self.tree_functions
+                    .insert(name.clone(), (params.as_slice(), body.as_slice()));
+                // Una `tree` pisa a una `let` anterior con el mismo nombre.
+                self.functions.remove(name);
+                self.contracts.insert(
+                    name.clone(),
+                    Contract {
+                        params: params.clone(),
+                        ret: ret.clone(),
+                    },
+                );
                 Ok(Flow::Normal)
             }
             Stmt::Expr(expr) => {
@@ -3378,21 +3418,35 @@ impl<'a> Interpreter<'a> {
             return self.call_value(Value::NativeFn(id), &evaluated_args);
         }
 
-        let (params, body) = match self.functions.get(name) {
-            Some(definition) => *definition,
-            None => {
-                return Err(format!(
-                    "Función no definida: '{}' (se esperaba que existiera)",
-                    name
-                ))
-            }
+        // Resolución: `let f(...)` (sin contrato) o `tree f(...)`
+        // (con contrato). Los nombres de parámetros de `tree`
+        // viven en tuplas (nombre, tipo) del AST.
+        let (param_names, contract, body) = if let Some(contract) = self.contracts.get(name) {
+            let (tree_params, body) = match self.tree_functions.get(name) {
+                Some(definition) => *definition,
+                None => {
+                    return Err(format!(
+                        "Función no definida: '{}' (se esperaba que existiera)",
+                        name
+                    ))
+                }
+            };
+            let names: Vec<String> = tree_params.iter().map(|(p, _)| p.clone()).collect();
+            (names, Some(contract.clone()), body)
+        } else if let Some((params, body)) = self.functions.get(name) {
+            ((*params).to_vec(), None, *body)
+        } else {
+            return Err(format!(
+                "Función no definida: '{}' (se esperaba que existiera)",
+                name
+            ));
         };
 
-        if params.len() != args.len() {
+        if param_names.len() != args.len() {
             return Err(format!(
                 "La función '{}' espera {} argumento(s), pero recibió {}",
                 name,
-                params.len(),
+                param_names.len(),
                 args.len()
             ));
         }
@@ -3402,8 +3456,29 @@ impl<'a> Interpreter<'a> {
             evaluated_args.push(self.eval_expr(arg)?);
         }
 
+        // Contrato de entrada: cada argumento contra su tipo
+        // declarado (misma validación/coerción que `let x: tipo`).
+        if let Some(contract) = &contract {
+            for (i, value) in evaluated_args.iter_mut().enumerate() {
+                let (param_name, declared) = &contract.params[i];
+                if let Some(declared_type) = declared {
+                    let got = value.type_name();
+                    let raw = std::mem::replace(value, Value::Nil);
+                    match validate_type(param_name, Some(declared_type), raw) {
+                        Ok(validated) => *value = validated,
+                        Err(_) => {
+                            return Err(format!(
+                                "Contrato roto en '{}': el parámetro '{}' esperaba {}, pero se obtuvo {}",
+                                name, param_name, declared_type, got
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+
         let mut param_scope: HashMap<String, Value> = HashMap::new();
-        for (param, value) in params.iter().zip(evaluated_args) {
+        for (param, value) in param_names.iter().zip(evaluated_args) {
             param_scope.insert(param.clone(), value);
         }
 
@@ -3440,8 +3515,35 @@ impl<'a> Interpreter<'a> {
         }
 
         match result {
-            Ok(Flow::Return(value)) => Ok(value),
-            Ok(Flow::Normal) => Ok(Value::Nil),
+            Ok(Flow::Return(value)) => {
+                // Contrato de salida: lo devuelto contra lo prometido
+                // con `-> tipo`. Sin `->` no hay chequeo (como `let`).
+                if let Some(contract) = &contract {
+                    if let Some(declared_type) = &contract.ret {
+                        let got = value.type_name();
+                        return match validate_type(name, Some(declared_type), value) {
+                            Ok(validated) => Ok(validated),
+                            Err(_) => Err(format!(
+                                "Contrato roto en '{}': se esperaba {} al retornar, pero se obtuvo {}",
+                                name, declared_type, got
+                            )),
+                        };
+                    }
+                }
+                Ok(value)
+            }
+            Ok(Flow::Normal) => {
+                if let Some(contract) = &contract {
+                    if contract.ret.is_some() {
+                        return Err(format!(
+                            "Contrato roto en '{}': prometió retornar {} pero terminó sin return",
+                            name,
+                            contract.ret.as_deref().unwrap_or("")
+                        ));
+                    }
+                }
+                Ok(Value::Nil)
+            }
             Ok(Flow::Break) => Err("break fuera de un bucle".to_string()),
             Ok(Flow::Continue) => Err("continue fuera de un bucle".to_string()),
             Err(e) => Err(e),

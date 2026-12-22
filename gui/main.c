@@ -156,9 +156,10 @@ static void apply_tag_range(GtkTextBuffer *buffer, GtkTextTag *tag,
 static gboolean is_keyword(const char *word, size_t len)
 {
     static const char *keywords[] = {
-        "let",   "when",  "these", "didnt", "collect", "alias", "model",
+        "let",   "tree",  "when",  "these", "didnt", "collect", "alias", "model",
         "for",   "in",    "while", "break", "continue", "return",
-        "true",  "false", "number", "decimal", "stringt", "tensor",
+        "true",  "false", "number", "decimal", "stringt", "bool", "tensor",
+        "imagen",
     };
     for (size_t i = 0; i < G_N_ELEMENTS(keywords); i++) {
         if (strlen(keywords[i]) == len &&
