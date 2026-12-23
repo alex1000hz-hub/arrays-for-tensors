@@ -25,7 +25,7 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Tests
         run: cargo test
-      - name: CUDA (sin GPU en CI: debe compilar y caer a CPU)
+      - name: "CUDA (sin GPU en CI, debe compilar y caer a CPU)"
         run: |
           cargo clippy --all-targets --features cuda -- -D warnings
           cargo test --features cuda --test cuda
