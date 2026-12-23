@@ -2788,6 +2788,20 @@ impl<'a> Interpreter<'a> {
             return tensor_builtin(name, &evaluated_args);
         }
 
+        if name == "seed" || name == "semilla" {
+            if args.len() != 1 {
+                return Err(format!(
+                    "'{}' espera 1 argumento (la semilla), pero recibió {}",
+                    name,
+                    args.len()
+                ));
+            }
+            let value = self.eval_expr(&args[0])?;
+            let n = value_to_int(&value, &format!("el argumento de '{}'", name))?;
+            crate::tensor::seed_rng(n as u64);
+            return Ok(Value::Nil);
+        }
+
         if name == "var" {
             if args.len() != 1 {
                 return Err("var espera 1 argumento (tensor o número)".to_string());

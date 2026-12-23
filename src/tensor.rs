@@ -302,7 +302,61 @@ fn flat_index(index: &[usize], strides: &[usize]) -> usize {
     index.iter().zip(strides.iter()).map(|(i, s)| i * s).sum()
 }
 
+/// Estado del generador global cuando el programa fija una semilla
+/// (`semilla(n)` / `seed(n)` en el lenguaje). Sin semilla, cada
+/// llamada a `rand`/`randn` siembra desde el reloj, como hasta 1.5.x.
+static RNG_STATE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static RNG_SEEDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Fija la semilla del generador global: misma semilla => misma
+/// secuencia de `rand`/`randn` (y de todo lo que cuelga de
+/// `Tensor::rand`: dropout, pesos de capas). Los bits del entero se
+/// mezclan con una constante para que semillas chicas (0, 1, 42...)
+/// no arranquen el xorshift en un estado pobre.
+pub fn seed_rng(seed: u64) {
+    use std::sync::atomic::Ordering;
+    let mut state = seed ^ 0x9E3779B97F4A7C15;
+    if state == 0 {
+        state = 0x2545F4914F6CDD1D;
+    }
+    RNG_STATE.store(state, Ordering::SeqCst);
+    RNG_SEEDED.store(true, Ordering::SeqCst);
+}
+
+fn xorshift64star(state: &mut u64) -> u64 {
+    *state ^= *state >> 12;
+    *state ^= *state << 25;
+    *state ^= *state >> 27;
+    state.wrapping_mul(0x2545F4914F6CDD1D)
+}
+
 fn rand_values(count: usize) -> Vec<f64> {
+    use std::sync::atomic::Ordering;
+    let mut data = Vec::with_capacity(count);
+    if RNG_SEEDED.load(Ordering::SeqCst) {
+        // Secuencia global compartida: las llamadas avanzan el mismo
+        // estado (el CAS lo hace seguro en cualquier contexto).
+        for _ in 0..count {
+            let mut prev = RNG_STATE.load(Ordering::SeqCst);
+            loop {
+                let mut state = prev;
+                let x = xorshift64star(&mut state);
+                match RNG_STATE.compare_exchange_weak(
+                    prev,
+                    state,
+                    Ordering::SeqCst,
+                    Ordering::SeqCst,
+                ) {
+                    Ok(_) => {
+                        data.push(((x >> 11) as f64) / ((1u64 << 53) as f64));
+                        break;
+                    }
+                    Err(actual) => prev = actual,
+                }
+            }
+        }
+        return data;
+    }
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos() as u64)
@@ -311,13 +365,8 @@ fn rand_values(count: usize) -> Vec<f64> {
     if state == 0 {
         state = 0x2545F4914F6CDD1D;
     }
-    let mut data = Vec::with_capacity(count);
     for _ in 0..count {
-        // xorshift64*
-        state ^= state >> 12;
-        state ^= state << 25;
-        state ^= state >> 27;
-        let x = state.wrapping_mul(0x2545F4914F6CDD1D);
+        let x = xorshift64star(&mut state);
         data.push(((x >> 11) as f64) / ((1u64 << 53) as f64));
     }
     data

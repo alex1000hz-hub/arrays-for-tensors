@@ -299,3 +299,41 @@ fn tensor_summary_vacio_y_errores() {
     let output = run_source("summary_arg", "write([[1]].summary(1))\n");
     assert_error_contains(&output, "'summary' espera 0 argumentos");
 }
+
+#[test]
+fn semilla_determinista() {
+    // Misma semilla => misma secuencia (randn y rand comparten el
+    // generador y la secuencia continua entre llamadas); otra
+    // semilla => otra secuencia. Valores fijados al algoritmo actual.
+    let output = run_source(
+        "semilla",
+        concat!(
+            "semilla(42)\n",
+            "write(randn(2, 2))\n",
+            "write(rand(3))\n",
+            "semilla(42)\n",
+            "write(randn(2, 2))\n",
+            "write(rand(3))\n",
+            "seed(7)\n",
+            "write(rand(2))\n",
+        ),
+    );
+    assert_success_with_stdout(
+        &output,
+        "[[0.25082516255876386, 0.04666134800194286], [0.17682463132061896, -0.2593292972715813]]\n\
+         [0.8070075367247221, 0.5199935267075775, 0.8256282516629384]\n\
+         [[0.25082516255876386, 0.04666134800194286], [0.17682463132061896, -0.2593292972715813]]\n\
+         [0.8070075367247221, 0.5199935267075775, 0.8256282516629384]\n\
+         [0.3973336773078522, 0.5905832143364661]\n",
+    );
+}
+
+#[test]
+fn semilla_errores() {
+    let output = run_source("semilla_sin_arg", "semilla()\n");
+    assert_error_contains(&output, "'semilla' espera 1 argumento");
+    let output = run_source("semilla_decimal", "semilla(1.5)\n");
+    assert_error_contains(&output, "debe ser un número entero");
+    let output = run_source("semilla_texto", "semilla(\"x\")\n");
+    assert_error_contains(&output, "debe ser un número entero");
+}
