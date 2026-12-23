@@ -2137,5 +2137,37 @@ ejemplos permanentes quedaron en `examples/` y en
   carpeta temporal (892 archivos, CLI 1.5.12 OK, GUI junto al CLI).
   Ambas webs en 1.5.12.
 
+### Release 1.5.13: helpers de spawn de GLib en el paquete (2026-12-22)
+
+- **Bug (encontrado probando la 1.5.12 instalada):** «Ejecutar»
+  fallaba con «Failed to execute helper program (No such file or
+  directory)» aunque `resolve_cli` resolvía bien el CLI vecino.
+  Diagnóstico con build de debug (log a archivo: ruta bundled
+  correcta, `IS_EXECUTABLE=1`, spawn ENOENT) y harness de spawn
+  replicando `GSubprocessLauncher` con los mismos flags:
+  `GSubprocess` en Windows lanza vía `gspawn-win64-helper.exe`
+  (`-console` según contexto), que busca **junto a libglib** o en
+  el `PATH`. El paquete incluía solo DLLs (61): en dev nunca se
+  notó porque `run.ps1`/smoke anteponen el bin de MSYS2 al PATH.
+- **Verificación causal:** harness GTK en carpeta instalada con
+  PATH sin MSYS2 — sin helpers reproduce el error exacto del
+  usuario; con `gspawn-win64-helper.exe` +
+  `gspawn-win64-helper-console.exe` al lado de la GUI spawnea el
+  bundled y sale `TensorLang 1.5.13` (exit 0). Las DLLs runtime
+  del CLI están en System32 (descartado por prueba con PATH mínimo).
+- **Fix de empaquetado (sin cambios de lógica):**
+  `installer/tensorlang.iss` suma los dos helpers;
+  `installer/README.md` y `gui/README.md` documentan que viajan
+  en el ZIP/Setup; bump a **1.5.13** (Cargo + `--version` GUI).
+- **Release `v1.5.13` publicado:** zip 894 entradas (24.155.475 B,
+  sha256 `874f4c5d…a61e`) y Setup (24.693.924 B,
+  sha256 `8ea2e60e…fd1`), digests verificados; instalador probado
+  en carpeta temporal y reinstalación real desde la web
+  (descarga del Release, hash OK, 894 archivos, accesos directos
+  creados, CLI 1.5.13). Ambas webs en 1.5.13.
+- La instalación web anterior (1.5.12) se desinstaló por completo
+  (carpeta + accesos) antes de reinstalar; `E:\tensorlang` y
+  `~/.cargo\bin` no se tocaron.
+
 
 
