@@ -2057,5 +2057,45 @@ ejemplos permanentes quedaron en `examples/` y en
   con ambos assets arriba, los botones de descarga de la web
   (`E:\web`) bajan directo sin pasar por la página de GitHub.
 
+### Post-1.5.11: CI reparado, Release 1.5.11 y web corta (2026-12-22)
+
+- **Bug del CI (sin jobs desde la 1.2.0):** el step CUDA se llamaba
+  `CUDA (sin GPU en CI: debe compilar y caer a CPU)` sin comillas; el
+  `: ` interno rompe el YAML y GitHub rechazaba el workflow al
+  arrancar (corrida instantánea, 0 jobs). Reproducido con un workflow
+  diag temporal (bisect: matriz, checkout y dtolnay andaban; los
+  `run:` exactos reproducían la falla). Fix: nombre entrecomillado +
+  `workflow_dispatch` en `.github/workflows/ci.yml`.
+- **Tests que necesitan el engine de MathNote:** `notebooks_read_y_run_math`,
+  `notebooks_eval_formula_y_tensorial` y `notebooks_lee_plano_con_resh_y_ejecuta`
+  solo pueden pasar con `E:\mathnote\engine\math_engine.py` (o
+  `MATHNOTE_ENGINE`); en CI fallaban. Ahora se saltean con
+  `mathnote_engine_disponible()` (misma resolución que
+  `resolve_engine`): locales corren de verdad (17/17 en ~9 s),
+  sin engine se saltean y la suite queda verde.
+- **Test flaky corregido:** `dropout_diferenciable` usaba 4 elementos
+  con p=0.5 (6,25% de descarte total); ahora 32 (2^-32).
+- **1.5.11 porteado a `arrays-for-tensors`** (commit `d407e79` +
+  sync de `MDS/BASE.md`/`MDS/CHANGELOG.md`, que iban atrasados) y
+  pusheado a `origin/main`. Gates en ese repo: `cargo test` y
+  `cargo test --features cuda` **490 pasados, 0 fallidos, 3 ignorados**;
+  fmt y clippy limpios en ambos modos; `examples/tree.tlang` OK.
+- **Release `v1.5.11` publicado** con `TensorLang-1.5.11-windows.zip`
+  (24.137.192 B) y `TensorLang-Setup-1.5.11.exe` (24.676.004 B);
+  digests verificados contra los archivos locales. El Setup se
+  probó instalando en carpeta temporal (892 archivos, CLI 1.5.11 OK).
+  El Release `v1.5.2` ya estaba publicado (verificado por API:
+  assets con los mismos SHA256 que los locales).
+- **CI verde por primera vez** en `arrays-for-tensors` (windows +
+  ubuntu: fmt, clippy, tests y CUDA sin GPU), corrida sobre
+  `110f15f`.
+- **Web corta activa:** creado el repo `alex1000hz-hub/tensorlang`
+  desde `E:\web` y Pages habilitado (workflow); responden 200
+  `https://alex1000hz-hub.github.io/tensorlang/` y
+  `https://alex1000hz-hub.github.io/arrays-for-tensors/`, ambas en
+  versión 1.5.11 con descargas al Release `v1.5.11`.
+- Sigue pendiente solo la prueba CUDA en GPU real (Colab T4; esta
+  máquina no tiene `nvidia-smi`).
+
 
 
