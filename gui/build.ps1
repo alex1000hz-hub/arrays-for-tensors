@@ -25,7 +25,7 @@ Push-Location $PSScriptRoot
 try {
     $cflags = ((& $pkgconf --cflags gtk4) -split '\s+') | Where-Object { $_ }
     $libs = ((& $pkgconf --libs gtk4) -split '\s+') | Where-Object { $_ }
-    & $gcc -O2 -Wall -Wextra -std=c11 -o tensorlang-gui.exe main.c copy_code.c @cflags @libs
+    & $gcc -O2 -Wall -Wextra -std=c11 -mwindows -o tensorlang-gui.exe main.c copy_code.c @cflags @libs
     if ($LASTEXITCODE -ne 0) { throw "gcc termino con codigo $LASTEXITCODE" }
     Write-Host "Compilado: $PSScriptRoot\tensorlang-gui.exe"
 } finally {
