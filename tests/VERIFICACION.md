@@ -2109,5 +2109,33 @@ ejemplos permanentes quedaron en `examples/` y en
   real); la confirmación en hardware (Colab T4) sigue siendo
   opcional y ya no bloquea nada.
 
+### Release 1.5.12: la GUI encuentra el CLI junto a su exe (sin cargo) (2026-12-22)
+
+- **Bug:** `resolve_cli` (`gui/main.c`) solo buscaba
+  `$TENSORLANG_CLI`, `~/.cargo/bin` y el `PATH`. La GUI instalada
+  desde la web (instalador o ZIP, que ya dejan `tensorlang.exe`
+  junto a `tensorlang-gui.exe`) no lo encontraba y pedía
+  `cargo install --path . --force`: el usuario sin Rust no podía
+  ejecutar nada desde la GUI recién instalada.
+- **Fix:** nuevo `gui_exe_dir()` (`GetModuleFileNameA`, el mismo
+  patrón que ya usaba `main` para `XDG_DATA_DIRS`) y búsqueda del
+  CLI junto al exe **antes** que `~/.cargo/bin`, para que la
+  versión sea la de la dupla instalada. Mensaje de error
+  actualizado; `--version`/`--help` de la GUI al día (1.5.12).
+- **Verificación:** build limpio (`-Wall -Wextra`),
+  `gui/smoke.ps1` **9/9 PASS** en ambos repos; la GUI instalada en
+  carpeta temporal arranca sin MSYS2 ni cargo en el entorno (solo
+  su carpeta; ventana OK, exit 0). Nota honesta: en esta sesión no
+  se pudo disparar «Ejecutar» por automatización de escritorio
+  (tampoco con `TENSORLANG_CLI` forzado a un logger), así que la
+  resolución bundled queda verificada por smoke + revisión de
+  código (misma primitiva `g_file_test(IS_EXECUTABLE)` que la ruta
+  de cargo ya probada).
+- **Release `v1.5.12` publicado:** zip (24.137.449 B, sha256
+  `03664436…f0b`) y Setup (24.676.004 B, sha256 `33687593…49c`),
+  digests verificados contra los locales; instalador probado en
+  carpeta temporal (892 archivos, CLI 1.5.12 OK, GUI junto al CLI).
+  Ambas webs en 1.5.12.
+
 
 
