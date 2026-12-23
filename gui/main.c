@@ -64,6 +64,23 @@ static char *with_end(const char *source)
 }
 
 /* El modelo mini se escribe en código TensorLang (ver examples/modelo_mini.tlang). */
+#ifdef G_OS_WIN32
+/* Carpeta del propio ejecutable de la GUI (donde el instalador/ZIP deja
+ * el CLI tensorlang.exe y las DLLs de GTK). NULL si no se puede saber. */
+static char *gui_exe_dir(void)
+{
+    char exe_path[1024];
+    DWORD exe_len = GetModuleFileNameA(NULL, exe_path, sizeof(exe_path));
+    if (exe_len == 0 || exe_len >= sizeof(exe_path))
+        return NULL;
+    return g_path_get_dirname(exe_path);
+}
+#else
+static char *gui_exe_dir(void)
+{
+    return NULL;
+}
+#endif
 
 static char *resolve_cli(void)
 {
@@ -76,6 +93,18 @@ static char *resolve_cli(void)
 #else
     const char *exe_name = "tensorlang";
 #endif
+    /* Junto al exe de la GUI (instalador/ZIP de la web): viaja con la
+     * GUI y no necesita cargo ni PATH. Gana sobre ~/.cargo/bin para
+     * que el CLI sea de la misma versión que la GUI instalada. */
+    char *dir = gui_exe_dir();
+    if (dir != NULL)
+    {
+        char *bundled = g_build_filename(dir, exe_name, NULL);
+        g_free(dir);
+        if (g_file_test(bundled, G_FILE_TEST_IS_EXECUTABLE))
+            return bundled;
+        g_free(bundled);
+    }
     char *candidate = g_build_filename(g_get_home_dir(), ".cargo", "bin",
                                        exe_name, NULL);
     if (g_file_test(candidate, G_FILE_TEST_IS_EXECUTABLE))
@@ -447,7 +476,7 @@ static gboolean spawn_cli(App *app, const char *target_path, const char *cwd,
     if (app->process == NULL) {
         append_output(app,
                       "Error: no se encontró el CLI `tensorlang`.\n"
-                      "Instalalo con: cargo install --path . --force\n"
+                      "Dejalo junto a tensorlang-gui.exe, instalalo con cargo install --path . --force,\n"
                       "(o definí la variable TENSORLANG_CLI con su ruta)\n",
                       -1);
         if (error != NULL) {
@@ -1331,12 +1360,12 @@ int main(int argc, char **argv)
 {
     if (argc > 1 && (strcmp(argv[1], "--version") == 0 ||
                       strcmp(argv[1], "-V") == 0)) {
-        printf("TensorLang GUI 1.5.2 (GTK4, C)\n");
+        printf("TensorLang GUI 1.5.12 (GTK4, C)\n");
         return 0;
     }
     if (argc > 1 && (strcmp(argv[1], "--help") == 0 ||
                       strcmp(argv[1], "-h") == 0)) {
-        printf("TensorLang GUI 0.1.0 (GTK4, C)\n\n"
+        printf("TensorLang GUI 1.5.12 (GTK4, C)\n\n"
                "Uso: tensorlang-gui [archivo.tlang]\n"
                "  Sin argumentos abre con un ejemplo.\n"
                "  --version  muestra la versión\n"

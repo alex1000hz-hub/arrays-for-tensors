@@ -55,10 +55,12 @@ Tema oscuro estilo GitHub, aplicado con un `GtkCssProvider` en
 - MSYS2 con el entorno **UCRT64** y estos paquetes:
   `mingw-w64-ucrt-x86_64-gcc`, `mingw-w64-ucrt-x86_64-pkgconf`,
   `mingw-w64-ucrt-x86_64-gtk4`.
-- El CLI de TensorLang instalado: `cargo install --path . --force`
-  (queda en `%USERPROFILE%\.cargo\bin\tensorlang.exe`). La GUI lo busca
-  ahi y en el `PATH`; tambien podes apuntar la variable de entorno
-  `TENSORLANG_CLI` a otro ejecutable.
+- El CLI de TensorLang: **ya no hace falta cargo para usar la GUI**.
+  La GUI lo busca, en este orden: la variable de entorno
+  `TENSORLANG_CLI`; **junto al exe de la GUI** (`tensorlang.exe` en
+  la misma carpeta — asi lo deja el instalador/ZIP de la web, sin
+  instalar nada mas); `%USERPROFILE%\.cargo\bin\tensorlang.exe`
+  (el de `cargo install --path . --force`); y por ultimo el `PATH`.
 
 En esta maquina, MSYS2/GTK vive en `E:\msys64-gtk` porque `C:` esta
 lleno. Se puede cambiar con `-MsyRoot`.

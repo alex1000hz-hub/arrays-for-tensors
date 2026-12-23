@@ -181,7 +181,9 @@ métodos (`read`, `write`, `seek`, `close`...) se despachan desde el
 
 La ventana GTK4 no interpreta nada por su cuenta: guarda el buffer en
 un temporal, lanza el CLI como subproceso (lo busca en
-`$TENSORLANG_CLI`, en `~/.cargo/bin`, o en el `PATH`) y vuelca su
+`$TENSORLANG_CLI`, junto al exe de la propia GUI —asi lo deja el
+instalador/ZIP, sin necesitar cargo—, en `~/.cargo/bin`, o en el
+`PATH`) y vuelca su
 salida en vivo al panel. Su shell (`/run`, `/list`, `/cd`) reutiliza
 ese mismo mecanismo con la carpeta de trabajo propia; el `input()` de
 los programas se responde desde la barra **Entrada**, que le escribe
