@@ -200,7 +200,7 @@ write(optimizers.ema_crear([w], 1.0))
 fn dropout_diferenciable() {
     let dir = unique_dir("dropout");
     let code = r#"collect optimizers
-let x = var([[1.0, 1.0, 1.0, 1.0]])
+let x = var([[1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]])
 let y = optimizers.dropout(x, 0.5)
 let loss = y.sum()
 loss.backward()
@@ -213,7 +213,9 @@ write("ok")
     let output = run_program(&dir, code);
     let stdout = assert_success(&output);
     // p=0.5: cada gradiente es 0 o 2 (la máscara invertida); nunca
-    // otro valor, y al menos el forward no es todo ceros.
+    // otro valor, y al menos el forward no es todo ceros. Con 32
+    // elementos, que se descarte todo tiene probabilidad 2^-32
+    // (antes con 4 elementos era 1/16 y el test era flaky).
     assert!(stdout.contains("true"), "forward no nulo: {:?}", stdout);
     assert!(stdout.contains("[[2]]"), "p=0 identidad: {:?}", stdout);
     let _ = fs::remove_dir_all(&dir);
