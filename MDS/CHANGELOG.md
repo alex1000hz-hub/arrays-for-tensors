@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.5.12 — 2026-12-22
+
+- **Fix de la GUI instalada desde la web:** `resolve_cli`
+  (`gui/main.c`) ahora busca `tensorlang.exe` **junto al exe de la
+  GUI** (donde lo dejan el instalador y el ZIP), antes que en
+  `~/.cargo/bin`. Antes solo miraba `TENSORLANG_CLI`, `~/.cargo/bin`
+  y el `PATH`, así que en una máquina sin Rust la GUI recién
+  instalada pedía `cargo install --path . --force` para poder
+  ejecutar. Ahora el usuario no batalla: el par GUI+CLI viaja
+  junto y se encuentra solo. El mensaje de error se actualizó en
+  el mismo sentido.
+- `tensorlang-gui --version` / `--help`: 1.5.12 (estaba en 1.5.2).
+
 ## 1.5.11 — 2026-12-22
 
 - **`needs` / `gives` en contratos `tree`** (extensión de 1.5.10,
