@@ -1360,12 +1360,12 @@ int main(int argc, char **argv)
 {
     if (argc > 1 && (strcmp(argv[1], "--version") == 0 ||
                       strcmp(argv[1], "-V") == 0)) {
-        printf("TensorLang GUI 1.5.12 (GTK4, C)\n");
+        printf("TensorLang GUI 1.5.13 (GTK4, C)\n");
         return 0;
     }
     if (argc > 1 && (strcmp(argv[1], "--help") == 0 ||
                       strcmp(argv[1], "-h") == 0)) {
-        printf("TensorLang GUI 1.5.12 (GTK4, C)\n\n"
+        printf("TensorLang GUI 1.5.13 (GTK4, C)\n\n"
                "Uso: tensorlang-gui [archivo.tlang]\n"
                "  Sin argumentos abre con un ejemplo.\n"
                "  --version  muestra la versión\n"

@@ -61,6 +61,12 @@ Tema oscuro estilo GitHub, aplicado con un `GtkCssProvider` en
   la misma carpeta — asi lo deja el instalador/ZIP de la web, sin
   instalar nada mas); `%USERPROFILE%\.cargo\bin\tensorlang.exe`
   (el de `cargo install --path . --force`); y por ultimo el `PATH`.
+- En Windows, el spawn del CLI via `GSubprocess` usa los helpers
+  `gspawn-win64-helper.exe` (+ variante `-console`) de GLib, que
+  busca junto a `libglib` o en el `PATH`. El instalador/ZIP los
+  incluye junto a la GUI: sin ellos, en una maquina sin MSYS2 en
+  el `PATH`, Ejecutar falla con «Failed to execute helper
+  program» aunque el `tensorlang.exe` este al lado.
 
 En esta maquina, MSYS2/GTK vive en `E:\msys64-gtk` porque `C:` esta
 lleno. Se puede cambiar con `-MsyRoot`.

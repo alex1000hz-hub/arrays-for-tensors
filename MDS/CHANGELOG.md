@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.5.13 — 2026-12-22
+
+- **Fix del paquete de Windows (GUI instalada desde la web no podía
+  ejecutar nada):** el ZIP y el Setup ahora incluyen
+  `gspawn-win64-helper.exe` y `gspawn-win64-helper-console.exe`
+  junto a la GUI. `GSubprocess` en Windows lanza al CLI a través
+  de ese helper (lo busca junto a `libglib` o en el `PATH`); sin
+  él, en una máquina sin MSYS2, «Ejecutar» fallaba con «Failed to
+  execute helper program (No such file or directory)» aunque
+  `resolve_cli` encontraba bien el `tensorlang.exe` vecino
+  (diagnosticado con build de debug y harness de spawn: en dev
+  nunca se notó porque `run.ps1`/smoke anteponen el bin de MSYS2
+  al `PATH`). Sin cambios de código del CLI.
+
 ## 1.5.12 — 2026-12-22
 
 - **Fix de la GUI instalada desde la web:** `resolve_cli`

@@ -23,9 +23,14 @@ Genera `E:\tensorlang\TensorLang-Setup.exe`.
 
 ## Notas
 
-- La GUI GTK4 necesita las DLLs de GTK en el `PATH` (el instalador
-  no las copia; ver `gui/README.md`). Para abrirla sin el instalador
-  se usa `.\run.ps1` desde `E:\tensorlang\gui`.
+- El ZIP/Setup de la web transporta el runtime GTK completo junto a
+  los exe (61 DLLs, `lib/`, `share/` y los helpers de spawn de GLib
+  `gspawn-win64-helper.exe` + `gspawn-win64-helper-console.exe`, que
+  `GSubprocess` necesita para lanzar el CLI en Windows: sin ellos,
+  en una máquina sin MSYS2 en el `PATH`, Ejecutar falla con
+  «Failed to execute helper program»). Para abrir la GUI sin el
+  instalador se usa `.\run.ps1` desde `E:\tensorlang\gui` (pone el
+  `PATH` de MSYS2, por eso en dev el helper nunca faltó).
 - No se incluye el notebook math (`run.math`, que usa el engine Python
   de MathNote/SymPy); es opcional.
 - Rutas fuente ajustadas en el archivo: la CLI está en

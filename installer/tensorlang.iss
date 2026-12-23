@@ -11,7 +11,7 @@
 
 [Setup]
 AppName=TensorLang
-AppVersion=1.5.12
+AppVersion=1.5.13
 AppPublisher=TensorLang
 DefaultDirName={pf}\TensorLang
 DefaultGroupName=TensorLang
@@ -24,6 +24,12 @@ WizardStyle=modern
 [Files]
 Source: "C:\Users\alexander\.cargo\bin\tensorlang.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "E:\tensorlang\gui\tensorlang-gui.exe"; DestDir: "{app}"; Flags: ignoreversion
+; Helpers de spawn de GLib: GSubprocess en Windows lanza al CLI a traves
+; de gspawn-win64-helper(.exe/-console.exe), que busca junto a libglib o
+; en el PATH. Sin ellos, en una maquina sin MSYS2, Ejecutar falla con
+; "Failed to execute helper program (No such file or directory)".
+Source: "E:\msys64-gtk\ucrt64\bin\gspawn-win64-helper.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "E:\msys64-gtk\ucrt64\bin\gspawn-win64-helper-console.exe"; DestDir: "{app}"; Flags: ignoreversion
 ; Runtime GTK: cierre transitivo de DLLs de MSYS2 UCRT64 (medido con objdump)
 Source: "E:\msys64-gtk\ucrt64\bin\libLerc.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "E:\msys64-gtk\ucrt64\bin\libbrotlicommon.dll"; DestDir: "{app}"; Flags: ignoreversion
