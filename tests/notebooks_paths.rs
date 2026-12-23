@@ -81,6 +81,27 @@ fn assert_error_contains(output: &Output, needle: &str) {
     );
 }
 
+/// El engine de MathNote (Python/SymPy) solo está en la máquina de
+/// desarrollo (`MATHNOTE_ENGINE` o `E:\mathnote\engine\math_engine.py`);
+/// en CI no existe. Misma resolución que `resolve_engine` en
+/// `src/libraries/notebooks.rs`: sin engine, los tests que corren
+/// fórmulas no tensoriales con `run.math`/`notebooks.eval` se saltean.
+fn mathnote_engine_disponible() -> bool {
+    if let Ok(env) = std::env::var("MATHNOTE_ENGINE") {
+        if !env.trim().is_empty() {
+            return Path::new(&env).exists();
+        }
+    }
+    [
+        r"E:\mathnote\engine\math_engine.py",
+        "engine/math_engine.py",
+        "../mathnote/engine/math_engine.py",
+        "math_engine.py",
+    ]
+    .iter()
+    .any(|c| Path::new(c).exists())
+}
+
 #[test]
 fn paths_here_y_out_segun_el_archivo() {
     let root = unique_dir("paths");
@@ -106,6 +127,10 @@ fn paths_here_y_out_segun_el_archivo() {
 
 #[test]
 fn notebooks_read_y_run_math() {
+    if !mathnote_engine_disponible() {
+        eprintln!("skip: sin engine de MathNote (MATHNOTE_ENGINE)");
+        return;
+    }
     let root = unique_dir("notebooks");
     let sub = root.join("sub");
     fs::create_dir_all(&sub).expect("crear subcarpeta");
@@ -351,6 +376,10 @@ fn notebooks_append_conserva_created_y_agrega_celdas() {
 
 #[test]
 fn notebooks_eval_formula_y_tensorial() {
+    if !mathnote_engine_disponible() {
+        eprintln!("skip: sin engine de MathNote (MATHNOTE_ENGINE)");
+        return;
+    }
     let root = unique_dir("eval");
     let sub = root.join("sub");
     fs::create_dir_all(&sub).expect("crear subcarpeta");
@@ -673,6 +702,10 @@ write(nb.result)
 
 #[test]
 fn notebooks_lee_plano_con_resh_y_ejecuta() {
+    if !mathnote_engine_disponible() {
+        eprintln!("skip: sin engine de MathNote (MATHNOTE_ENGINE)");
+        return;
+    }
     // Archivos planos escritos a mano (o por MathNote): el .note es
     // solo la fórmula y el .resh solo el resultado anterior.
     let root = unique_dir("plano");
