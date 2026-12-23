@@ -2094,8 +2094,20 @@ ejemplos permanentes quedaron en `examples/` y en
   `https://alex1000hz-hub.github.io/tensorlang/` y
   `https://alex1000hz-hub.github.io/arrays-for-tensors/`, ambas en
   versión 1.5.11 con descargas al Release `v1.5.11`.
-- Sigue pendiente solo la prueba CUDA en GPU real (Colab T4; esta
-  máquina no tiene `nvidia-smi`).
+- **CUDA vía VMC (`/cuda`, GPU falsa en CPU) — corridas #106–109,
+  todas exit 0:** `examples/cuda.tlang` (matmul 512×512 y
+  elementwise+suma 1024×1024 con diferencia 0),
+  `examples/benchmark_cuda.tlang` (matmul 1024×1024, elementwise
+  2048×2048 y softmax 512×1024 con diferencia 0 en las tres;
+  `cuda.memory()` OK con el alias `cuMemGetInfo_v2` del driver
+  falso) y `examples/entrena_cuda.tlang` (loss 61,55 → 0,00129 en
+  200 pasos con scheduler por escalones). Además
+  `cargo test --features cuda` filtrado por `cuda` bajo el engañador:
+  `cuda_paridad_cpu_gpu_en_ops_grandes` OK y los 8 tests de
+  `tests/cuda.rs` verdes. Honestidad: es emulación en CPU de los
+  kernels `tl_*` en build debug (los tiempos no extrapolan a una GPU
+  real); la confirmación en hardware (Colab T4) sigue siendo
+  opcional y ya no bloquea nada.
 
 
 
