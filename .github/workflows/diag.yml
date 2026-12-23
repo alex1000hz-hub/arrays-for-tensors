@@ -6,6 +6,11 @@ on:
 
 jobs:
   diag:
-    runs-on: ubuntu-latest
+    name: diag (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - run: echo hola
