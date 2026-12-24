@@ -43,7 +43,7 @@ Push-Location $work
 try {
     # Desinstalador primero: se embebe en el Setup y se escribe en la
     # carpeta de instalacion (ver setup_stub.c).
-    & $gcc -O2 -Wall -Wextra -std=c11 -mwindows -o uninstall.exe (Join-Path $root 'installer\uninstall_stub.c') -lshell32 -ladvapi32
+    & $gcc -O2 -Wall -Wextra -std=c11 -mwindows -o uninstall.exe (Join-Path $root 'installer\uninstall_stub.c') -lshell32 -lole32 -luuid -ladvapi32
     if ($LASTEXITCODE -ne 0) { throw "gcc (uninstall) termino con codigo $LASTEXITCODE" }
 
     & $ld -r -b binary -o payload.o payload.zip
