@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.5.15 — en desarrollo
+
+- **Librería `formats`:** formatos de pesos definidos por el usuario.
+  `formats.formats("soy_gaY")` crea un formato (magic = nombre, hasta
+  8 bytes) con layout binario versionado (f64 exacto o int8 por
+  tensor); `f.guardar(ruta, params)`, `f.guardar_int8(...)`,
+  `f.cargar(ruta)`, `f.es_valido(ruta)`, propiedades `extension` y
+  `nombre`. Las extensiones reservadas (SO: `.exe/.dll/.bat…`;
+  lenguajes: `.py/.rs/.tlang…`; internas: `.tli`) se rechazan al
+  crear el formato y se pueden consultar con `formats.reservadas()` /
+  `formats.es_reservada(ext)`. Ejemplo: `examples/formats_demo.tlang`
+  (entra a la matriz del golden).
+
 ## 1.5.14 — 2026-12-24
 
 - **Empaquetado a prueba de fallos:** nuevo `scripts/package_windows.ps1`

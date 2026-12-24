@@ -2428,6 +2428,10 @@ impl<'a> Interpreter<'a> {
                     let id = *id;
                     return crate::libraries::tokenizer_method(id, name, &evaluated_args);
                 }
+                if let Value::Format(id) = &receiver_value {
+                    let id = *id;
+                    return crate::libraries::format_method(id, name, &evaluated_args);
+                }
                 if let Value::File(id) = &receiver_value {
                     let id = *id;
                     return crate::files::method(id, name, &evaluated_args);
@@ -3936,6 +3940,14 @@ impl<'a> Interpreter<'a> {
                 "vocab" | "tokens" => crate::libraries::tokenizer_method(id, "tokens", &[]),
                 _ => Err(format!(
                     "'tokenizer' no tiene la propiedad '{}'. Propiedades: vocab_size, merges, vocab. Métodos: train, train_file, encode, encode_strict, decode, decode_strict, token, tokens, token_count, id, contains, merge_rules, save",
+                    member
+                )),
+            },
+            Value::Format(id) => match member {
+                "extension" => crate::libraries::format_method(id, "extension", &[]),
+                "nombre" => crate::libraries::format_method(id, "nombre", &[]),
+                _ => Err(format!(
+                    "'formato' no tiene la propiedad '{}'. Propiedades: extension, nombre. Métodos: guardar, guardar_int8, cargar, es_valido",
                     member
                 )),
             },

@@ -3,6 +3,7 @@ pub mod computer;
 pub mod constructors;
 pub mod cuda;
 pub mod datos;
+pub mod formats;
 pub mod geometry;
 pub mod hiperbolic;
 pub mod hugging_face;
@@ -40,6 +41,7 @@ pub fn import(name: &str) -> Result<Vec<(String, Value)>, String> {
             Ok(hugging_face::bindings())
         }
         "data" | "datos" => Ok(datos::bindings()),
+        "formats" | "formatos" => Ok(formats::bindings()),
         "constructors" | "constructores" => Ok(constructors::bindings()),
         "vision" => Ok(vision::bindings()),
         "geometry" => Ok(geometry::bindings()),
@@ -47,7 +49,7 @@ pub fn import(name: &str) -> Result<Vec<(String, Value)>, String> {
         "metrics" | "metricas" => Ok(metrics::bindings()),
         "optimizers" | "optimizadores" | "optimizar" => Ok(optimizers::bindings()),
         _ => Err(format!(
-            "Librería no encontrada: '{}'. Librerías disponibles: computer, cuda, bpe, tokenizer, transformer, paths, processing, notebooks, python, time, hugging_face, data/datos, constructors/constructores, vision, geometry, hiperbolic, metrics, optimizers/optimizadores",
+            "Librería no encontrada: '{}'. Librerías disponibles: computer, cuda, bpe, tokenizer, transformer, paths, processing, notebooks, python, time, hugging_face, data/datos, formats/formatos, constructors/constructores, vision, geometry, hiperbolic, metrics, optimizers/optimizadores",
             name
         )),
     }
@@ -86,6 +88,8 @@ pub fn resolve_member(path: &str, member: &str) -> Result<Value, String> {
         hugging_face::resolve_member(path, member)
     } else if path == "data" || path == "datos" || path.starts_with("data.") {
         datos::resolve_member(path, member)
+    } else if path == "formats" || path == "formatos" || path.starts_with("formats.") {
+        formats::resolve_member(path, member)
     } else if path == "constructors"
         || path == "constructores"
         || path.starts_with("constructors.")
@@ -138,6 +142,8 @@ pub fn call(id: &str, args: &[Value]) -> Result<Value, String> {
         hugging_face::call(id, args)
     } else if id.starts_with("data.") {
         datos::call(id, args)
+    } else if id.starts_with("formats.") {
+        formats::call(id, args)
     } else if id.starts_with("constructors.") {
         constructors::call(id, args)
     } else if id.starts_with("vision.") {
@@ -158,4 +164,9 @@ pub fn call(id: &str, args: &[Value]) -> Result<Value, String> {
 /// Despacha un método sobre un `Value::Tokenizer(id)` a la librería BPE.
 pub fn tokenizer_method(id: usize, name: &str, args: &[Value]) -> Result<Value, String> {
     tokenizer::tokenizer_method(id, name, args)
+}
+
+/// Despacha un método sobre un `Value::Format(id)` a la librería formats.
+pub fn format_method(id: usize, name: &str, args: &[Value]) -> Result<Value, String> {
+    formats::method(id, name, args)
 }

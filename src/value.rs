@@ -77,6 +77,7 @@ pub enum Value {
     Tokenizer(usize),
     File(usize),
     Image(usize),
+    Format(usize),
     Nil,
 }
 
@@ -94,6 +95,7 @@ impl PartialEq for Value {
             (Value::Library(a), Value::Library(b)) => a == b,
             (Value::NativeFn(a), Value::NativeFn(b)) => a == b,
             (Value::Tokenizer(a), Value::Tokenizer(b)) => a == b,
+            (Value::Format(a), Value::Format(b)) => a == b,
             (Value::File(a), Value::File(b)) => a == b,
             (Value::Image(a), Value::Image(b)) => a == b,
             (Value::Nil, Value::Nil) => true,
@@ -116,6 +118,7 @@ impl Value {
             Value::Library(_) => "libreria",
             Value::NativeFn(_) => "funcion",
             Value::Tokenizer(_) => "tokenizer",
+            Value::Format(_) => "formato",
             Value::File(_) => "archivo",
             Value::Image(_) => "imagen",
             Value::Nil => "nil",
@@ -162,6 +165,7 @@ impl fmt::Display for Value {
             Value::Library(path) => write!(f, "{}", path),
             Value::NativeFn(id) => write!(f, "{}", id),
             Value::Tokenizer(id) => write!(f, "tokenizer({})", id),
+            Value::Format(id) => write!(f, "formato({})", id),
             Value::File(id) => write!(f, "{}", crate::files::describe(*id)),
             Value::Image(id) => write!(f, "{}", crate::libraries::vision::describe_handle(*id)),
             Value::Nil => Ok(()),

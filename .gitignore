@@ -20,6 +20,8 @@ examples/archivos_demo/
 examples/salida_chat/
 examples/modelo_guardia.json
 examples/modelo_guardia.tli
+examples/red.soygay
+examples/red_int8.soygay
 installer/Output/
 gui/probe_out/
 

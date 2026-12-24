@@ -986,6 +986,51 @@ write(packed.scale)
 <end>
 ```
 
+## `formats`
+
+Formatos de pesos definidos por el usuario, con `collect formats`
+(alias `formatos`). En vez de depender de los formatos fijos
+(`save_params` JSON o `guardar_int8` `.tli`), cada programa crea su
+propio formato —un nombre que hace de magic más una extensión— y
+guarda/carga los pesos con ese layout binario. Simple y a medida.
+
+| Llamada | Devuelve | Qué hace |
+|---|---|---|
+| `formats.formats(nombre[, ext])` (atajo `formato(...)`) | formato | Crea el formato: magic = nombre (1–8 bytes); la extensión se deriva del nombre en minúsculas salvo que se pase explícita |
+| `f.guardar(ruta, params)` | bool | Guarda los tensores exactos (f64) |
+| `f.guardar_int8(ruta, params)` | bool | Guarda cuantizando cada tensor a int8 con su escala |
+| `f.cargar(ruta)` | lista | Devuelve los tensores; error claro si la magic no es la del formato |
+| `f.es_valido(ruta)` | bool | `true` si el archivo empieza con la magic de `f` |
+| `f.extension` / `f.nombre` | stringt | Extensión (sin punto) y nombre del formato |
+| `formats.reservadas()` | lista | Extensiones que ningún formato puede usar |
+| `formats.es_reservada(ext)` | bool | `true` si la extensión está reservada |
+
+`params` acepta una lista de tensores o variables `var(...)`, un solo
+tensor/var, o un `model` (las claves se guardan como nombre de cada
+tensor). Layout v1 (little-endian): magic de 8 bytes con padding
+`\0`, versión `u32`, cantidad de tensores `u32`, y por tensor:
+nombre, dimensiones, dtype (`0` = f64, `3` = int8) y datos crudos.
+
+Las extensiones reservadas (error al crear el formato) son las del
+SO y ejecutables (`.exe`, `.dll`, `.bat`, `.ps1`…), las de código
+fuente de lenguajes (`.py`, `.rs`, `.tlang`…) y las internas (`.tli`):
+un formato de pesos nunca debe disfrazarse de otra cosa.
+
+Ejemplo: [`examples/formats_demo.tlang`](../examples/formats_demo.tlang).
+
+```tlang
+collect formats
+
+let f = formats.formats("soy_gaY")   // magic + extensión .soygay derivada
+let w = var([[1.5, -2.25], [3.0, 0.125]])
+let b = var([0.5, -0.5])
+f.guardar("red.soygay", [w, b])
+let c = f.cargar("red.soygay")
+write(c[0])
+
+<end>
+```
+
 ## `notebooks`
 
 Lee notas `.note` de MathNote (JSON `TENSORLANG-NOTE` con una o varias

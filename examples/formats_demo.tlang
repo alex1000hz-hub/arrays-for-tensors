@@ -1,0 +1,23 @@
+// formats_demo: guardar pesos en un formato propio con la librería
+// `formats`. El formato define el layout binario (magic + versión +
+// entradas por tensor); acá se llama "soy_gaY" y la extensión se
+// deriva del nombre: .soygay.
+semilla(42)
+collect formats
+
+let f = formats.formats("soy_gaY")
+let w = var([[1.5, -2.25], [3.0, 0.125]])
+let b = var([0.5, -0.5])
+
+// f64 exacto: lo que se guarda es lo que se lee.
+f.guardar("red.soygay", [w, b])
+let cargados = f.cargar("red.soygay")
+write(cargados[0])
+write(cargados[1])
+
+// int8 cuantizado: mismo archivo, mitad de bytes por peso (aprox).
+f.guardar_int8("red_int8.soygay", [w, b])
+let aprox = f.cargar("red_int8.soygay")
+write(aprox[0])
+write(f.extension())
+<end>
