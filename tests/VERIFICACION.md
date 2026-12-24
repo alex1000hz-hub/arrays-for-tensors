@@ -3,7 +3,7 @@
 > Estado: **verificada** (CPU; el backend CUDA espera prueba en GPU
 > real, ver la última ronda). Las rondas al final registran resultados
 > reales; la suite completa y `scripts/check.ps1` se ejecutaron por
-> última vez el 2026-12-24: **513 tests pasados, 0 fallidos,
+> última vez el 2026-12-24: **517 tests pasados, 0 fallidos,
 > 3 ignorados** en ambos modos de compilación (con y sin `--features
 > cuda`) y GUI **9/9 PASS** (`RESULTADO: OK`).
 
@@ -2294,9 +2294,11 @@ ejemplos permanentes quedaron en `examples/` y en
   Python (`from` como alias) que deja miembros sueltos registrados
   sin prefijo, lazy como `collect` (`of`/`from` contextuales: el
   parser solo entra con lookahead `<id> collect`, así que no rompen
-  su uso como identificadores). +6 tests en `tests/collect_from.rs`;
-  ejemplo `examples/of_demo.tlang` en el golden (22 ejemplos).
-  Suite: **513 tests pasados, 0 fallidos, 3 ignorados**.
+  su uso como identificadores). Cada miembro admite `alias <nombre>`/`as
+  <nombre>` (ej. `of time collect sleep alias dorminar`). +10 tests
+  en `tests/collect_from.rs`; ejemplo `examples/of_demo.tlang` en el
+  golden (22 ejemplos). Suite: **517 tests pasados, 0 fallidos,
+  3 ignorados**.
 
 
 

@@ -315,15 +315,40 @@ impl Parser {
             &TokenKind::Collect,
             "se esperaba 'collect' después de la librería (ej.: of hugging_face collect dataset)",
         )?;
-        let mut members = vec![self.expect_member_name(
-            "se esperaba el nombre de un miembro a importar después de 'collect'",
-        )?];
+        let mut members = vec![self.parse_collect_from_member()?];
         while self.consume_if(&TokenKind::Comma) {
-            members.push(
-                self.expect_member_name("se esperaba el nombre de un miembro después de ','")?,
-            );
+            members.push(self.parse_collect_from_member()?);
         }
         Ok(Stmt::CollectFrom { library, members })
+    }
+
+    /// Un miembro del `of ... collect`, con su `alias <nombre>`
+    /// opcional (o `as <nombre>`), igual que en `collect <lib> alias x`:
+    /// `of time collect sleep alias dorminar`.
+    fn parse_collect_from_member(&mut self) -> Result<(String, Option<String>), String> {
+        let member = self.expect_member_name(
+            "se esperaba el nombre de un miembro a importar después de 'collect'",
+        )?;
+        let alias = match self.peek_kind().clone() {
+            TokenKind::Identifier(word) if word == "alias" || word == "as" => {
+                match self.peek_kind_at(1).clone() {
+                    TokenKind::Identifier(alias_name) => {
+                        self.advance();
+                        self.advance();
+                        Some(alias_name)
+                    }
+                    TokenKind::Assign => None,
+                    _ => {
+                        self.advance();
+                        return Err(
+                            self.error("se esperaba el nombre del alias después de 'alias'")
+                        );
+                    }
+                }
+            }
+            _ => None,
+        };
+        Ok((member, alias))
     }
 
     fn parse_let(&mut self) -> Result<Stmt, String> {

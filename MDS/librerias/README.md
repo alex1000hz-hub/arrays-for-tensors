@@ -41,6 +41,9 @@ Sigue siendo lazy: importar no ejecuta nada de la librería, recién
 al llamar al miembro se carga esa parte. `of`/`from` son palabras
 contextuales (solo abren el import si sigue `<librería> collect`),
 así que no rompen su uso como variables (`let of = 5` funciona).
+Cada miembro puede llevar su propio alias (`alias <nombre>` o
+`as <nombre>`), como en `collect`: `of time collect sleep alias dorminar`
+deja `dorminar` listo para usar.
 
 ## `computer`
 

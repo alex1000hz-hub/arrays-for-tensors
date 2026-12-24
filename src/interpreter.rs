@@ -2141,9 +2141,10 @@ impl<'a> Interpreter<'a> {
                 // siendo lazy: resolve_member devuelve el proxy/función,
                 // no ejecuta nada de la librería.
                 let _ = crate::libraries::import(library)?;
-                for member in members {
+                for (member, alias) in members {
                     let value = crate::libraries::resolve_member(library, member)?;
-                    self.define(member.clone(), value);
+                    let local_name = alias.clone().unwrap_or_else(|| member.clone());
+                    self.define(local_name, value);
                 }
                 Ok(Flow::Normal)
             }

@@ -34,7 +34,7 @@ pub enum Stmt {
     },
     CollectFrom {
         library: String,
-        members: Vec<String>,
+        members: Vec<(String, Option<String>)>,
     },
     Return(Expr),
     For {

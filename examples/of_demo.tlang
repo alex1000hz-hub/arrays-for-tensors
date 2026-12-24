@@ -13,4 +13,13 @@ let f = formats("soy_gaY")
 write(f.extension())
 write(es_reservada("exe"))
 write(es_reservada("zip"))
+
+// Cada miembro puede llevar alias, como el `collect ... alias`:
+// `of time collect sleep alias dorminar` deja `dorminar` listo.
+of formats collect es_reservada alias reservada
+write(reservada("zip"))
+
+of time collect sleep alias dorminar
+dorminar(0)
+write("ok")
 <end>

@@ -130,3 +130,42 @@ fn of_y_from_siguen_siendo_identificadores() {
     );
     assert_success_with_stdout(&output, "5\n7\n");
 }
+
+#[test]
+fn alias_simple_en_of() {
+    let output = run_source(
+        "alias_simple",
+        "of formats collect es_reservada alias reservada\nwrite(reservada(\"exe\"))\n",
+    );
+    assert_success_with_stdout(&output, "true\n");
+}
+
+#[test]
+fn alias_as_y_multiples() {
+    let output = run_source(
+        "alias_as",
+        concat!(
+            "of formats collect formats alias f, es_reservada as r\n",
+            "let x = f(\"tieso\")\n",
+            "write(x.extension())\n",
+            "write(r(\"exe\"))\n",
+        ),
+    );
+    assert_success_with_stdout(&output, "tieso\ntrue\n");
+}
+
+#[test]
+fn alias_sin_nombre_es_error() {
+    let output = run_source("alias_sin_nombre", "of formats collect formats alias\n");
+    assert_error_contains(&output, "nombre del alias");
+}
+
+#[test]
+fn alias_del_meme_of_time() {
+    // La versión útil de la cadena: dormir con nombre propio.
+    let output = run_source(
+        "alias_dorminar",
+        "of time collect sleep alias dorminar\ndorminar(0)\nwrite(\"ok\")\n",
+    );
+    assert_success_with_stdout(&output, "ok\n");
+}
