@@ -1,38 +1,89 @@
-# Instalador TensorLang (Inno Setup)
+# Instalador TensorLang
 
-Archivo: `tensorlang.iss` (fuente .iss).
+Dos caminos para armar `TensorLang-Setup-<version>.exe`:
 
-Requiere [Inno Setup](https://jrsoftware.org/isinfo.php) (`iscc.exe`).
+1. **`build_setup.ps1` (principal, sin Inno Setup)** — embebe el ZIP de
+   la distribución en un stub en C (`setup_stub.c`) con `ld -b binary`,
+   igual que el desinstalador (`uninstall_stub.c`). Es el que se usó
+   desde la 1.5.14 y el que valida `scripts/check_install.ps1`.
+2. **`tensorlang.iss` (alternativa con Inno Setup)** — requiere
+   `iscc.exe` de [Inno Setup](https://jrsoftware.org/isinfo.php).
 
-## Compilar
+## Compilar el Setup (camino principal)
 
-Desde una terminal (cmd) dentro de `E:\tensorlang\installer`:
+Primero el ZIP de la distribución (desde la raíz del repo):
 
-```sh
-iscc.exe /O".." tensorlang.iss
+```powershell
+powershell -NoProfile -File scripts\package_windows.ps1
 ```
 
-Genera `E:\tensorlang\TensorLang-Setup.exe`.
+Ese script valida que no falte ninguna pieza (61 DLLs, `lib/`, `share/`,
+helpers gspawn, CLI y GUI con la versión de `Cargo.toml`) y reabre el
+ZIP para comprobarlo. Luego:
+
+```powershell
+powershell -NoProfile -File installer\build_setup.ps1
+```
+
+Genera `target\TensorLang-Setup-<version>.exe` (lee la versión de
+`Cargo.toml`). Parámetros: `-Zip`, `-Out`, `-MsyRoot`.
 
 ## Qué instala
 
-- `tensorlang.exe` (CLI) y `tensorlang-gui.exe` (GUI GTK4) en el
-  directorio de instalación elegido por el wizard (por defecto
-  `{pf}\TensorLang`).
-- Menú Inicio: acceso a TensorLang y a TensorLang GUI.
+En `%LOCALAPPDATA%\TensorLang` (sin pedir administrador):
+
+- `tensorlang.exe` (CLI) y `tensorlang-gui.exe` (GUI GTK4), el runtime
+  GTK completo (61 DLLs, `lib/` loaders de pixbuf, `share/` iconos,
+  `requirements.txt` y los helpers `gspawn-win64-helper[.exe|-console.exe]`).
+- **`uninstall.exe`**: desinstalador escrito por el propio Setup.
+- Accesos directos **`TensorLang.lnk`** en Escritorio y menú Inicio
+  (apuntan a la GUI). Al actualizar borra el acceso legacy
+  «TensorLang GUI.lnk» para que no queden duplicados.
+- Entrada en **Aplicaciones instaladas** (HKCU Uninstall, sin admin):
+  DisplayName, versión, publisher, `UninstallString`, icono.
+
+Modo de prueba automática: con la variable de entorno
+`TENSORLANG_SETUP_DIR` apuntando a una carpeta, el Setup instala ahí y
+no crea accesos ni registro ni muestra mensajes (lo usa
+`scripts/check_install.ps1`).
+
+## El desinstalador
+
+`uninstall_stub.c` (compilado y embebido por `build_setup.ps1`):
+
+1. Pide confirmación (o `--yes`, para tests automáticos).
+2. Verifica que no haya procesos de TensorLang corriendo **desde su
+   propia carpeta** (Toolhelp32 + `QueryFullProcessImageName`); si los
+   hay, pide cerrarlos y sale con 1.
+3. Borra los accesos directos **solo si su destino apunta a su carpeta**
+   (nunca toca otra instalación).
+4. Borra la entrada de registro **solo si el `UninstallString` apunta a
+   su carpeta**.
+5. Borra la carpeta de instalación: como el propio exe está ahí, difiere
+   el `rd` con `ping` (~2 s) pasando la ruta por **variable de entorno**
+   (`%TENSORLANG_UNINSTALL_DIR%`): con `CreateProcess`, las comillas
+   escapadas `\"` no las entiende `cmd` y el borrado fallaba en silencio.
+
+## Verificación
+
+```powershell
+powershell -NoProfile -File scripts\check_install.ps1
+```
+
+Instala el Setup en una carpeta temporal **sin MSYS2 ni cargo en el
+`PATH`**, verifica contenido y versiones, lanza la GUI instalada, compila
+un harness GLib que replica el spawn de la GUI (con helpers debe dar
+`TensorLang <versión>`; sin helpers debe fallar con «Failed to execute
+helper program»: control negativo que reproduce el bug de la 1.5.13) y
+desinstala comprobando que la carpeta desaparezca.
 
 ## Notas
 
-- El ZIP/Setup de la web transporta el runtime GTK completo junto a
-  los exe (61 DLLs, `lib/`, `share/` y los helpers de spawn de GLib
-  `gspawn-win64-helper.exe` + `gspawn-win64-helper-console.exe`, que
-  `GSubprocess` necesita para lanzar el CLI en Windows: sin ellos,
-  en una máquina sin MSYS2 en el `PATH`, Ejecutar falla con
-  «Failed to execute helper program»). Para abrir la GUI sin el
-  instalador se usa `.\run.ps1` desde `E:\tensorlang\gui` (pone el
-  `PATH` de MSYS2, por eso en dev el helper nunca faltó).
+- El ZIP/Setup de la web transporta el runtime GTK completo junto a los
+  exe. Para abrir la GUI sin instalador se usa `.\run.ps1` desde
+  `E:\tensorlang\gui` (pone el `PATH` de MSYS2, por eso en dev el
+  helper nunca faltó).
 - No se incluye el notebook math (`run.math`, que usa el engine Python
   de MathNote/SymPy); es opcional.
-- Rutas fuente ajustadas en el archivo: la CLI está en
-  `%USERPROFILE%\.cargo\bin\tensorlang.exe` y la GUI en
-  `E:\tensorlang\gui\tensorlang-gui.exe`.
+- Alternativa Inno Setup: `iscc.exe /O".." tensorlang.iss` desde
+  `installer/`.

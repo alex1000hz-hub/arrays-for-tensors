@@ -3,7 +3,7 @@
 > Estado: **verificada** (CPU; el backend CUDA espera prueba en GPU
 > real, ver la última ronda). Las rondas al final registran resultados
 > reales; la suite completa y `scripts/check.ps1` se ejecutaron por
-> última vez el 2026-12-20: **452 tests pasados, 0 fallidos,
+> última vez el 2026-12-24: **493 tests pasados, 0 fallidos,
 > 3 ignorados** en ambos modos de compilación (con y sin `--features
 > cuda`) y GUI **9/9 PASS** (`RESULTADO: OK`).
 
@@ -2168,6 +2168,78 @@ ejemplos permanentes quedaron en `examples/` y en
 - La instalación web anterior (1.5.12) se desinstaló por completo
   (carpeta + accesos) antes de reinstalar; `E:\tensorlang` y
   `~/.cargo\bin` no se tocaron.
+
+### Release 1.5.14: empaquetado blindado, desinstalador, semilla y golden (2026-12-24)
+
+- **Empaquetado blindado (raíz del plan):** `scripts/package_windows.ps1`
+  es el único camino para armar el ZIP. Valida las 61 DLLs del runtime
+  GTK (lista embebida), `lib/` (14 loaders de pixbuf), `share/` (814
+  iconos), `requirements.txt`, CLI y GUI (deben reportar la versión de
+  `Cargo.toml`) y los dos helpers `gspawn-win64-helper[.exe|-console.exe]`;
+  arma staging limpio, escribe el ZIP con entradas en forward slash y
+  **lo reabre** comprobando cada pieza requerida (894 entradas). Si falta
+  algo, sale con 1 antes de publicar — nació de 1.5.12/1.5.13.
+- **Smoke de instalación como gate:** `scripts/check_install.ps1`
+  instala el Setup en carpeta temporal **sin MSYS2 ni cargo en el PATH**
+  y da **11/11 PASS**: contenido requerido, 61 DLLs, 814 iconos,
+  `--version` de CLI y GUI, GUI lanza viva con PATH limpio, harness GLib
+  compilado al momento que replica el spawn de la GUI (con helpers →
+  `TensorLang 1.5.14`; **control negativo** sin helpers →
+  «Failed to execute helper program», que reproduce exacto el bug de
+  1.5.13) y `uninstall.exe --yes` que borra la carpeta.
+- **Desinstalador + registro:** `installer/uninstall_stub.c` se compila
+  en `build_setup.ps1` y se embebe en el Setup (`ld -b binary`, igual que
+  el payload); el Setup lo escribe en la carpeta de instalación y crea la
+  entrada HKCU Uninstall («Aplicaciones instaladas»). El desinstalador
+  detecta procesos de TensorLang de **su propia carpeta** (Toolhelp32 +
+  `QueryFullProcessImageName`), borra accesos solo si su destino apunta a
+  su carpeta, borra el registro solo si el `UninstallString` es suyo, y
+  difiere el `rd` con `ping` pasando la ruta por **variable de entorno**
+  (con `CreateProcess`, las comillas escapadas `\"` no las entiende cmd:
+  el `rd` fallaba en silencio). Acceso directo de fábrica renombrado a
+  `TensorLang.lnk` (borra el legacy «TensorLang GUI.lnk»).
+- **`semilla(n)` / `seed(n)`:** fija el RNG global de `rand`/`randn`
+  (y todo lo que cuelga de `Tensor::rand`: dropout, inicialización de
+  pesos). Sin llamada previa el comportamiento no cambia. Descubrimiento
+  clave: **sin sembrar el RNG usaba nanos del reloj**, por eso la salida
+  de `guardia.tlang` variaba entre corridas (+2 tests).
+- **Golden de ejemplos:** `tests/examples.rs` corre **22 ejemplos
+  deterministas** comparando el stdout exacto contra `tests/golden/*.txt`
+  (regenerar: `TENSORLANG_GOLDEN_UPDATE=1 cargo test --test examples`).
+  Normaliza rutas absolutas a `<RAIZ>` y CRLF→LF (con `autocrlf` el
+  working copy trae CRLF y todo fallaba en un clon recién hecho). Los 22
+  ejemplos ahora llaman `semilla(42)`. Excluidos de la matriz: 5 que se
+  quedan en `input()` (`chat_unificado`, `entrena_chat`, `tensores`,
+  `vision_dataset`, `vision_lenguaje`), 6 no deterministas
+  (`entrena_batch_aft`, `entrena_cuda`, `entrena_mlp_aft`,
+  `entrena_transformer_aft`, `normas`, `optimizers`) y `habla_chat`
+  (lee `salida_chat/chat_bpe.txt`, que genera `entrena_chat` y ese
+  cuelga: en un checkout limpio no existe).
+- **Primera experiencia:**
+  - `tensorlang-gui --version` / `--help` **visibles desde terminal**
+    (`AttachConsole` a la consola del padre; con `-mwindows` se perdían).
+    Verificado en pipe de PowerShell, redirect a archivo y pipe de cmd.
+  - Icono propio embebido (`windres` + `gui/app.rc` + `gui/tensorlang.ico`
+    generado con Python puro, 5 tamaños 16/32/48/64/256) +
+    `VERSIONINFO 1.5.14.0` (ProductName TensorLang).
+  - Log de diagnóstico de la GUI tras `TENSORLANG_GUI_DEBUG_LOG`:
+    qué ruta resolvió `resolve_cli` (env/bundled/cargo/PATH) y el
+    resultado del spawn. Apagado por defecto.
+- **Assets:** ZIP 23.488.351 B (894 entradas, sha256 `5564ef5d…64e4`) y
+  `TensorLang-Setup-1.5.14.exe` 24.572.113 B (sha256 `fafbb764…ba91`),
+  generados con `package_windows.ps1` + `installer/build_setup.ps1`.
+- **Gates (ambos repos, `E:\tensorlang` y el público):** `cargo fmt
+  --check` OK, `clippy -- -D warnings` OK, suite completa **493 tests
+  pasados, 0 fallidos, 3 ignorados**, GUI smoke **9/9 PASS**,
+  `scripts/check.ps1` → `RESULTADO: OK`, `check_install.ps1` →
+  **11/11 PASS**.
+- **Fixes de compilación del stub C con MinGW** (no se vieron hasta
+  compilar el Setup por primera vez): `PROCESSENTRY32`/`Process32First`
+  sin sufijo `A`, link de `ole32`+`uuid` para el COM, versión pasada por
+  `version.h` generado (PowerShell/GCC se comían las comillas del `-D`),
+  símbolo `_binary_uninstall_exe_end` como array, `ZipArchiveMode`
+  requiere `System.IO.Compression` además de `.FileSystem`, y
+  `_snprintf` → `g_snprintf` en la GUI.
 
 
 

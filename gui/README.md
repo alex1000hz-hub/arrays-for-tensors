@@ -27,6 +27,39 @@ editor de codigo arriba, salida del programa abajo.
   [`../examples/modelo_mini.tlang`](../examples/modelo_mini.tlang):
   se cambian los valores en el codigo y se vuelve a ejecutar.
 - Acepta un archivo al arrancar: `tensorlang-gui mi_programa.tlang`.
+- **`--version` / `--help` visibles desde terminal**: el binario se
+  compila sin consola (`-mwindows`), así que al arrancar se pega a la
+  consola del padre (`AttachConsole`); si stdout ya está redirigido a
+  archivo o pipe no se toca. `--version` imprime
+  `TensorLang GUI <versión>`.
+
+## Icono y version del exe
+
+`build.ps1` compila los recursos con `windres` (`app.rc`) antes de
+linkear:
+
+- `tensorlang.ico` — icono propio (5 tamaños: 16/32/48/64/256, cuadrado
+  azul con el grid 3×3 del tensor). Es el que ven Escritorio, menú
+  Inicio y «Aplicaciones instaladas».
+- `VERSIONINFO` — `FileVersion`/`ProductVersion` 1.5.14.0, ProductName
+  TensorLang (visible en Propiedades del archivo de Windows).
+
+## Diagnostico: log de spawn
+
+Si la GUI no encuentra el CLI o falla al lanzarlo, definir la variable
+de entorno `TENSORLANG_GUI_DEBUG_LOG` con la ruta de un archivo y
+repetir la acción:
+
+```powershell
+$env:TENSORLANG_GUI_DEBUG_LOG = "$env:TEMP\tg.log"
+.\tensorlang-gui.exe mi_programa.tlang
+Get-Content "$env:TEMP\tg.log"
+```
+
+El archivo acumula una línea por evento: qué ruta resolvió
+`resolve_cli` (env `TENSORLANG_CLI` / junto al exe / `~/.cargo/bin` /
+`PATH`) y el resultado del spawn (OK o el mensaje de error de GLib).
+Apagado por defecto: sin la variable no escribe nada.
 
 ## Tema
 
@@ -109,8 +142,6 @@ conviene aislar en que paso ocurre antes de reportarlo:
 
 ## Limitaciones de esta primera version
 
-- Sin entrada interactiva: un programa que usa `input()` lee EOF
-  (devuelve `stringt` vacio) porque no hay consola conectada.
 - La salida se limita a mostrar el texto; no hay debugger ni terminal
   integrada.
 
@@ -121,6 +152,8 @@ conviene aislar en que paso ocurre antes de reportarlo:
 | `main.c` | Toda la GUI (GTK4, C11, sin dependencias extra) |
 | `copy_code.c` | Modulo del boton **Copy code**: copia todo el codigo del editor al portapapeles (GTK4/GDK clipboard) |
 | `copy_code.h` | Declaracion del modulo del boton **Copy code** |
-| `build.ps1` | Compila con el gcc de MSYS2 UCRT64 |
+| `build.ps1` | Compila con el gcc de MSYS2 UCRT64 (incluye `windres` para icono/versión) |
+| `app.rc` | Recursos del exe: icono + `VERSIONINFO` |
+| `tensorlang.ico` | Icono propio de la GUI (5 tamaños) |
 | `run.ps1` | Compila y lanza con las DLL en el PATH |
 | `Makefile` | Equivalente con `make` en UCRT64 |
