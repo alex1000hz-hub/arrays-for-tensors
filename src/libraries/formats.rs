@@ -21,6 +21,7 @@
 //! | `formats.reservadas()` | lista | Extensiones que ningún formato puede usar (SO, lenguajes, internos) |
 //! | `formats.es_reservada(ext)` | bool | `true` si la extensión está reservada |
 //! | `f.guardar(ruta, params)` | bool | Guarda los tensores exactos (f64) en `ruta` con el layout del formato |
+//! | `f.guardar_f32(ruta, params)` | bool | Igual pero en f32 (mitad de bytes por valor; pierde precisión) |
 //! | `f.guardar_int8(ruta, params)` | bool | Igual pero cuantizando cada tensor a int8 (con escala) |
 //! | `f.cargar(ruta)` | lista | Lee `ruta` y devuelve los tensores (f64 reconstruidos); falla si la magic no es la del formato |
 //! | `f.es_valido(ruta)` | bool | `true` si el archivo existe y empieza con la magic del formato |
@@ -31,20 +32,23 @@
 //! `model` (los nombres de campo se guardan como nombre de cada
 //! tensor) o un solo tensor/variable.
 //!
-//! **Layout v1** (todo little-endian):
+//! **Layout v2** (todo little-endian; la v1 sin checksum también se lee):
 //!
 //! ```text
 //! [0..8]  magic (nombre, padding con \0)
-//! u32     versión = 1
+//! u32     versión = 2
 //! u32     cantidad de tensores
 //! por tensor:
 //!   u16 + bytes   nombre (vacío si vino de una lista)
 //!   u32           ndim
 //!   u64 × ndim    dimensiones
-//!   u8            dtype: 0 = f64, 3 = int8 cuantizado
+//!   u8            dtype: 0 = f64, 1 = f32, 3 = int8 cuantizado
 //!   u64           numel
 //!   datos: f64 × numel            (dtype 0)
+//!        | f32 × numel            (dtype 1)
 //!        | f64 escala + i8×numel  (dtype 3, simétrico, zp = 0)
+//! u32     CRC32 de todo lo anterior (solo v2): `cargar` lo verifica y
+//!         un archivo corrupto falla con «checksum inválido»
 //! ```
 
 use std::collections::HashMap;
@@ -59,9 +63,11 @@ static REGISTRY: OnceLock<Mutex<HashMap<usize, FormatDef>>> = OnceLock::new();
 static NEXT_ID: AtomicUsize = AtomicUsize::new(1);
 
 const MEMBERS: &str = "formats, formato, nuevo, reservadas, es_reservada";
-const METHOD_NAMES: &str = "guardar, guardar_int8, cargar, es_valido, extension, nombre";
-const VERSION: u32 = 1;
+const METHOD_NAMES: &str =
+    "guardar, guardar_f32, guardar_int8, cargar, es_valido, extension, nombre";
+const WIRE_VERSION: u32 = 2;
 const DTYPE_F64: u8 = 0;
+const DTYPE_F32: u8 = 1;
 const DTYPE_INT8: u8 = 3;
 const MAX_NAME_BYTES: usize = 8;
 const MAX_EXTENSION_CHARS: usize = 16;
@@ -272,32 +278,9 @@ pub fn call(id: &str, args: &[Value]) -> Result<Value, String> {
 pub fn method(id: usize, name: &str, args: &[Value]) -> Result<Value, String> {
     let def = with_format(id)?;
     match name {
-        "guardar" | "save" => {
-            expect_arity(name, args, 2)?;
-            let path = expect_str(&args[0], "guardar: la ruta")?;
-            let items = extract_params(&args[1], "guardar")?;
-            let bytes = encode(&def, &items, false, "guardar")?;
-            std::fs::write(&path, bytes).map_err(|e| {
-                format!(
-                    "guardar: No se pudieron guardar los pesos en '{}': {}",
-                    path, e
-                )
-            })?;
-            Ok(Value::Bool(true))
-        }
-        "guardar_int8" => {
-            expect_arity(name, args, 2)?;
-            let path = expect_str(&args[0], "guardar_int8: la ruta")?;
-            let items = extract_params(&args[1], "guardar_int8")?;
-            let bytes = encode(&def, &items, true, "guardar_int8")?;
-            std::fs::write(&path, bytes).map_err(|e| {
-                format!(
-                    "guardar_int8: No se pudieron guardar los pesos en '{}': {}",
-                    path, e
-                )
-            })?;
-            Ok(Value::Bool(true))
-        }
+        "guardar" | "save" => guardar_modo(&def, args, Mode::F64, "guardar"),
+        "guardar_f32" => guardar_modo(&def, args, Mode::F32, "guardar_f32"),
+        "guardar_int8" => guardar_modo(&def, args, Mode::Int8, "guardar_int8"),
         "cargar" | "load" => {
             expect_arity(name, args, 1)?;
             let path = expect_str(&args[0], "cargar: la ruta")?;
@@ -327,6 +310,21 @@ pub fn method(id: usize, name: &str, args: &[Value]) -> Result<Value, String> {
             name, METHOD_NAMES
         )),
     }
+}
+
+/// Guarda los params con el modo pedido (f64 exacto, f32 o int8).
+fn guardar_modo(def: &FormatDef, args: &[Value], mode: Mode, ctx: &str) -> Result<Value, String> {
+    expect_arity(ctx, args, 2)?;
+    let path = expect_str(&args[0], &format!("{}: la ruta", ctx))?;
+    let items = extract_params(&args[1], ctx)?;
+    let bytes = encode(def, &items, mode, ctx)?;
+    std::fs::write(&path, bytes).map_err(|e| {
+        format!(
+            "{}: No se pudieron guardar los pesos en '{}': {}",
+            ctx, path, e
+        )
+    })?;
+    Ok(Value::Bool(true))
 }
 
 fn has_magic(path: &str, magic: &[u8; 8]) -> bool {
@@ -436,16 +434,54 @@ fn push_f64(out: &mut Vec<u8>, v: f64) {
     out.extend_from_slice(&v.to_le_bytes());
 }
 
-/// Serializa los items con el layout v1 del formato.
+/// Tabla CRC32 (IEEE 802.3, la del ZIP/PNG), generada en const.
+const CRC_TABLE: [u32; 256] = {
+    let mut table = [0u32; 256];
+    let mut i = 0usize;
+    while i < 256 {
+        let mut c = i as u32;
+        let mut k = 0;
+        while k < 8 {
+            c = if c & 1 != 0 {
+                0xEDB8_8320 ^ (c >> 1)
+            } else {
+                c >> 1
+            };
+            k += 1;
+        }
+        table[i] = c;
+        i += 1;
+    }
+    table
+};
+
+fn crc32(data: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for &b in data {
+        crc = CRC_TABLE[((crc ^ b as u32) & 0xFF) as usize] ^ (crc >> 8);
+    }
+    crc ^ 0xFFFF_FFFF
+}
+
+/// Cómo se escriben los datos de cada tensor al guardar.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    F64,
+    F32,
+    Int8,
+}
+
+/// Serializa los items con el layout v2 del formato (versión 2 +
+/// CRC32 de todo lo anterior al final; `decode` también lee la v1).
 fn encode(
     def: &FormatDef,
     items: &[(String, Tensor)],
-    int8: bool,
+    mode: Mode,
     ctx: &str,
 ) -> Result<Vec<u8>, String> {
     let mut out: Vec<u8> = Vec::new();
     out.extend_from_slice(&def.magic);
-    push_u32(&mut out, VERSION);
+    push_u32(&mut out, WIRE_VERSION);
     push_u32(&mut out, items.len() as u32);
     for (name, tensor) in items {
         let name_bytes = name.as_bytes();
@@ -458,20 +494,32 @@ fn encode(
         for &dim in tensor.shape() {
             push_u64(&mut out, dim as u64);
         }
-        if int8 {
-            let (scale, codes) = quantize(tensor, ctx)?;
-            out.push(DTYPE_INT8);
-            push_u64(&mut out, tensor.numel() as u64);
-            push_f64(&mut out, scale);
-            out.extend(codes.iter().map(|&c| c as u8));
-        } else {
-            out.push(DTYPE_F64);
-            push_u64(&mut out, tensor.numel() as u64);
-            for &v in tensor.data() {
-                push_f64(&mut out, v);
+        match mode {
+            Mode::Int8 => {
+                let (scale, codes) = quantize(tensor, ctx)?;
+                out.push(DTYPE_INT8);
+                push_u64(&mut out, tensor.numel() as u64);
+                push_f64(&mut out, scale);
+                out.extend(codes.iter().map(|&c| c as u8));
+            }
+            Mode::F32 => {
+                out.push(DTYPE_F32);
+                push_u64(&mut out, tensor.numel() as u64);
+                for &v in tensor.data() {
+                    out.extend_from_slice(&(v as f32).to_le_bytes());
+                }
+            }
+            Mode::F64 => {
+                out.push(DTYPE_F64);
+                push_u64(&mut out, tensor.numel() as u64);
+                for &v in tensor.data() {
+                    push_f64(&mut out, v);
+                }
             }
         }
     }
+    let crc = crc32(&out);
+    push_u32(&mut out, crc);
     Ok(out)
 }
 
@@ -523,8 +571,8 @@ impl<'a> Cursor<'a> {
 
 /// Parsea los bytes de un archivo del formato a tensores (f64).
 pub fn decode(def: &FormatDef, bytes: &[u8]) -> Result<Vec<Tensor>, String> {
-    let mut cur = Cursor { bytes, pos: 0 };
-    let magic = cur.take(8).map_err(|e| format!("cargar: {}", e))?;
+    let mut probe = Cursor { bytes, pos: 0 };
+    let magic = probe.take(8).map_err(|e| format!("cargar: {}", e))?;
     if magic != def.magic {
         return Err(format!(
             "cargar: no es un archivo '{}' (magic inválida: se esperaba '{}')",
@@ -532,13 +580,36 @@ pub fn decode(def: &FormatDef, bytes: &[u8]) -> Result<Vec<Tensor>, String> {
             magic_text(&def.magic)
         ));
     }
-    let version = cur.u32().map_err(|e| format!("cargar: {}", e))?;
-    if version != VERSION {
-        return Err(format!(
-            "cargar: versión de formato no soportada ({}, este binario lee la {})",
-            version, VERSION
-        ));
-    }
+    let version = probe.u32().map_err(|e| format!("cargar: {}", e))?;
+    // La v2 trae CRC32 al final (sobre todo el archivo anterior); la
+    // v1 es el cuerpo pelado y también se lee, sin chequeo.
+    let body: &[u8] = match version {
+        1 => bytes,
+        2 => {
+            if bytes.len() < 4 {
+                return Err(
+                    "cargar: archivo corrupto (demasiado corto para el checksum)".to_string(),
+                );
+            }
+            let (body, crc_bytes) = bytes.split_at(bytes.len() - 4);
+            let stored =
+                u32::from_le_bytes([crc_bytes[0], crc_bytes[1], crc_bytes[2], crc_bytes[3]]);
+            if crc32(body) != stored {
+                return Err("cargar: checksum inválido (el archivo está corrupto)".to_string());
+            }
+            body
+        }
+        other => {
+            return Err(format!(
+                "cargar: versión de formato no soportada ({}, este binario lee la 1 y la {})",
+                other, WIRE_VERSION
+            ));
+        }
+    };
+    let mut cur = Cursor {
+        bytes: body,
+        pos: 8 + 4,
+    };
     let count = cur.u32().map_err(|e| format!("cargar: {}", e))?;
     if count > MAX_TENSORS {
         return Err(format!(
@@ -590,6 +661,14 @@ pub fn decode(def: &FormatDef, bytes: &[u8]) -> Result<Vec<Tensor>, String> {
                 }
                 values
             }
+            DTYPE_F32 => {
+                let mut values = Vec::with_capacity(numel as usize);
+                for _ in 0..numel {
+                    let b = cur.take(4).map_err(|e| format!("cargar: {}", e))?;
+                    values.push(f32::from_le_bytes([b[0], b[1], b[2], b[3]]) as f64);
+                }
+                values
+            }
             DTYPE_INT8 => {
                 let scale = cur.f64().map_err(|e| format!("cargar: {}", e))?;
                 if !scale.is_finite() || scale <= 0.0 {
@@ -602,7 +681,7 @@ pub fn decode(def: &FormatDef, bytes: &[u8]) -> Result<Vec<Tensor>, String> {
             }
             other => {
                 return Err(format!(
-                    "cargar: dtype desconocido ({}); soportados: 0=f64, 3=int8",
+                    "cargar: dtype desconocido ({}); soportados: 0=f64, 1=f32, 3=int8",
                     other
                 ));
             }
@@ -610,10 +689,10 @@ pub fn decode(def: &FormatDef, bytes: &[u8]) -> Result<Vec<Tensor>, String> {
         let tensor = Tensor::new(data, shape).map_err(|e| format!("cargar: {}", e))?;
         tensors.push(tensor);
     }
-    if cur.pos != bytes.len() {
+    if cur.pos != body.len() {
         return Err(format!(
             "cargar: sobran {} bytes al final del archivo",
-            bytes.len() - cur.pos
+            body.len() - cur.pos
         ));
     }
     Ok(tensors)
@@ -704,7 +783,7 @@ mod tests {
                 Tensor::new(vec![0.5, -0.5], vec![2]).unwrap(),
             ),
         ];
-        let bytes = encode(&d, &items, false, "guardar").unwrap();
+        let bytes = encode(&d, &items, Mode::F64, "guardar").unwrap();
         let back = decode(&d, &bytes).unwrap();
         assert_eq!(back.len(), 2);
         assert_eq!(back[0].data(), items[0].1.data());
@@ -717,7 +796,7 @@ mod tests {
         let d = def();
         let original = Tensor::new(vec![0.0, 1.0, -1.0, 0.5], vec![2, 2]).unwrap();
         let items = vec![("w".to_string(), original.clone())];
-        let bytes = encode(&d, &items, true, "guardar_int8").unwrap();
+        let bytes = encode(&d, &items, Mode::Int8, "guardar_int8").unwrap();
         let back = decode(&d, &bytes).unwrap();
         assert_eq!(back[0].shape(), original.shape());
         for (got, want) in back[0].data().iter().zip(original.data()) {
@@ -734,7 +813,7 @@ mod tests {
     fn decode_magic_invalida() {
         let d = def();
         let items = vec![(String::new(), Tensor::new(vec![1.0], vec![1]).unwrap())];
-        let bytes = encode(&d, &items, false, "guardar").unwrap();
+        let bytes = encode(&d, &items, Mode::F64, "guardar").unwrap();
         let otro = FormatDef::new("otra", None).unwrap();
         let e = decode(&otro, &bytes).unwrap_err();
         assert!(e.contains("no es un archivo"), "error: {}", e);
@@ -742,13 +821,59 @@ mod tests {
     }
 
     #[test]
-    fn decode_truncado_y_sobrante() {
+    fn decode_checksum_detecta_cambios() {
+        // En v2, cortar o estirar el archivo rompe el CRC: el error es
+        // de checksum, no de parseo.
         let d = def();
         let items = vec![(String::new(), Tensor::new(vec![1.0, 2.0], vec![2]).unwrap())];
-        let bytes = encode(&d, &items, false, "guardar").unwrap();
+        let bytes = encode(&d, &items, Mode::F64, "guardar").unwrap();
         let cortado = &bytes[..bytes.len() - 3];
         let e = decode(&d, cortado).unwrap_err();
-        assert!(e.contains("faltan bytes"), "error: {}", e);
+        assert!(e.contains("checksum inválido"), "error: {}", e);
+        let mut largo = bytes.clone();
+        largo.push(0);
+        let e = decode(&d, &largo).unwrap_err();
+        assert!(e.contains("checksum inválido"), "error: {}", e);
+        // Y un bit dado vuelta en el medio también.
+        let mut corrupto = bytes.clone();
+        corrupto[20] ^= 0xFF;
+        let e = decode(&d, &corrupto).unwrap_err();
+        assert!(e.contains("checksum inválido"), "error: {}", e);
+    }
+
+    #[test]
+    fn crc32_vector_conocido() {
+        // Vector estándar de verificación CRC-32 (el del ZIP/PNG).
+        assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
+        assert_eq!(crc32(b""), 0);
+    }
+
+    #[test]
+    fn roundtrip_f32() {
+        let d = def();
+        let items = vec![(
+            "w".to_string(),
+            Tensor::new(vec![0.1, 2.5, -3.25], vec![3]).unwrap(),
+        )];
+        let bytes = encode(&d, &items, Mode::F32, "guardar_f32").unwrap();
+        let back = decode(&d, &bytes).unwrap();
+        // f32 → f64 exacto por conversión; 2.5 y -3.25 son exactos en f32.
+        assert_eq!(back[0].data()[0], 0.1f32 as f64);
+        assert_eq!(back[0].data()[1], 2.5);
+        assert_eq!(back[0].data()[2], -3.25);
+    }
+
+    #[test]
+    fn decode_acepta_v1_sin_checksum() {
+        // Compatibilidad: un archivo v1 (versión=1, sin footer CRC)
+        // se lee igual; en v1 el sobrante se detecta como tal.
+        let d = def();
+        let items = vec![(String::new(), Tensor::new(vec![1.0, 2.0], vec![2]).unwrap())];
+        let mut bytes = encode(&d, &items, Mode::F64, "guardar").unwrap();
+        bytes[8..12].copy_from_slice(&1u32.to_le_bytes());
+        bytes.truncate(bytes.len() - 4);
+        let back = decode(&d, &bytes).unwrap();
+        assert_eq!(back[0].data(), items[0].1.data());
         let mut largo = bytes.clone();
         largo.push(0);
         let e = decode(&d, &largo).unwrap_err();
@@ -759,11 +884,15 @@ mod tests {
     fn decode_dtype_desconocido() {
         let d = def();
         let items = vec![(String::new(), Tensor::new(vec![1.0], vec![1]).unwrap())];
-        let mut bytes = encode(&d, &items, false, "guardar").unwrap();
+        let mut bytes = encode(&d, &items, Mode::F64, "guardar").unwrap();
         // Offset del byte dtype: magic(8) + versión(4) + conteo(4) +
         // nombre_len(2) + nombre(0) + ndim(4) + dim(8) = 30.
         assert_eq!(bytes[30], DTYPE_F64);
         bytes[30] = 9;
+        // Recalcular el CRC para que el error sea el dtype, no el checksum.
+        let crc = crc32(&bytes[..bytes.len() - 4]);
+        let n = bytes.len();
+        bytes[n - 4..].copy_from_slice(&crc.to_le_bytes());
         let e = decode(&d, &bytes).unwrap_err();
         assert!(e.contains("dtype desconocido"), "error: {}", e);
     }

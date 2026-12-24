@@ -216,3 +216,28 @@ fn atajo_formato_y_consultas() {
     let stdout = assert_success(&run_source("atajo", code));
     assert_eq!(stdout, "true\nfalse\ntieso\ntieso\n");
 }
+
+#[test]
+fn guardar_f32_y_cargar() {
+    let ruta = temp_data_path("f32");
+    let code = format!(
+        concat!(
+            "collect formats\n",
+            "let f = formats.formats(\"pesos\")\n",
+            "let w = var([[0.1, 2.5]])\n",
+            "f.guardar_f32(\"{}\", [w])\n",
+            "let c = f.cargar(\"{}\")\n",
+            "write(c[0])\n",
+        ),
+        ruta, ruta
+    );
+    let stdout = assert_success(&run_source("f32", &code));
+    // 0.1 en f32 vuelve como f64 con la cola clásica de la conversión.
+    assert!(
+        stdout.contains("0.10000000149011612"),
+        "stdout: {:?}",
+        stdout
+    );
+    assert!(stdout.contains("2.5"), "stdout: {:?}", stdout);
+    let _ = fs::remove_file(&ruta);
+}
