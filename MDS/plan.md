@@ -302,3 +302,51 @@ Casos cubiertos ahora:
     "condición de prueba")` → `assert: condición de prueba`.
 - `scripts/check.ps1`: ejecutado al final → `RESULTADO: OK` (GUI 9/9
   PASS); ver `tests/VERIFICACION.md`.
+
+## 9. Próxima versión (1.5.14): que la gente la pruebe y sea estable — HECHO (2026-12-22)
+
+Objetivo doble, tras los bugs de empaquetado de 1.5.12/1.5.13 (la GUI
+instalada desde la web no encontraba el CLI y después no podía
+lanzarlo por faltar los helpers de spawn de GLib en el paquete):
+
+- **Canales:** la web sigue ofreciendo la estable por defecto; la
+  próxima sale como **prerelease** (`v1.5.14-rc1`) con botón
+  secundario en la web («Probar la próxima versión»). Recién se
+  promueve a estable cuando pasa la checklist de abajo.
+- **Puertas de calidad (release):**
+  1. `scripts/package_windows.ps1`: único camino de armado del ZIP,
+     falla si falta cualquier pieza requerida (61 DLLs + `lib/` +
+     `share/` + `gspawn-win64-helper[.exe|-console.exe]` + ambos
+     exe + `requirements.txt`).
+  2. `scripts/check_install.ps1`: instala el Setup en temporal,
+     verifica contenido/versión, lanza la GUI instalada **sin
+     MSYS2 ni cargo en el PATH** y prueba el spawn del CLI bundled
+     con harness GLib compilado al momento (sin helpers debe
+     fallar; con helpers debe dar `TensorLang 1.5.14`).
+  3. Desinstalador: el Setup deja `uninstall.exe` en la carpeta de
+     instalación (borra carpeta + accesos + registro en
+     «Aplicaciones instaladas»); probado en instalación temporal.
+  4. CI verde (windows + ubuntu) con la suite completa.
+- **Estabilidad interna:**
+  - Semilla determinista del lenguaje: `semilla(n)`/`seed(n)` fija
+    el generador de `rand`/`randn` (y de todo lo que cuelga de
+    `Tensor::rand`: dropout, inicialización de pesos). Sin llamada
+    previa, el comportamiento actual (semilla temporal) no cambia.
+    Mata la clase de tests flaky por azar no sembrado.
+  - Golden de ejemplos: `tests/examples.rs` corre un subconjunto
+    determinista de `examples/*.tlang` comparando stdout exacto en
+    cada `cargo test` (entra solo al CI).
+- **Primera experiencia:**
+  - `tensorlang-gui --version`/`--help` visibles desde terminal
+    (`AttachConsole` antes de `printf`; antes no se veía nada por
+    ser `-mwindows`).
+  - Acceso directo de fábrica llamado `TensorLang` (antes
+    «TensorLang GUI») e icono propio embebido en el exe de la GUI
+    (`windres`, `gui/app.rc` + `gui/tensorlang.ico`).
+  - Log de diagnóstico de la GUI tras `TENSORLANG_GUI_DEBUG_LOG`
+    (ruta resuelta por `resolve_cli` + resultado del spawn),
+    apagado por defecto.
+- **Promoción a estable:** cuando un usuario real ejecute desde el
+  acceso directo de la rc sin errores y la checklist de arriba esté
+  verde, se crea el tag estable y la web apunta ahí. Hasta entonces
+  la estable sigue siendo la anterior.
