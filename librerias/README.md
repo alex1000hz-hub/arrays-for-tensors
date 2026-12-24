@@ -43,7 +43,9 @@ contextuales (solo abren el import si sigue `<librería> collect`),
 así que no rompen su uso como variables (`let of = 5` funciona).
 Cada miembro puede llevar su propio alias (`alias <nombre>` o
 `as <nombre>`), como en `collect`: `of time collect sleep alias dorminar`
-deja `dorminar` listo para usar.
+deja `dorminar` listo para usar. Con `*` en vez de miembros
+(`of formats collect *`) se importan todos los de la librería de una
+vez (sin alias).
 
 ## `computer`
 
@@ -1064,6 +1066,7 @@ guarda/carga los pesos con ese layout binario. Simple y a medida.
 |---|---|---|
 | `formats.formats(nombre[, ext])` (atajo `formato(...)`) | formato | Crea el formato: magic = nombre (1–8 bytes); la extensión se deriva del nombre en minúsculas salvo que se pase explícita |
 | `f.guardar(ruta, params)` | bool | Guarda los tensores exactos (f64) |
+| `f.guardar_f32(ruta, params)` | bool | Guarda en f32 (mitad de bytes por valor; pierde precisión) |
 | `f.guardar_int8(ruta, params)` | bool | Guarda cuantizando cada tensor a int8 con su escala |
 | `f.cargar(ruta)` | lista | Devuelve los tensores; error claro si la magic no es la del formato |
 | `f.es_valido(ruta)` | bool | `true` si el archivo empieza con la magic de `f` |
@@ -1073,9 +1076,12 @@ guarda/carga los pesos con ese layout binario. Simple y a medida.
 
 `params` acepta una lista de tensores o variables `var(...)`, un solo
 tensor/var, o un `model` (las claves se guardan como nombre de cada
-tensor). Layout v1 (little-endian): magic de 8 bytes con padding
+tensor). Layout v2 (little-endian): magic de 8 bytes con padding
 `\0`, versión `u32`, cantidad de tensores `u32`, y por tensor:
-nombre, dimensiones, dtype (`0` = f64, `3` = int8) y datos crudos.
+nombre, dimensiones, dtype (`0` = f64, `1` = f32, `3` = int8) y datos
+crudos; al final, un CRC32 de todo lo anterior —`cargar` lo verifica
+y un archivo corrupto falla con «checksum inválido»—. La v1 (sin CRC)
+también se lee.
 
 Las extensiones reservadas (error al crear el formato) son las del
 SO y ejecutables (`.exe`, `.dll`, `.bat`, `.ps1`…), las de código
