@@ -14,13 +14,15 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 
+$version = (Select-String -Path (Join-Path $root 'Cargo.toml') -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
+if (-not $version) { throw "No se pudo leer la version de Cargo.toml" }
+
 if (-not $Zip) {
-    $version = (Select-String -Path (Join-Path $root 'Cargo.toml') -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
     $Zip = Join-Path $root "target\TensorLang-$version-windows.zip"
 }
 if (-not $Out) {
-    $stem = [IO.Path]::GetFileNameWithoutExtension($Zip) -replace '-windows$', ''
-    $Out = Join-Path $root "target\$stem.exe"
+    # Nombre que espera la web (TensorLang-Setup-<version>.exe).
+    $Out = Join-Path $root "target\TensorLang-Setup-$version.exe"
 }
 if (-not (Test-Path $Zip)) { throw "Falta el ZIP de la distribucion: $Zip (compilalo con el empaquetado de Windows)" }
 
@@ -38,8 +40,6 @@ Copy-Item -Force $Zip (Join-Path $work 'payload.zip')
 # Version para el mensaje y la entrada de registro del instalador:
 # se pasa por version.h (con -D, PowerShell/GCC se comen las comillas y
 # llegaria 1.5.14 sin comillas).
-$version = (Select-String -Path (Join-Path $root 'Cargo.toml') -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
-if (-not $version) { throw "No se pudo leer la version de Cargo.toml" }
 [IO.File]::WriteAllText((Join-Path $work 'version.h'),
     "#define TENSORLANG_VERSION `"$version`"",
     (New-Object System.Text.UTF8Encoding($false)))
