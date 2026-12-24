@@ -29,6 +29,9 @@ pub enum Stmt {
         section: Option<String>,
         items: Vec<ModelItem>,
     },
+    DgenDecl {
+        fields: Vec<(String, Expr)>,
+    },
     Collect {
         name: String,
         alias: Option<String>,

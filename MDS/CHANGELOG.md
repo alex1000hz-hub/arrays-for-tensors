@@ -24,6 +24,10 @@
   `model.general { model.configs() ... }` la fusiona con lo general
   (lo explícito después gana). `constructors.*` lee
   configs → general → campos planos; el `model {}` clásico no cambia.
+- **Bloque `dgen {}`:** declaraciones independientes del modelo
+  (nombres, formatos, etiquetas…): `dgen { formato := "pesos" }` lo
+  deja en la variable `dgen`, legible con `dgen.formato`; ningún
+  `constructors.*` lo lee.
 
 ## 1.5.14 — 2026-12-24
 

@@ -2169,6 +2169,25 @@ impl<'a> Interpreter<'a> {
                 }
                 Ok(Flow::Normal)
             }
+            Stmt::DgenDecl { fields } => {
+                // Igual que un `model {}` clásico pero en la variable
+                // `dgen`: declaraciones sueltas (nombres, formatos...)
+                // que ningún constructors.* lee. Clave repetida: gana
+                // la última, como en las secciones de model.
+                let mut evaluated_fields: Vec<(String, Value)> = Vec::new();
+                for (field_name, field_expr) in fields {
+                    let field_value = self.eval_expr(field_expr)?;
+                    if let Some(existing) =
+                        evaluated_fields.iter_mut().find(|(k, _)| k == field_name)
+                    {
+                        existing.1 = field_value;
+                    } else {
+                        evaluated_fields.push((field_name.clone(), field_value));
+                    }
+                }
+                self.define("dgen".to_string(), Value::Model(evaluated_fields));
+                Ok(Flow::Normal)
+            }
             Stmt::Collect { name, alias } => {
                 // Proxy liviano y lazy: solo se registran nombres/ids.
                 // Nada de la librería se carga hasta acceder a un miembro.

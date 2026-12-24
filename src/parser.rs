@@ -197,6 +197,11 @@ impl Parser {
             {
                 self.parse_collect_from()
             }
+            TokenKind::Identifier(word)
+                if word == "dgen" && matches!(self.peek_kind_at(1), TokenKind::LBrace) =>
+            {
+                self.parse_dgen_decl()
+            }
             TokenKind::Identifier(_) if matches!(self.peek_kind_at(1), TokenKind::Assign) => {
                 self.parse_assign()
             }
@@ -587,6 +592,37 @@ impl Parser {
         self.advance(); // (
         self.advance(); // )
         Ok(ModelItem::Merge(section))
+    }
+
+    /// `dgen { campo := valor, ... }`: declaraciones independientes
+    /// del modelo (nombres, formatos, etiquetas...). A diferencia de
+    /// `model`, no lo lee ningún `constructors.*`: queda como un
+    /// Model en la variable `dgen` para usar con `dgen.campo`.
+    /// `dgen` es contextual: solo abre el bloque si sigue `{`.
+    fn parse_dgen_decl(&mut self) -> Result<Stmt, String> {
+        self.advance(); // dgen
+        self.expect(&TokenKind::LBrace, "se esperaba '{' después de 'dgen'")?;
+
+        let mut fields: Vec<(String, Expr)> = Vec::new();
+        loop {
+            self.skip_semicolons();
+            if self.consume_if(&TokenKind::RBrace) {
+                break;
+            }
+            if self.at_eof() {
+                return Err(self.error("se esperaba '}' para cerrar dgen"));
+            }
+            let field_name =
+                self.expect_identifier("se esperaba el nombre de una declaración en dgen")?;
+            self.expect(
+                &TokenKind::ColonAssign,
+                "se esperaba ':=' después del nombre",
+            )?;
+            let value = self.parse_expr()?;
+            fields.push((field_name, value));
+        }
+
+        Ok(Stmt::DgenDecl { fields })
     }
 
     fn parse_return(&mut self) -> Result<Stmt, String> {

@@ -640,6 +640,23 @@ clásico (que siguen funcionando igual y mandan sobre todo). Una
 sección solo cuenta si su valor es un `model`; fusionar una sección
 inexistente con `model.configs()` es error.
 
+### Bloque `dgen { ... }`: declaraciones independientes
+
+`dgen { ... }` guarda cosas sueltas fuera del modelo —nombres,
+formatos, etiquetas, rutas— con la misma sintaxis de campos
+(`nombre := valor`). No lo lee ningún `constructors.*`: queda como
+un `model` en la variable `dgen` para usar con `dgen.campo`. Sirve
+para anotar, en un solo lugar, lo que acompaña a la configuración sin
+ser parte de ella:
+
+```tlang
+dgen {
+    nombre := "red"
+    formato := "pesos"
+}
+write(dgen.formato)   // pesos
+```
+
 Ejemplo completo: [`constructors.tlang`](constructors.tlang)
 
 ```sh

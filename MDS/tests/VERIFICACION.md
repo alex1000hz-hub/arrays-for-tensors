@@ -3,7 +3,7 @@
 > Estado: **verificada** (CPU; el backend CUDA espera prueba en GPU
 > real, ver la última ronda). Las rondas al final registran resultados
 > reales; la suite completa y `scripts/check.ps1` se ejecutaron por
-> última vez el 2026-12-24: **520 tests pasados, 0 fallidos,
+> última vez el 2026-12-24: **524 tests pasados, 0 fallidos,
 > 3 ignorados** en ambos modos de compilación (con y sin `--features
 > cuda`) y GUI **9/9 PASS** (`RESULTADO: OK`).
 
@@ -2306,6 +2306,12 @@ ejemplos permanentes quedaron en `examples/` y en
   `constructors.*` lee con precedencia configs → general → campos
   planos; fusionar una sección inexistente es error. +3 tests en
   `tests/constructors.rs`. Suite: **520 tests pasados, 0 fallidos,
+  3 ignorados**.
+- **Bloque `dgen {}`:** declaraciones independientes del modelo
+  (nombres, formatos, etiquetas) con sintaxis de campos; quedan en la
+  variable `dgen` como un `model` y ningún `constructors.*` las lee.
+  `dgen` es contextual (solo abre bloque si sigue `{`). +4 tests en
+  `tests/constructors.rs`. Suite: **524 tests pasados, 0 fallidos,
   3 ignorados**.
 
 

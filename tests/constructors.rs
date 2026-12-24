@@ -691,3 +691,68 @@ fn modelo_merge_sin_seccion_es_error() {
     );
     assert_error_contains(&output, "no existe la sección");
 }
+
+#[test]
+fn dgen_basico() {
+    let output = run_source(
+        "dgen_basico",
+        concat!(
+            "dgen {\n",
+            "    nombre := \"red\"\n",
+            "    formato := \"pesos\"\n",
+            "}\n",
+            "write(dgen.nombre)\n",
+            "write(dgen.formato)\n",
+        ),
+    );
+    let stdout = assert_success(&output);
+    assert_eq!(stdout, "red\npesos\n");
+}
+
+#[test]
+fn dgen_independiente_de_model() {
+    // dgen convive con model sin tocarlo: constructors sigue leyendo
+    // solo model, y dgen guarda lo suyo aparte.
+    let output = run_source(
+        "dgen_independiente",
+        concat!(
+            "collect constructors\n",
+            "model {\n",
+            "    lr := 0.1\n",
+            "}\n",
+            "dgen {\n",
+            "    etiqueta := \"exp1\"\n",
+            "}\n",
+            "let cfg = constructors.training(model)\n",
+            "write(cfg.lr)\n",
+            "write(dgen.etiqueta)\n",
+        ),
+    );
+    let stdout = assert_success(&output);
+    assert_eq!(stdout, "0.1\nexp1\n");
+}
+
+#[test]
+fn dgen_se_redeclara_como_model_clasico() {
+    let output = run_source(
+        "dgen_redeclara",
+        concat!(
+            "dgen {\n",
+            "    b := 2\n",
+            "}\n",
+            "dgen {\n",
+            "    b := 3\n",
+            "}\n",
+            "write(dgen.b)\n",
+        ),
+    );
+    let stdout = assert_success(&output);
+    assert_eq!(stdout, "3\n");
+}
+
+#[test]
+fn dgen_sigue_siendo_identificador() {
+    let output = run_source("dgen_identificador", "let dgen = 5\nwrite(dgen)\n");
+    let stdout = assert_success(&output);
+    assert_eq!(stdout, "5\n");
+}
