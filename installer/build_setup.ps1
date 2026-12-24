@@ -35,9 +35,14 @@ New-Item -ItemType Directory -Force $work | Out-Null
 # Nombre fijo payload.zip: asi los simbolos quedan _binary_payload_zip_*.
 Copy-Item -Force $Zip (Join-Path $work 'payload.zip')
 
-# Version para el mensaje y la entrada de registro del instalador.
+# Version para el mensaje y la entrada de registro del instalador:
+# se pasa por version.h (con -D, PowerShell/GCC se comen las comillas y
+# llegaria 1.5.14 sin comillas).
 $version = (Select-String -Path (Join-Path $root 'Cargo.toml') -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
 if (-not $version) { throw "No se pudo leer la version de Cargo.toml" }
+[IO.File]::WriteAllText((Join-Path $work 'version.h'),
+    "#define TENSORLANG_VERSION `"$version`"",
+    (New-Object System.Text.UTF8Encoding($false)))
 
 Push-Location $work
 try {
@@ -51,7 +56,7 @@ try {
     & $ld -r -b binary -o uninstall.o uninstall.exe
     if ($LASTEXITCODE -ne 0) { throw "ld (uninstall) termino con codigo $LASTEXITCODE" }
 
-    & $gcc -O2 -Wall -Wextra -std=c11 -mwindows "-DTENSORLANG_VERSION=`"$version`"" -o $Out (Join-Path $root 'installer\setup_stub.c') payload.o uninstall.o -lole32 -luuid -lshell32 -ladvapi32
+    & $gcc -O2 -Wall -Wextra -std=c11 -mwindows -I. -o $Out (Join-Path $root 'installer\setup_stub.c') payload.o uninstall.o -lole32 -luuid -lshell32 -ladvapi32
     if ($LASTEXITCODE -ne 0) { throw "gcc termino con codigo $LASTEXITCODE" }
 } finally {
     Pop-Location

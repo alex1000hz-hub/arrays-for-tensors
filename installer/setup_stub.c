@@ -20,9 +20,15 @@
 extern const unsigned char _binary_payload_zip_start[];
 extern const unsigned char _binary_payload_zip_end[];
 extern const unsigned char _binary_uninstall_exe_start[];
-extern const unsigned char _binary_uninstall_exe_end;
+extern const unsigned char _binary_uninstall_exe_end[];
 
-/* La inyecta build_setup.ps1 desde Cargo.toml (-DTENSORLANG_VERSION=..). */
+/* La escribe build_setup.ps1 en el dir de build (version.h); sin ella
+   (compilacion manual) queda "dev". */
+#ifdef __has_include
+#if __has_include("version.h")
+#include "version.h"
+#endif
+#endif
 #ifndef TENSORLANG_VERSION
 #define TENSORLANG_VERSION "dev"
 #endif
