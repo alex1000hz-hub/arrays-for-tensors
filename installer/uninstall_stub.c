@@ -37,10 +37,10 @@ static int running_from_dir(void)
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snap == INVALID_HANDLE_VALUE)
         return 0;
-    PROCESSENTRY32A pe;
+    PROCESSENTRY32 pe;
     pe.dwSize = sizeof(pe);
     int found = 0;
-    if (Process32FirstA(snap, &pe)) {
+    if (Process32First(snap, &pe)) {
         do {
             if (_stricmp(pe.szExeFile, "tensorlang.exe") != 0 &&
                 _stricmp(pe.szExeFile, "tensorlang-gui.exe") != 0)
@@ -57,7 +57,7 @@ static int running_from_dir(void)
             CloseHandle(h);
             if (found)
                 break;
-        } while (Process32NextA(snap, &pe));
+        } while (Process32Next(snap, &pe));
     }
     CloseHandle(snap);
     return found;
