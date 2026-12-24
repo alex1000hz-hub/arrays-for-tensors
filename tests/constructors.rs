@@ -693,6 +693,29 @@ fn modelo_merge_sin_seccion_es_error() {
 }
 
 #[test]
+fn modelo_merge_autorreferido() {
+    // model.general() adentro de una nueva model.general fusiona la
+    // general anterior (snapshot), sin loop ni pérdida de campos.
+    let output = run_source(
+        "merge_auto",
+        concat!(
+            "collect constructors\n",
+            "model.general {\n",
+            "    x := 1\n",
+            "}\n",
+            "model.general {\n",
+            "    model.general()\n",
+            "    y := 2\n",
+            "}\n",
+            "write(model.general.x)\n",
+            "write(model.general.y)\n",
+        ),
+    );
+    let stdout = assert_success(&output);
+    assert_eq!(stdout, "1\n2\n");
+}
+
+#[test]
 fn dgen_basico() {
     let output = run_source(
         "dgen_basico",

@@ -195,3 +195,34 @@ fn wildcard_no_admite_alias() {
     let output = run_source("wildcard_alias", "of formats collect * alias f\nwrite(1)\n");
     assert_error_contains(&output, "no admite");
 }
+
+#[test]
+fn wildcard_en_todas_las_librerias() {
+    // El comodín tiene que funcionar (lazy: no ejecuta nada) en las
+    // 19 librerías importables.
+    for lib in [
+        "computer",
+        "cuda",
+        "bpe",
+        "tokenizer",
+        "transformer",
+        "paths",
+        "processing",
+        "notebooks",
+        "python",
+        "time",
+        "hugging_face",
+        "data",
+        "constructors",
+        "vision",
+        "geometry",
+        "hiperbolic",
+        "metrics",
+        "optimizers",
+        "formats",
+    ] {
+        let code = format!("of {} collect *\nwrite(\"ok\")\n", lib);
+        let output = run_source("wildcard_todas", &code);
+        assert_success_with_stdout(&output, "ok\n");
+    }
+}

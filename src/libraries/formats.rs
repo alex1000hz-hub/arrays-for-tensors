@@ -849,6 +849,26 @@ mod tests {
     }
 
     #[test]
+    fn decode_dimension_imposible_no_aloca() {
+        // Header v2 válido pero con una dimensión imposible: debe
+        // dar error antes de intentar leer/alojar los datos.
+        let d = def();
+        let mut bytes: Vec<u8> = Vec::new();
+        bytes.extend_from_slice(&d.magic);
+        push_u32(&mut bytes, 2);
+        push_u32(&mut bytes, 1); // un tensor
+        push_u16(&mut bytes, 0); // nombre vacío
+        push_u32(&mut bytes, 1); // ndim
+        push_u64(&mut bytes, 30_000_000); // dim > MAX_DIM
+        bytes.push(DTYPE_F64);
+        push_u64(&mut bytes, 30_000_000); // numel
+        let crc = crc32(&bytes);
+        push_u32(&mut bytes, crc);
+        let e = decode(&d, &bytes).unwrap_err();
+        assert!(e.contains("dimensión imposible"), "error: {}", e);
+    }
+
+    #[test]
     fn roundtrip_f32() {
         let d = def();
         let items = vec![(

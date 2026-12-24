@@ -241,3 +241,46 @@ fn guardar_f32_y_cargar() {
     assert!(stdout.contains("2.5"), "stdout: {:?}", stdout);
     let _ = fs::remove_file(&ruta);
 }
+
+#[test]
+fn cargar_archivo_truncado_nunca_panica() {
+    // Generar un archivo válido chico y probar TODOS sus prefijos:
+    // cada uno debe fallar con error limpio (exit 1), jamás éxito
+    // ni panic (exit 101 del runtime de Rust).
+    let ruta = temp_data_path("trunc_base");
+    let code = format!(
+        concat!(
+            "collect formats\n",
+            "let f = formats.formats(\"pesos\")\n",
+            "f.guardar(\"{}\", [var([[1.0]])])\n",
+        ),
+        ruta
+    );
+    assert_success(&run_source("trunc_base", &code));
+    let bytes = fs::read(&ruta).expect("leer el archivo válido");
+    assert!(
+        bytes.len() > 20,
+        "archivo inesperadamente chico: {}",
+        bytes.len()
+    );
+
+    for len in 0..bytes.len() {
+        let trunc = temp_data_path("trunc");
+        fs::write(&trunc, &bytes[..len]).expect("escribir truncado");
+        let code = format!(
+            "collect formats\nlet f = formats.formats(\"pesos\")\nlet c = f.cargar(\"{}\")\nwrite(c)\n",
+            trunc
+        );
+        let output = run_source("trunc", &code);
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "prefijo de {} bytes: se esperaba error limpio (exit 1), stdout={:?} stderr={:?}",
+            len,
+            stdout_of(&output),
+            stderr_of(&output)
+        );
+        let _ = fs::remove_file(&trunc);
+    }
+    let _ = fs::remove_file(&ruta);
+}

@@ -3,7 +3,7 @@
 > Estado: **verificada** (CPU; el backend CUDA espera prueba en GPU
 > real, ver la última ronda). Las rondas al final registran resultados
 > reales; la suite completa y `scripts/check.ps1` se ejecutaron por
-> última vez el 2026-12-24: **532 tests pasados, 0 fallidos,
+> última vez el 2026-12-24: **536 tests pasados, 0 fallidos,
 > 3 ignorados** en ambos modos de compilación (con y sin `--features
 > cuda`) y GUI **9/9 PASS** (`RESULTADO: OK`).
 
@@ -2346,6 +2346,20 @@ prueba; no se publicó un estable 1.5.14 propio).
   fmt/clippy limpios; `.\pre-push.ps1` → `RESULTADO: OK`; CI verde
   en windows-latest y ubuntu-latest. Webs en 1.6.0 estable (sin botón
   de prerelease).
+- **Caza de errores post-1.6.0 (con VMC):** barrido adversarial sin
+  hallazgos: todos los prefijos truncados de un archivo de formato
+  válido fallan con error limpio (exit 1, jamás panic), una dimensión
+  imposible en el header se rechaza antes de alojar datos, programas
+  truncados en los bordes nuevos (`of`, `model.configs(`, `dgen {`)
+  dan error de parseo claro, el comodín `*` funciona en las 19
+  librerías y el merge autorreferido de `model.general` fusiona el
+  snapshot anterior. En la VMC (`E:\VMC\vm.py`, binario instalado
+  1.6.0): `demo_total`/`formats_demo`/`of_demo` corren exit 0,
+  `/test` contra el golden de `base` PASS, `/error` clasifica limpio
+  un `cargar` de archivo inexistente, y `/cuda` compila
+  `--features cuda` y corre matmul/sumas con diferencia 0 en la GPU
+  falsa. +4 tests de robustez. Suite: **536 tests pasados, 0 fallidos,
+  3 ignorados**.
 
 
 
