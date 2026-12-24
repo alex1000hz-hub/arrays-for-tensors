@@ -131,6 +131,7 @@ foreach ($h in $requiredHelpers) { Copy-Item -Force (Join-Path $binMsy $h) (Join
 Write-Host "Staging: $nDll DLLs + lib + share + CLI + GUI + helpers"
 
 # 4) ZIP con entradas en forward slash (estandar zip).
+Add-Type -AssemblyName System.IO.Compression | Out-Null
 Add-Type -AssemblyName System.IO.Compression.FileSystem | Out-Null
 if (Test-Path -LiteralPath $Out) { Remove-Item -Force -LiteralPath $Out }
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Out) | Out-Null
