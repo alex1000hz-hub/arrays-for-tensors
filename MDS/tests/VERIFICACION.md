@@ -2252,7 +2252,18 @@ ejemplos permanentes quedaron en `examples/` y en
   `tests/autograd.rs` inicializaban con `linear_var` sin semilla, así
   que la pérdida inicial dependía del reloj. Ahora los tres programas
   de test arrancan con `semilla(42)` (pérdida inicial 1.374, mismo
-  init en todas las plataformas). Windows ya venía verde.
+  init en todas las plataformas).
+- **CI final verde en ambos SO:** el run siguiente (`2299241`)
+  destapó además 2 mismatches del golden en Linux — separadores de
+  ruta (`<RAIZ>\target\...` vs `<RAIZ>/target/...`) y `guardar_int8`
+  (bytes del JSON según libm) — corregidos normalizando `\`→`/` y
+  excluyendo `guardar_int8` de la matriz. Resultado: `fmt/clippy/test`
+  en verde en **windows-latest y ubuntu-latest**.
+- **Prueba manual:** la rc1 quedó instalada en
+  `%LOCALAPPDATA%\TensorLang` (CLI/GUI `1.5.14`, acceso `TensorLang`,
+  registro HKCU `DisplayVersion 1.5.14`, `uninstall.exe` presente)
+  para la checklist de la sección 9 del plan; la promoción a estable
+  espera esa prueba.
 
 
 
