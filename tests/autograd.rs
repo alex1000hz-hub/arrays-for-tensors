@@ -426,6 +426,7 @@ fn transformer_embed_diferenciable() {
 #[test]
 fn transformer_block_entrena() {
     let code = concat!(
+        "semilla(42)\n",
         "collect transformer\n",
         "let x = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0]]\n",
         "let target = [[1.0, -1.0, 1.0, -1.0], [-1.0, 1.0, -1.0, 1.0]]\n",
@@ -528,6 +529,7 @@ fn attention_causal_gradientes() {
 #[test]
 fn block_causal_entrena() {
     let code = concat!(
+        "semilla(42)\n",
         "collect transformer\n",
         "let x = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0]]\n",
         "let target = [[1.0, -1.0, 1.0, -1.0], [-1.0, 1.0, -1.0, 1.0]]\n",
@@ -849,6 +851,7 @@ fn transformer_multihead_diferenciable() {
 #[test]
 fn block_multihead_entrena() {
     let code = concat!(
+        "semilla(42)\n",
         "collect transformer\n",
         "let x = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0]]\n",
         "let target = [[1.0, -1.0, 1.0, -1.0], [-1.0, 1.0, -1.0, 1.0]]\n",

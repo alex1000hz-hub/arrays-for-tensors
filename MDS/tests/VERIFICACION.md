@@ -2240,6 +2240,13 @@ ejemplos permanentes quedaron en `examples/` y en
   símbolo `_binary_uninstall_exe_end` como array, `ZipArchiveMode`
   requiere `System.IO.Compression` además de `.FileSystem`, y
   `_snprintf` → `g_snprintf` en la GUI.
+- **CI de GitHub reveló otro flaky sin sembrar:** en el run de
+  `897ecb2`, Ubuntu falló en `transformer_block_entrena`
+  (`loss inicial: 0.2945` < 0.3): los tres tests de entrenamiento de
+  `tests/autograd.rs` inicializaban con `linear_var` sin semilla, así
+  que la pérdida inicial dependía del reloj. Ahora los tres programas
+  de test arrancan con `semilla(42)` (pérdida inicial 1.374, mismo
+  init en todas las plataformas). Windows ya venía verde.
 
 
 
