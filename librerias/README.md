@@ -612,6 +612,34 @@ Detalles útiles:
   `nombre(campo=valor, ...)`, con `none` para `Nil` y textos entre
   comillas (por ejemplo `epochs=none`).
 
+### Secciones `model.configs` / `model.general`
+
+El `model { ... }` clásico guarda todo junto; para organizar mejor
+se puede partir en secciones. `model.configs { ... }` guarda los
+parámetros (steps, lr, seed…), y `model.general { ... }` sirve tanto
+para configuración general como para conectar con configs: adentro
+podés fusionar una sección ya declarada con `model.configs()` (sin
+argumentos), y lo que escribas después gana:
+
+```tlang
+model.configs {
+    steps := 100
+    lr := 0.1
+    seed := 42
+}
+model.general {
+    model.configs()
+    lr := 0.05          // pisa el lr de configs
+}
+let cfg = constructors.training(model)   // steps=100, lr=0.05, seed=42
+```
+
+`constructors.*(model)` lee las secciones con esta precedencia:
+`configs` (base) → `general` → campos planos del `model { ... }`
+clásico (que siguen funcionando igual y mandan sobre todo). Una
+sección solo cuenta si su valor es un `model`; fusionar una sección
+inexistente con `model.configs()` es error.
+
 Ejemplo completo: [`constructors.tlang`](constructors.tlang)
 
 ```sh

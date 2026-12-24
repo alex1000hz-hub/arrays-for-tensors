@@ -26,7 +26,8 @@ pub enum Stmt {
         else_body: Option<Vec<Stmt>>,
     },
     ModelDecl {
-        fields: Vec<(String, Expr)>,
+        section: Option<String>,
+        items: Vec<ModelItem>,
     },
     Collect {
         name: String,
@@ -56,6 +57,15 @@ pub enum Stmt {
     Break,
     Continue,
     Assign(String, Expr),
+}
+
+/// Ítem dentro de un bloque `model { ... }` (o de sección):
+/// un campo `nombre := valor` o la fusión de otra sección
+/// ya declarada (`model.configs()` adentro de `model.general`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum ModelItem {
+    Field(String, Expr),
+    Merge(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]

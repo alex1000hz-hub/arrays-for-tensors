@@ -19,6 +19,11 @@
   `alias <nombre>` (o `as <nombre>`), ej.
   `of time collect sleep alias dorminar`. Ejemplo:
   `examples/of_demo.tlang`.
+- **Secciones en `model{}`:** `model.configs {...}` guarda los
+  parámetros (steps, lr, seed…) en su propia sección, y
+  `model.general { model.configs() ... }` la fusiona con lo general
+  (lo explícito después gana). `constructors.*` lee
+  configs → general → campos planos; el `model {}` clásico no cambia.
 
 ## 1.5.14 — 2026-12-24
 

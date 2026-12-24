@@ -3,7 +3,7 @@
 > Estado: **verificada** (CPU; el backend CUDA espera prueba en GPU
 > real, ver la última ronda). Las rondas al final registran resultados
 > reales; la suite completa y `scripts/check.ps1` se ejecutaron por
-> última vez el 2026-12-24: **517 tests pasados, 0 fallidos,
+> última vez el 2026-12-24: **520 tests pasados, 0 fallidos,
 > 3 ignorados** en ambos modos de compilación (con y sin `--features
 > cuda`) y GUI **9/9 PASS** (`RESULTADO: OK`).
 
@@ -2298,6 +2298,14 @@ ejemplos permanentes quedaron en `examples/` y en
   <nombre>` (ej. `of time collect sleep alias dorminar`). +10 tests
   en `tests/collect_from.rs`; ejemplo `examples/of_demo.tlang` en el
   golden (22 ejemplos). Suite: **517 tests pasados, 0 fallidos,
+  3 ignorados**.
+- **Secciones `model.configs`/`model.general`:** el `model {}` clásico
+  guardaba todo junto; ahora `model.configs {...}` guarda los
+  parámetros en su sección y `model.general { model.configs() ... }`
+  la fusiona al declararse (lo explícito después gana).
+  `constructors.*` lee con precedencia configs → general → campos
+  planos; fusionar una sección inexistente es error. +3 tests en
+  `tests/constructors.rs`. Suite: **520 tests pasados, 0 fallidos,
   3 ignorados**.
 
 

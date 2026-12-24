@@ -1,4 +1,4 @@
-use crate::ast::{BinOp, Expr, IndexArg, Program, Stmt, UnOp};
+use crate::ast::{BinOp, Expr, IndexArg, ModelItem, Program, Stmt, UnOp};
 use crate::lexer::{Token, TokenKind};
 
 const MAX_PARSE_DEPTH: usize = 128;
@@ -531,9 +531,19 @@ impl Parser {
 
     fn parse_model_decl(&mut self) -> Result<Stmt, String> {
         self.advance(); // model
+                        // `model.configs { ... }` / `model.general { ... }`: sección
+                        // con nombre que convive adentro de model; sin punto es el
+                        // `model { ... }` clásico (define model completo).
+        let section = if self.consume_if(&TokenKind::Dot) {
+            Some(self.expect_identifier(
+                "se esperaba el nombre de la sección después de 'model.' (ej.: model.configs)",
+            )?)
+        } else {
+            None
+        };
         self.expect(&TokenKind::LBrace, "se esperaba '{' después de 'model'")?;
 
-        let mut fields: Vec<(String, Expr)> = Vec::new();
+        let mut items: Vec<ModelItem> = Vec::new();
         loop {
             self.skip_semicolons();
             if self.consume_if(&TokenKind::RBrace) {
@@ -542,6 +552,11 @@ impl Parser {
             if self.at_eof() {
                 return Err(self.error("se esperaba '}' para cerrar el modelo"));
             }
+            // Fusión de sección: `model.configs()` como ítem suelto.
+            if self.at_model_merge() {
+                items.push(self.parse_model_merge()?);
+                continue;
+            }
             let field_name =
                 self.expect_identifier("se esperaba el nombre de un campo del modelo")?;
             self.expect(
@@ -549,10 +564,29 @@ impl Parser {
                 "se esperaba ':=' después del nombre del campo",
             )?;
             let value = self.parse_expr()?;
-            fields.push((field_name, value));
+            items.push(ModelItem::Field(field_name, value));
         }
 
-        Ok(Stmt::ModelDecl { fields })
+        Ok(Stmt::ModelDecl { section, items })
+    }
+
+    /// ¿Arranca un merge `model.<sección>()`? Tokens:
+    /// Model Dot Identifier LParen RParen.
+    fn at_model_merge(&self) -> bool {
+        matches!(self.peek_kind_at(0), TokenKind::Model)
+            && matches!(self.peek_kind_at(1), TokenKind::Dot)
+            && matches!(self.peek_kind_at(2), TokenKind::Identifier(_))
+            && matches!(self.peek_kind_at(3), TokenKind::LParen)
+            && matches!(self.peek_kind_at(4), TokenKind::RParen)
+    }
+
+    fn parse_model_merge(&mut self) -> Result<ModelItem, String> {
+        self.advance(); // model
+        self.advance(); // .
+        let section = self.expect_identifier("se esperaba el nombre de la sección")?;
+        self.advance(); // (
+        self.advance(); // )
+        Ok(ModelItem::Merge(section))
     }
 
     fn parse_return(&mut self) -> Result<Stmt, String> {

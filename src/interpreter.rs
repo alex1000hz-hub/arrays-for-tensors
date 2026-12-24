@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{self, BufRead, Write};
 use std::rc::Rc;
 
-use crate::ast::{BinOp, Expr, IndexArg, Stmt, UnOp};
+use crate::ast::{BinOp, Expr, IndexArg, ModelItem, Stmt, UnOp};
 use crate::tensor::{
     check_shape_limit, format_shape, DType, Device, ElemOp, ReduceKind, Selection, Tensor,
     UnaryKind,
@@ -2105,13 +2105,68 @@ impl<'a> Interpreter<'a> {
                 Ok(Flow::Normal)
             }
             Stmt::When { arms, else_body } => self.exec_when(arms, else_body.as_deref()),
-            Stmt::ModelDecl { fields } => {
-                let mut evaluated_fields = Vec::with_capacity(fields.len());
-                for (field_name, field_expr) in fields {
-                    let field_value = self.eval_expr(field_expr)?;
-                    evaluated_fields.push((field_name.clone(), field_value));
+            Stmt::ModelDecl { section, items } => {
+                // Inserta reemplazando si la clave ya está: lo último
+                // escrito gana (campos explícitos tras un merge, etc.).
+                fn put_field(fields: &mut Vec<(String, Value)>, name: String, value: Value) {
+                    if let Some(existing) = fields.iter_mut().find(|(k, _)| *k == name) {
+                        existing.1 = value;
+                    } else {
+                        fields.push((name, value));
+                    }
                 }
-                self.define("model".to_string(), Value::Model(evaluated_fields));
+                let mut evaluated_fields: Vec<(String, Value)> = Vec::new();
+                for item in items {
+                    match item {
+                        ModelItem::Field(field_name, field_expr) => {
+                            let field_value = self.eval_expr(field_expr)?;
+                            put_field(&mut evaluated_fields, field_name.clone(), field_value);
+                        }
+                        ModelItem::Merge(section_name) => {
+                            // Fusiona la sección ya declarada en model
+                            // (model.configs {...}) dentro de este bloque.
+                            let section_fields = match self.lookup("model") {
+                                Some(Value::Model(entries)) => entries
+                                    .iter()
+                                    .find(|(k, _)| k == section_name)
+                                    .and_then(|(_, value)| match value {
+                                        Value::Model(inner) => Some(inner.clone()),
+                                        _ => None,
+                                    }),
+                                _ => None,
+                            };
+                            match section_fields {
+                                Some(inner) => {
+                                    for (name, value) in inner {
+                                        put_field(&mut evaluated_fields, name, value);
+                                    }
+                                }
+                                None => {
+                                    return Err(format!(
+                                        "model.{}(): no existe la sección '{}' en model; declarala antes con model.{} {{ ... }}",
+                                        section_name, section_name, section_name
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
+                let value = Value::Model(evaluated_fields);
+                match section {
+                    None => {
+                        self.define("model".to_string(), value);
+                    }
+                    Some(section_name) => {
+                        // La sección se guarda adentro de model sin
+                        // pisar campos planos ni otras secciones.
+                        let mut entries = match self.lookup("model") {
+                            Some(Value::Model(entries)) => entries,
+                            _ => Vec::new(),
+                        };
+                        put_field(&mut entries, section_name.clone(), value);
+                        self.define("model".to_string(), Value::Model(entries));
+                    }
+                }
                 Ok(Flow::Normal)
             }
             Stmt::Collect { name, alias } => {

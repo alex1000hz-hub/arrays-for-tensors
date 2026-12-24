@@ -626,3 +626,68 @@ fn data_sobrescritura_texto_no_sugiere_ruta() {
         stderr
     );
 }
+
+#[test]
+fn modelo_secciones_configs_y_general_conectan() {
+    // model.configs guarda los parámetros; model.general los fusiona
+    // con model.configs() y lo explícito después gana.
+    let output = run_source(
+        "secciones",
+        concat!(
+            "collect constructors\n",
+            "model.configs {\n",
+            "    steps := 100\n",
+            "    lr := 0.1\n",
+            "    seed := 42\n",
+            "}\n",
+            "model.general {\n",
+            "    model.configs()\n",
+            "    lr := 0.05\n",
+            "}\n",
+            "let cfg = constructors.training(model)\n",
+            "write(cfg.steps)\n",
+            "write(cfg.lr)\n",
+            "write(cfg.seed)\n",
+        ),
+    );
+    let stdout = assert_success(&output);
+    assert_eq!(stdout, "100\n0.05\n42\n");
+}
+
+#[test]
+fn modelo_plano_gana_sobre_secciones() {
+    // Precedencia en constructors: configs < general < campos planos.
+    let output = run_source(
+        "precedencia",
+        concat!(
+            "collect constructors\n",
+            "model {\n",
+            "    lr := 0.9\n",
+            "}\n",
+            "model.configs {\n",
+            "    lr := 0.1\n",
+            "    steps := 10\n",
+            "}\n",
+            "let cfg = constructors.training(model)\n",
+            "write(cfg.lr)\n",
+            "write(cfg.steps)\n",
+        ),
+    );
+    let stdout = assert_success(&output);
+    assert_eq!(stdout, "0.9\n10\n");
+}
+
+#[test]
+fn modelo_merge_sin_seccion_es_error() {
+    let output = run_source(
+        "merge_error",
+        concat!(
+            "collect constructors\n",
+            "model.general {\n",
+            "    model.configs()\n",
+            "}\n",
+            "write(1)\n",
+        ),
+    );
+    assert_error_contains(&output, "no existe la sección");
+}

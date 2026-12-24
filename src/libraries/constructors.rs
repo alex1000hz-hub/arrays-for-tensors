@@ -792,8 +792,24 @@ fn apply_model(
 ) -> Result<(), String> {
     match overrides {
         Value::Model(entries) => {
+            // Secciones de model: `model.configs` es la base de
+            // parámetros, `model.general` manda sobre configs (ya
+            // fusionadas al declararse) y los campos planos de model
+            // mandan sobre todo. Una sección solo cuenta si su valor
+            // es un Model; cualquier otro valor es campo plano más.
+            for section in ["configs", "general"] {
+                for (name, value) in entries {
+                    if name == section && matches!(value, Value::Model(_)) {
+                        apply_model(kind, fields, value)?;
+                    }
+                }
+            }
             for (name, value) in entries {
-                apply_field(kind, fields, name, value)?;
+                let is_section = matches!(name.as_str(), "configs" | "general")
+                    && matches!(value, Value::Model(_));
+                if !is_section {
+                    apply_field(kind, fields, name, value)?;
+                }
             }
             Ok(())
         }
