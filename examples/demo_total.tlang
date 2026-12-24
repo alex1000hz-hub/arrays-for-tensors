@@ -1,0 +1,72 @@
+// demo_total: todo junto en un programa corto — secciones de model,
+// dgen con el formato, entrenamiento medido con time, metricas y
+// pesos guardados en un formato propio (el que declara dgen).
+semilla(42)
+
+collect geometry
+collect paths
+collect time
+collect constructors
+collect metrics
+collect formats
+
+// dgen: lo suelto (nombre del experimento y formato de pesos)
+dgen {
+    nombre := "regresion_demo"
+    formato := "pesos"
+}
+
+// model en secciones: configs guarda los parametros; general los
+// trae con model.configs() y constructors lee el conjunto.
+model.configs {
+    steps := 50
+    lr := 0.1
+    seed := 42
+}
+model.general {
+    model.configs()
+}
+let cfg = constructors.training(model)
+write("experimento:", dgen.nombre)
+write("steps:", cfg.steps)
+write("lr:", cfg.lr)
+
+// datos: y = 2x + 1 (y un toque de geometry de yapa)
+let x = [[1.0], [2.0], [3.0], [4.0]]
+let y = [[3.0], [5.0], [7.0], [9.0]]
+write("norma de [3,4]:", geometry.norma([3, 4]))
+
+// entrenamiento corto, con cronometro y registro de losses
+let w = var([0.0])
+let b = var([0.0])
+let opt = adam([w, b], cfg.lr)
+let losses = ["x"].skip(1)   // lista vacía (el [] literal es tensor)
+let t0 = time.time()
+for paso in 0..cfg.steps {
+    let loss = mse(x @ w + b, y)
+    losses = losses.agregar(loss.item())
+    loss.backward()
+    opt.step()
+    opt.zero_grad()
+}
+write("loss inicial:", losses[0])
+write("loss media:", metrics.media(losses))
+write("mejor loss:", metrics.mejor_val(losses).valor)
+write("tardo:", time.time() > t0)
+
+// pesos al formato propio que declara dgen, y vuelta a cargar
+let f = formats.formats(dgen.formato)
+let carpeta = paths.join(__here__, "salida_demo_total")
+paths.mkdir(carpeta)
+let ruta = paths.join(carpeta, "red." + f.extension())
+f.guardar(ruta, [w, b])
+let c = f.cargar(ruta)
+write("w:", c[0])
+write("b:", c[1])
+write("valido:", f.es_valido(ruta))
+
+paths.remove(ruta)
+paths.remove(carpeta)
+
+write("fin")
+<end>

@@ -22,6 +22,7 @@ examples/modelo_guardia.json
 examples/modelo_guardia.tli
 examples/red.soygay
 examples/red_int8.soygay
+examples/salida_demo_total/
 installer/Output/
 gui/probe_out/
 

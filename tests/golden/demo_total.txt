@@ -1,0 +1,12 @@
+experimento: regresion_demo
+steps: 50
+lr: 0.1
+norma de [3,4]: 5
+loss inicial: 41
+loss media: 12.100270274
+mejor loss: 7.462242183
+tardo: true
+w: [1.233366297]
+b: [2.178305547]
+valido: true
+fin

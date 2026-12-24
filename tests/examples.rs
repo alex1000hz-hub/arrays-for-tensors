@@ -48,6 +48,7 @@ const EXAMPLES: &[&str] = &[
     "benchmark_cuda",
     "cuda",
     "datos_aft",
+    "demo_total",
     "entrena_aft",
     "formats_demo",
     "geometry",

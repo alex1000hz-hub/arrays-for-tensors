@@ -1,0 +1,151 @@
+{
+  "metadata": {
+    "titulo": "Benchmark TensorLang vs PyTorch vs TensorFlow",
+    "fecha": "2026-12-24",
+    "frameworks": ["TensorLang", "PyTorch", "TensorFlow"],
+    "version_tensorlang": "1.5.14",
+    "aspectos": [
+      "lo_mas_facil",
+      "lo_mas_dificil",
+      "librerias",
+      "tokenizacion",
+      "codigo"
+    ],
+    "escala": "puntaje 1-5: qué tan bien parado está el framework en el aspecto (5 = mejor). En lo_mas_facil puntúa la facilidad para tareas simples; en lo_mas_dificil, qué tan manejable es lo difícil.",
+    "metodologia": "Comparación cualitativa por aspecto + líneas de código de una misma tarea en los tres (ver tarea_codigo). Sin tiempos de ejecución: PyTorch y TensorFlow no están instalados en esta máquina y no se instalaron. El snippet de TensorLang se verificó corriendo localmente; los de Python son los equivalentes idiomáticos estándar.",
+    "tarea_codigo": "Regresión lineal y = 2x + 1 (x = 1..4), 100 pasos de Adam (lr=0.1), loss MSE. TensorLang: 15 líneas verificado. PyTorch: 13 líneas (loop explícito). TensorFlow: 13 líneas con GradientTape, ~7 con Keras Sequential+fit (esconde el loop).",
+    "archivos": {
+      "csv": "benchmark.csv",
+      "ejemplos_de_codigo": "ejemplos_codigo (al final de este JSON)"
+    }
+  },
+  "resultados": [
+    {
+      "aspecto": "lo_mas_facil",
+      "framework": "TensorLang",
+      "puntaje": 4,
+      "resumen": "Entrenar una regresión toy en español, todo builtin",
+      "detalle": "DSL en español con var, mse, adam y backward incluidos: una regresión lineal completa en 15 líneas sin instalar nada. Contra: es un lenguaje nuevo y hay que aprender su sintaxis.",
+      "lineas_ejemplo": 15
+    },
+    {
+      "aspecto": "lo_mas_facil",
+      "framework": "PyTorch",
+      "puntaje": 5,
+      "resumen": "El camino feliz de ML: patrón estándar y mil tutoriales",
+      "detalle": "Para un juguete es copiar-pegar el patrón clásico (tensor, optimizer, loop). Ventaja enorme: ante cualquier duda hay respuesta en StackOverflow.",
+      "lineas_ejemplo": 13
+    },
+    {
+      "aspecto": "lo_mas_facil",
+      "framework": "TensorFlow",
+      "puntaje": 5,
+      "resumen": "Keras: Sequential + fit() en una línea",
+      "detalle": "Probablemente el hola mundo de ML más corto de los tres: unas 7 líneas con fit() esconden todo el loop de entrenamiento.",
+      "lineas_ejemplo": 7
+    },
+    {
+      "aspecto": "lo_mas_dificil",
+      "framework": "TensorLang",
+      "puntaje": 2,
+      "resumen": "Escalar: datos grandes, GPU y modelos preentrenados",
+      "detalle": "El backend CUDA es experimental (--features cuda) y no hay ecosistema ni modelos pretrained: lo difícil (escalar, producción) hay que construirlo a mano sobre la stdlib propia.",
+      "lineas_ejemplo": null
+    },
+    {
+      "aspecto": "lo_mas_dificil",
+      "framework": "PyTorch",
+      "puntaje": 4,
+      "resumen": "Escalar sube la complejidad, pero hay respuesta para todo",
+      "detalle": "Entrenamiento distribuido y deployment son lo difícil; el ecosistema (DDP, TorchServe, bridges) cubre casi cualquier caso.",
+      "lineas_ejemplo": null
+    },
+    {
+      "aspecto": "lo_mas_dificil",
+      "framework": "TensorFlow",
+      "puntaje": 3,
+      "resumen": "Lo difícil es el legado y migrar entre versiones",
+      "detalle": "Grafo vs eager, cambios de la 1.x a la 2.x y una comunidad que se fue a PyTorch: el problema no es escribir código, es mantenerlo.",
+      "lineas_ejemplo": null
+    },
+    {
+      "aspecto": "librerias",
+      "framework": "TensorLang",
+      "puntaje": 2,
+      "resumen": "Stdlib propia, cero ecosistema externo",
+      "detalle": "Trae data, optimizers, transformer, vision, metrics, BPE y más dentro del binario (sin pip), pero no hay paquetes de terceros ni hub de modelos.",
+      "lineas_ejemplo": null
+    },
+    {
+      "aspecto": "librerias",
+      "framework": "PyTorch",
+      "puntaje": 5,
+      "resumen": "El ecosistema de ML más grande",
+      "detalle": "torchvision, torchaudio, transformers, datasets, lightning: si hay un paper, probablemente hay un pip install para replicarlo.",
+      "lineas_ejemplo": null
+    },
+    {
+      "aspecto": "librerias",
+      "framework": "TensorFlow",
+      "puntaje": 4,
+      "resumen": "Grande y sólido, pero perdiendo impulso",
+      "detalle": "Keras como API es excelente y TF Hub/TFX existen, pero el desarrollo nuevo y la comunidad se volcaron a PyTorch.",
+      "lineas_ejemplo": null
+    },
+    {
+      "aspecto": "tokenizacion",
+      "framework": "TensorLang",
+      "puntaje": 3,
+      "resumen": "BPE propio e integrado en el lenguaje",
+      "detalle": "libraries::bpe: entrenás el tokenizer (tok.train) y lo usás en el mismo programa, sin dependencias. Contra: un solo algoritmo (BPE), sin vocabs preentrenados.",
+      "lineas_ejemplo": null
+    },
+    {
+      "aspecto": "tokenizacion",
+      "framework": "PyTorch",
+      "puntaje": 5,
+      "resumen": "Vía tokenizers (Hugging Face): el estándar",
+      "detalle": "No trae tokenizer propio; la librería tokenizers (Rust, rapidísima) + transformers resuelve todo (BPE, WordPiece, SentencePiece). Costo: una dependencia Python más.",
+      "lineas_ejemplo": null
+    },
+    {
+      "aspecto": "tokenizacion",
+      "framework": "TensorFlow",
+      "puntaje": 3,
+      "resumen": "Opciones con más fricción",
+      "detalle": "KerasNLP y wrappers de SentencePiece existen, pero el camino está menos pulido y el ecosistema NLP de TF es mucho menor que el de PyTorch/HF.",
+      "lineas_ejemplo": null
+    },
+    {
+      "aspecto": "codigo",
+      "framework": "TensorLang",
+      "puntaje": 4,
+      "resumen": "15 líneas: loop explícito y plano, en español",
+      "detalle": "Regresión lineal, 100 pasos de Adam (código en ejemplos_codigo). Convención clara: forward, loss.backward(), opt.step(), opt.zero_grad().",
+      "lineas_ejemplo": 15
+    },
+    {
+      "aspecto": "codigo",
+      "framework": "PyTorch",
+      "puntaje": 5,
+      "resumen": "13 líneas: loop explícito clásico",
+      "detalle": "Equivalente idiomático en Python (código en ejemplos_codigo): imports pesados pero cuerpo compacto y ultra familiar.",
+      "lineas_ejemplo": 13
+    },
+    {
+      "aspecto": "codigo",
+      "framework": "TensorFlow",
+      "puntaje": 3,
+      "resumen": "13 líneas con GradientTape (~7 con Keras)",
+      "detalle": "GradientTape suma conceptos (with, gradient, apply_gradients); con Keras Sequential+fit baja a 7 líneas pero esconde el loop.",
+      "lineas_ejemplo": 13
+    }
+  ],
+  "ejemplos_codigo": {
+    "descripcion": "Regresión lineal y = 2x + 1, 100 pasos de Adam lr=0.1, loss MSE.",
+    "tensorlang": "semilla(42)\nlet x = [[1.0], [2.0], [3.0], [4.0]]\nlet y = [[3.0], [5.0], [7.0], [9.0]]\nlet w = var([0.0])\nlet b = var([0.0])\nlet opt = adam([w, b], 0.1)\nfor paso in 0..100 {\n    let pred = x @ w + b\n    let loss = mse(pred, y)\n    loss.backward()\n    opt.step()\n    opt.zero_grad()\n}\nwrite(w)\nwrite(b)",
+    "pytorch": "import torch\ntorch.manual_seed(42)\nx = torch.tensor([[1.0], [2.0], [3.0], [4.0]])\ny = torch.tensor([[3.0], [5.0], [7.0], [9.0]])\nw = torch.zeros(1, requires_grad=True)\nb = torch.zeros(1, requires_grad=True)\nopt = torch.optim.Adam([w, b], lr=0.1)\nfor _ in range(100):\n    loss = torch.mean((x @ w + b - y) ** 2)\n    loss.backward()\n    opt.step()\n    opt.zero_grad()\nprint(w.detach(), b.detach())",
+    "tensorflow_gradienttape": "import tensorflow as tf\ntf.random.set_seed(42)\nx = tf.constant([[1.0], [2.0], [3.0], [4.0]])\ny = tf.constant([[3.0], [5.0], [7.0], [9.0]])\nw = tf.Variable([0.0])\nb = tf.Variable([0.0])\nopt = tf.keras.optimizers.Adam(0.1)\nfor _ in range(100):\n    with tf.GradientTape() as tape:\n        loss = tf.reduce_mean((x @ w + b - y) ** 2)\n    grads = tape.gradient(loss, [w, b])\n    opt.apply_gradients(zip(grads, [w, b]))\nprint(w.numpy(), b.numpy())",
+    "tensorflow_keras": "import tensorflow as tf\nx = tf.constant([[1.0], [2.0], [3.0], [4.0]])\ny = tf.constant([[3.0], [5.0], [7.0], [9.0]])\nmodel = tf.keras.Sequential([tf.keras.layers.Dense(1)])\nmodel.compile(optimizer='adam', loss='mse')\nmodel.fit(x, y, epochs=100, verbose=0)\nprint(model.predict(x, verbose=0).flatten().tolist())"
+  }
+}

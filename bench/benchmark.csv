@@ -1,0 +1,16 @@
+aspecto,framework,puntaje,resumen,detalle,lineas_ejemplo
+lo_mas_facil,TensorLang,4,"Entrenar una regresión toy en español, todo builtin","DSL en español con var, mse, adam y backward incluidos: una regresión lineal completa en 15 líneas sin instalar nada. Contra: es un lenguaje nuevo y hay que aprender su sintaxis.",15
+lo_mas_facil,PyTorch,5,"El camino feliz de ML: patrón estándar y mil tutoriales","Para un juguete es copiar-pegar el patrón clásico (tensor, optimizer, loop). Ventaja enorme: ante cualquier duda hay respuesta en StackOverflow.",13
+lo_mas_facil,TensorFlow,5,"Keras: Sequential + fit() en una línea","Probablemente el hola mundo de ML más corto de los tres: unas 7 líneas con fit() esconden todo el loop de entrenamiento.",7
+lo_mas_dificil,TensorLang,2,"Escalar: datos grandes, GPU y modelos preentrenados","El backend CUDA es experimental (--features cuda) y no hay ecosistema ni modelos pretrained: lo difícil (escalar, producción) hay que construirlo a mano sobre la stdlib propia.",
+lo_mas_dificil,PyTorch,4,"Escalar sube la complejidad, pero hay respuesta para todo","Entrenamiento distribuido y deployment son lo difícil; el ecosistema (DDP, TorchServe, bridges) cubre casi cualquier caso.",
+lo_mas_dificil,TensorFlow,3,"Lo difícil es el legado y migrar entre versiones","Grafo vs eager, cambios de la 1.x a la 2.x y una comunidad que se fue a PyTorch: el problema no es escribir código, es mantenerlo.",
+librerias,TensorLang,2,"Stdlib propia, cero ecosistema externo","Trae data, optimizers, transformer, vision, metrics, BPE y más dentro del binario (sin pip), pero no hay paquetes de terceros ni hub de modelos.",
+librerias,PyTorch,5,"El ecosistema de ML más grande","torchvision, torchaudio, transformers, datasets, lightning: si hay un paper, probablemente hay un pip install para replicarlo.",
+librerias,TensorFlow,4,"Grande y sólido, pero perdiendo impulso","Keras como API es excelente y TF Hub/TFX existen, pero el desarrollo nuevo y la comunidad se volcaron a PyTorch.",
+tokenizacion,TensorLang,3,"BPE propio e integrado en el lenguaje","libraries::bpe: entrenás el tokenizer (tok.train) y lo usás en el mismo programa, sin dependencias. Contra: un solo algoritmo (BPE), sin vocabs preentrenados.",
+tokenizacion,PyTorch,5,"Vía tokenizers (Hugging Face): el estándar","No trae tokenizer propio; la librería tokenizers (Rust, rapidísima) + transformers resuelve todo (BPE, WordPiece, SentencePiece). Costo: una dependencia Python más.",
+tokenizacion,TensorFlow,3,"Opciones con más fricción","KerasNLP y wrappers de SentencePiece existen, pero el camino está menos pulido y el ecosistema NLP de TF es mucho menor que el de PyTorch/HF.",
+codigo,TensorLang,4,"15 líneas: loop explícito y plano, en español","Regresión lineal, 100 pasos de Adam (código en el JSON). Convención clara: forward, loss.backward(), opt.step(), opt.zero_grad().",15
+codigo,PyTorch,5,"13 líneas: loop explícito clásico","Equivalente idiomático en Python (código en el JSON): imports pesados pero cuerpo compacto y ultra familiar.",13
+codigo,TensorFlow,3,"13 líneas con GradientTape (~7 con Keras)","GradientTape suma conceptos (with, gradient, apply_gradients); con Keras Sequential+fit baja a 7 líneas pero esconde el loop.",13
