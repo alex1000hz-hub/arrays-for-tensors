@@ -1,0 +1,22 @@
+2 8 6
+true
+2
+5
+[0.6, 0.8]
+90
+model(tipo=circulo, centro=[4, 4], radio=2, diametro=4, area=12.566370614359172, perimetro=12.566370614359172)
+true
+false
+[3, 2.5] 12 14
+true
+rotar 2D ok
+pixeles del circulo: 21
+Imagen en memoria de 8x8 píxeles, color (RGB): brillo bajo (oscura), color predominante: negro, muchos bordes (imagen con detalle).
+3 6
+true
+24 52
+[11, 1.5, 2]
+girar (1,0,0) 90 grados sobre Z -> y ~ 1.0000000000000002
+euler ida y vuelta ok
+slerp norma: 1
+listo

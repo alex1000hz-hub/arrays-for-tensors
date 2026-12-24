@@ -1,5 +1,6 @@
 // Librería processing: procesos externos al estilo subprocess de Python.
 // Ejecutar con: tensorlang examples/processing.tlang
+semilla(42)
 collect processing
 
 // 1) Comando de texto: se ejecuta con el shell del sistema (cmd.exe /C o sh -c).

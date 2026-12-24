@@ -3,6 +3,7 @@
 //   cargo build --release --features cuda
 //   ./target/release/tensorlang examples/benchmark_cuda.tlang
 // Sin GPU usable explica eso y termina bien (todo cae a CPU).
+semilla(42)
 collect cuda
 collect time
 

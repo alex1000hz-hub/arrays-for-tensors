@@ -1,0 +1,15 @@
+imagen(16x12, rgb)
+Imagen en memoria de 16x12 píxeles, color (RGB): brillo medio (media), color predominante: verde, muchos bordes (imagen con detalle).
+verde media false
+[40, 90, 200] [40, 160, 60] [250, 240, 120]
+229
+0
+3
+0.7843137254901961
+8
+[250, 240, 120]
+[40, 90, 200]
+[40, 137, 107]
+[40, 90, 200] [40, 160, 60]
+true
+listo

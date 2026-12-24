@@ -1,4 +1,5 @@
 // Librería time: reloj Unix (segundos desde 1970) y espera (sleep).
+semilla(42)
 collect time
 
 let inicio = time.time()

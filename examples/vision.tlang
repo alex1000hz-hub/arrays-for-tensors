@@ -2,6 +2,7 @@
 // Formatos: BMP sin comprimir y PPM/PGM. Sin collect de imagenes externas:
 // todo sale de la libreria `vision` y de tensores normales.
 
+semilla(42)
 collect vision
 collect paths
 

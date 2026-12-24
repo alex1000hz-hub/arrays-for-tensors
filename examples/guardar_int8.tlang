@@ -3,6 +3,7 @@
 //
 // 1 byte por peso + escala por tensor. El roundtrip conserva forma
 // y valores dentro de `error_max` de la rejilla (acá: < 0.01).
+semilla(42)
 collect optimizers
 collect paths
 

@@ -82,11 +82,37 @@ static char *gui_exe_dir(void)
 }
 #endif
 
+/* Log de diagnostico opt-in: si TENSORLANG_GUI_DEBUG_LOG apunta a un
+ * archivo, se agregan lineas con la ruta que resolvio resolve_cli y el
+ * resultado del spawn (util para soporte: "no encuentra el CLI" sin
+ * adivinar). Sin la variable no escribe nada. */
+static void gui_dbg(const char *what, const char *value)
+{
+    static const char *path_cache = NULL;
+    static int initialized = 0;
+    if (!initialized)
+    {
+        path_cache = g_getenv("TENSORLANG_GUI_DEBUG_LOG");
+        initialized = 1;
+    }
+    if (path_cache == NULL || *path_cache == '\0')
+        return;
+    FILE *f = fopen(path_cache, "a");
+    if (f != NULL)
+    {
+        fprintf(f, "%s: %s\n", what, value != NULL ? value : "(null)");
+        fclose(f);
+    }
+}
+
 static char *resolve_cli(void)
 {
     const gchar *env = g_getenv("TENSORLANG_CLI");
     if (env != NULL && *env != '\0')
+    {
+        gui_dbg("resolve -> env TENSORLANG_CLI", env);
         return g_strdup(env);
+    }
 
 #ifdef G_OS_WIN32
     const char *exe_name = "tensorlang.exe";
@@ -102,14 +128,21 @@ static char *resolve_cli(void)
         char *bundled = g_build_filename(dir, exe_name, NULL);
         g_free(dir);
         if (g_file_test(bundled, G_FILE_TEST_IS_EXECUTABLE))
+        {
+            gui_dbg("resolve -> junto al exe de la GUI", bundled);
             return bundled;
+        }
         g_free(bundled);
     }
     char *candidate = g_build_filename(g_get_home_dir(), ".cargo", "bin",
                                        exe_name, NULL);
     if (g_file_test(candidate, G_FILE_TEST_IS_EXECUTABLE))
+    {
+        gui_dbg("resolve -> ~/.cargo/bin", candidate);
         return candidate;
+    }
     g_free(candidate);
+    gui_dbg("resolve -> PATH (sin candidatos previos)", "tensorlang");
     return g_strdup("tensorlang"); /* buscar en el PATH */
 }
 
@@ -469,8 +502,17 @@ static gboolean spawn_cli(App *app, const char *target_path, const char *cwd,
                            G_SUBPROCESS_FLAGS_SEARCH_PATH_FROM_ENVP));
     if (cwd != NULL)
         g_subprocess_launcher_set_cwd(launcher, cwd);
+    {
+        char joined[2048];
+        g_snprintf(joined, sizeof(joined), "%s %s (cwd=%s)",
+                   cli, target_path, cwd != NULL ? cwd : "(hereda)");
+        gui_dbg("spawn", joined);
+    }
     app->process = g_subprocess_launcher_spawnv(launcher, (const char * const *)argv, &error);
     g_object_unref(launcher);
+    gui_dbg("spawn ->", app->process != NULL ? "OK"
+                                             : (error != NULL ? error->message
+                                                              : "fallo desconocido"));
     g_free(cli);
 
     if (app->process == NULL) {
@@ -1356,16 +1398,35 @@ static void activate(GtkApplication *application, gpointer user_data)
     gtk_widget_grab_focus(app->editor);
 }
 
+/* La GUI se compila sin consola (-mwindows): --version/--help desde una
+ * terminal no verian nada sin pegarse a la consola del padre. Si stdout
+ * ya es valido (redirect a archivo/pipe), no se toca. */
+static void attach_parent_console(void)
+{
+#ifdef G_OS_WIN32
+    HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE);
+    if (h != NULL && h != INVALID_HANDLE_VALUE)
+        return;
+    if (AttachConsole(ATTACH_PARENT_PROCESS))
+    {
+        freopen("CONOUT$", "w", stdout);
+        freopen("CONOUT$", "w", stderr);
+    }
+#endif
+}
+
 int main(int argc, char **argv)
 {
     if (argc > 1 && (strcmp(argv[1], "--version") == 0 ||
                       strcmp(argv[1], "-V") == 0)) {
-        printf("TensorLang GUI 1.5.13 (GTK4, C)\n");
+        attach_parent_console();
+        printf("TensorLang GUI 1.5.14 (GTK4, C)\n");
         return 0;
     }
     if (argc > 1 && (strcmp(argv[1], "--help") == 0 ||
                       strcmp(argv[1], "-h") == 0)) {
-        printf("TensorLang GUI 1.5.13 (GTK4, C)\n\n"
+        attach_parent_console();
+        printf("TensorLang GUI 1.5.14 (GTK4, C)\n\n"
                "Uso: tensorlang-gui [archivo.tlang]\n"
                "  Sin argumentos abre con un ejemplo.\n"
                "  --version  muestra la versión\n"

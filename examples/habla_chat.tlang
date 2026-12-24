@@ -5,6 +5,7 @@
 // El modelo es diminuto: solo aprendió las respuestas del corpus de ejemplo,
 // así que preguntas fuera del corpus probablemente no tengan una buena respuesta.
 
+semilla(42)
 collect constructors
 collect paths
 collect transformer

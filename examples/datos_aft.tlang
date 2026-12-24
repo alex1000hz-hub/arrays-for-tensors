@@ -1,6 +1,7 @@
 // Librería data/datos: csv, shuffle, split, secuencias, normalizar
 // y dataloader con lote() (con estado, reinicio y len()).
 
+semilla(42)
 collect data
 collect paths
 

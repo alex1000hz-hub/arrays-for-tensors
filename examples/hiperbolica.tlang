@@ -4,6 +4,7 @@
 // Uso:
 //   tensorlang examples/hiperbolica.tlang
 
+semilla(42)
 collect hiperbolic
 
 // --- Distancia: no es la regla euclidiana, se estira cerca del borde ---

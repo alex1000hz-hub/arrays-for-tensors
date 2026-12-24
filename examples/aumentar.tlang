@@ -11,6 +11,7 @@
 // Ojo: mixup produce etiquetas suaves (0.3/0.7) y cross_entropy
 // exige ids enteros; por eso acá solo se usa "ruido" (conserva las
 // etiquetas). Para mezclar hace falta una loss de regresión.
+semilla(42)
 collect data
 collect optimizers
 

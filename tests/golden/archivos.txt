@@ -1,0 +1,19 @@
+archivo(<RAIZ>/examples/archivos_demo/notas.txt, w, cerrado)
+primera linea
+segunda linea
+
+primera linea
+1
+segunda linea
+<RAIZ>/examples/archivos_demo/notas.txt r false
+archivo(<RAIZ>/examples/archivos_demo/notas.txt, r, cerrado)
+28
+primera linea
+segunda linea
+tercera linea
+
+recien creado
+[72, 105, 33]
+wb+ true true
+r
+listo

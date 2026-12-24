@@ -6,6 +6,7 @@
 //
 // Además: cross_entropy ya trae suavizado 0.05 y adam decay 0.01
 // por defecto; dropout va opt-in en la capa que uno elija.
+semilla(42)
 collect optimizers
 collect data
 

@@ -7,6 +7,7 @@
 // Los tres devuelven el mismo tipo de objeto que adam(...):
 // opt.step() / opt.zero_grad() / opt.set_lr(x) / opt.lr().
 // El sgd_step([params], lr) viejo sigue existiendo (sin momentum).
+semilla(42)
 let X = [[1.0], [2.0], [3.0], [4.0]]
 let Y = [[5.0], [8.0], [11.0], [14.0]]
 

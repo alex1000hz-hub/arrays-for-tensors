@@ -2,6 +2,7 @@
 // Uso:
 //   tensorlang examples/metrics.tlang
 
+semilla(42)
 collect metrics
 
 // --- 1. Perdidas: ventana, perplejidad, gap y mejor paso ---

@@ -3,6 +3,7 @@
 // name entre comillas, steps, tokens, layers y d_model como numeros.
 // Cambia esos valores y volvelo a ejecutar: el resto usa los campos.
 
+semilla(42)
 collect tokenizer
 collect transformer
 

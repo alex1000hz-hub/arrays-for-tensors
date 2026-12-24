@@ -6,6 +6,7 @@
 // Combinaciones: r+, w+, a+, x+, rb, wb, ab, xb, rb+, wb+, ab+, xb+.
 // El modo se puede escribir sin comillas (r, rb+) o como stringt ("r+").
 
+semilla(42)
 collect paths
 
 let aqui = relative.path(__here__)

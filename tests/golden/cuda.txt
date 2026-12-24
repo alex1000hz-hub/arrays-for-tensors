@@ -1,0 +1,10 @@
+cuda compilado: no
+disponible: no
+dispositivos: 0
+activo: no
+precision: f64
+dispositivo: (ninguno)
+error: cuda: este binario se compiló sin --features cuda
+sin GPU usable: revisa que el binario tenga --features cuda
+y que el driver NVIDIA este instalado (nvidia-smi).
+El resto de TensorLang sigue funcionando en CPU.

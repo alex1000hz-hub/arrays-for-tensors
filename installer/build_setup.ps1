@@ -35,13 +35,25 @@ New-Item -ItemType Directory -Force $work | Out-Null
 # Nombre fijo payload.zip: asi los simbolos quedan _binary_payload_zip_*.
 Copy-Item -Force $Zip (Join-Path $work 'payload.zip')
 
+# Version para el mensaje y la entrada de registro del instalador.
+$version = (Select-String -Path (Join-Path $root 'Cargo.toml') -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
+if (-not $version) { throw "No se pudo leer la version de Cargo.toml" }
+
 Push-Location $work
 try {
+    # Desinstalador primero: se embebe en el Setup y se escribe en la
+    # carpeta de instalacion (ver setup_stub.c).
+    & $gcc -O2 -Wall -Wextra -std=c11 -mwindows -o uninstall.exe (Join-Path $root 'installer\uninstall_stub.c') -lshell32 -ladvapi32
+    if ($LASTEXITCODE -ne 0) { throw "gcc (uninstall) termino con codigo $LASTEXITCODE" }
+
     & $ld -r -b binary -o payload.o payload.zip
     if ($LASTEXITCODE -ne 0) { throw "ld termino con codigo $LASTEXITCODE" }
-    & $gcc -O2 -Wall -Wextra -std=c11 -mwindows -o $Out (Join-Path $root 'installer\setup_stub.c') payload.o -lole32 -luuid -lshell32
+    & $ld -r -b binary -o uninstall.o uninstall.exe
+    if ($LASTEXITCODE -ne 0) { throw "ld (uninstall) termino con codigo $LASTEXITCODE" }
+
+    & $gcc -O2 -Wall -Wextra -std=c11 -mwindows "-DTENSORLANG_VERSION=`"$version`"" -o $Out (Join-Path $root 'installer\setup_stub.c') payload.o uninstall.o -lole32 -luuid -lshell32 -ladvapi32
     if ($LASTEXITCODE -ne 0) { throw "gcc termino con codigo $LASTEXITCODE" }
 } finally {
     Pop-Location
 }
-Write-Host "Instalador compilado: $Out"
+Write-Host "Instalador compilado: $Out (v$version, con uninstall.exe embebido)"

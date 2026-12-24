@@ -1,6 +1,7 @@
 // Puente directo a Hugging Face desde AFT.
 // Los nombres de las variables los elegis vos: no hay nombres fijos.
 
+semilla(42)
 collect hugging_face
 
 let Usuario = "stanfordnlp"

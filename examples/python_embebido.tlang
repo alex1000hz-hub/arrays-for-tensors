@@ -1,6 +1,7 @@
 // Python embebido en AFT: el bloque python.exect ejecuta Python real
 // y muestra su salida, igual que un write de AFT.
 
+semilla(42)
 python.exect = (
     Print("hola mundo")
 )

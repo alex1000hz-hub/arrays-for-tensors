@@ -18,5 +18,10 @@ gui/*.exe
 examples/datos_vision/
 examples/archivos_demo/
 examples/salida_chat/
+examples/modelo_guardia.json
+examples/modelo_guardia.tli
 installer/Output/
 gui/probe_out/
+
+# Artefacto de windres (recursos de la GUI, gui/build.ps1)
+gui/app.res.o

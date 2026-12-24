@@ -1,5 +1,47 @@
 # Changelog
 
+## 1.5.14 — 2026-12-24
+
+- **Empaquetado a prueba de fallos:** nuevo `scripts/package_windows.ps1`
+  como único camino para armar el ZIP de Windows. Valida las 61 DLLs del
+  runtime GTK, `lib/` (loaders de pixbuf), `share/` (iconos),
+  `requirements.txt`, ambos exe y los helpers
+  `gspawn-win64-helper[.exe|-console.exe]`; verifica que CLI y GUI
+  reporten la versión de `Cargo.toml`; y reabre el ZIP comprobando que
+  cada pieza requerida esté adentro. Si falta algo, falla antes de
+  publicar (era la causa raíz de 1.5.12/1.5.13).
+- **Smoke de instalación como gate:** nuevo `scripts/check_install.ps1`
+  instala el Setup en una carpeta temporal sin MSYS2 ni cargo en el
+  `PATH`, verifica contenido y versiones, prueba el spawn del CLI con un
+  harness GLib compilado al momento (control negativo: sin helpers debe
+  fallar con «Failed to execute helper program»), lanza la GUI instalada
+  y la desinstala.
+- **Desinstalador:** el paquete incluye `uninstall.exe` y el Setup lo
+  registra en «Aplicaciones instaladas» (HKCU Uninstall). Borra carpeta,
+  accesos directos y entrada del registro, con guardas para no tocar
+  otra instalación (compara el destino de cada acceso y el
+  `UninstallString` con su propia carpeta).
+- **`semilla(n)` / `seed(n)`:** fija el generador global de
+  `rand`/`randn` (y de todo lo que cuelga de `Tensor::rand`: dropout,
+  inicialización de pesos). Sin llamada previa el comportamiento no
+  cambia. Mata la clase de tests flaky por azar no sembrado (+2 tests).
+- **Primera experiencia:**
+  - `tensorlang-gui --version` / `--help` visibles desde terminal
+    (`AttachConsole` a la consola del padre; antes se perdían por ser
+    `-mwindows`).
+  - Icono propio embebido en el exe (`windres`, `gui/app.rc` +
+    `gui/tensorlang.ico` generado, 5 tamaños) + `VERSIONINFO`.
+  - Acceso directo de fábrica llamado `TensorLang` (antes
+    «TensorLang GUI»); el Setup elimina los accesos con el nombre
+    viejo al actualizar.
+  - Log de diagnóstico de la GUI tras `TENSORLANG_GUI_DEBUG_LOG`:
+    ruta que resolvió `resolve_cli` y resultado del spawn. Apagado
+    por defecto.
+- **Golden de ejemplos:** `tests/examples.rs` corre un subconjunto
+  determinista de `examples/*.tlang` en cada `cargo test` comparando el
+  stdout exacto contra archivos golden (`TENSORLANG_GOLDEN_UPDATE=1`
+  para regenerar). Atrapa regresiones de salida que la suite no ve.
+
 ## 1.5.13 — 2026-12-22
 
 - **Fix del paquete de Windows (GUI instalada desde la web no podía

@@ -23,9 +23,18 @@ $env:PKG_CONFIG_PATH = Join-Path $MsyRoot 'ucrt64\lib\pkgconfig'
 
 Push-Location $PSScriptRoot
 try {
+    # Recursos (icono propio + VERSIONINFO): windres -> app.res.o.
+    $windres = Join-Path $bin 'windres.exe'
+    $resObj = Join-Path $PSScriptRoot 'app.res.o'
+    if (-not (Test-Path $windres)) {
+        throw "Falta windres en $bin (paquete mingw-w64-ucrt-x86_64-gcc)"
+    }
+    & $windres -O coff -i app.rc -o $resObj
+    if ($LASTEXITCODE -ne 0) { throw "windres termino con codigo $LASTEXITCODE" }
+
     $cflags = ((& $pkgconf --cflags gtk4) -split '\s+') | Where-Object { $_ }
     $libs = ((& $pkgconf --libs gtk4) -split '\s+') | Where-Object { $_ }
-    & $gcc -O2 -Wall -Wextra -std=c11 -mwindows -o tensorlang-gui.exe main.c copy_code.c @cflags @libs
+    & $gcc -O2 -Wall -Wextra -std=c11 -mwindows -o tensorlang-gui.exe main.c copy_code.c $resObj @cflags @libs
     if ($LASTEXITCODE -ne 0) { throw "gcc termino con codigo $LASTEXITCODE" }
     Write-Host "Compilado: $PSScriptRoot\tensorlang-gui.exe"
 } finally {

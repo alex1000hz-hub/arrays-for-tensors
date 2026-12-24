@@ -1,0 +1,10 @@
+filas: 8
+columnas: 3
+encabezados: v0,v1,y
+shuffle filas: 8
+train filas: [6, 2]
+seq entradas shape: [5, 3]
+norm filas: [8, 2]
+lote x: [[4, 5], [3, 3], [7, 0.5], [5, 1.5]]
+lote2 indice: 4
+len loader: 2

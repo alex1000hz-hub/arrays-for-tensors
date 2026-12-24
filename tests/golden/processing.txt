@@ -1,0 +1,23 @@
+stdout: hola desde processing
+
+codigo: 0
+ok: true
+timeout: false
+stdout: python 3
+
+stderr: aviso
+
+codigo: 3
+ok: false
+cmd: python -c import sys; print('python', sys.version_info[0]); print('aviso', file=sys.stderr); sys.exit(3)
+HOLA MUNDO
+desde-env
+<RAIZ>\target\golden_cwd
+
+check: 0
+salida visible
+output: 0 true
+salida heredada
+call: 0
+python: C:/Python314/python.EXE
+timeout: true false

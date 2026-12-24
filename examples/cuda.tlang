@@ -8,6 +8,7 @@
 // Sin GPU (o sin la feature) imprime la explicación y termina bien:
 // ningún programa deja de correr por no tener CUDA.
 
+semilla(42)
 collect cuda
 collect time
 

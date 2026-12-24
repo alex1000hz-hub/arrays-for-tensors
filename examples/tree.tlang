@@ -13,6 +13,7 @@
 // Si un contrato se rompe, el error lo dice antes de seguir:
 //   Contrato roto en 'area': el parámetro 'ancho' esperaba number,
 //   pero se obtuvo stringt
+semilla(42)
 tree area(ancho: number, alto: number) -> number {
     return ancho * alto
 }

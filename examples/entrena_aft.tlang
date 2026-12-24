@@ -1,6 +1,7 @@
 // Entrenar en AFT de verdad: autograd + loss + SGD.
 // Objetivo: aprender y = 3*x + 2 desde cero (w = 0, b = 0).
 
+semilla(42)
 let X = [[1.0], [2.0], [3.0], [4.0]]
 let Y = [[5.0], [8.0], [11.0], [14.0]]
 

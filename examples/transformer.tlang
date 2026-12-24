@@ -1,3 +1,4 @@
+semilla(42)
 collect transformer
 
 let emb = transformer.embedding(50, 16)

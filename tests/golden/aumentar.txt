@@ -1,0 +1,5 @@
+train base: [2, 2] | val: [2, 2]
+train aumentado: [14, 2] | filas: 14
+guardia corto en el paso 31
+con aumento - paso: 31 | train: 0.5254534212491225 | val: 0.9030152407899812
+ok

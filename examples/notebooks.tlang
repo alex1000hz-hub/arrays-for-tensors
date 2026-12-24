@@ -1,6 +1,7 @@
 // Librerias paths + notebooks: leer un .note y correr su formula
 // con el engine de MathNote (SymPy/NumPy/JAX), todo desde AFT.
 
+semilla(42)
 collect paths
 collect notebooks
 

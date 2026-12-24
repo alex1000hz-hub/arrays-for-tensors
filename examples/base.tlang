@@ -2,6 +2,7 @@
 // Si querés leer un nombre desde la terminal, descomentá la línea siguiente:
 // let nombre = input("Como te llamas? ")
 
+semilla(42)
 let nombre: stringt = "Atom"
 let edad: number = 18
 let altura: decimal = 1.75

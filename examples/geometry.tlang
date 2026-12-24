@@ -3,6 +3,7 @@
 // Uso:
 //   tensorlang examples/geometry.tlang
 
+semilla(42)
 collect geometry
 collect vision
 

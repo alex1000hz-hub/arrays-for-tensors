@@ -1,0 +1,245 @@
+//! Golden de los ejemplos deterministas de `examples/`.
+//!
+//! Corre un subconjunto estable de los `.tlang` y compara el stdout exacto
+//! contra archivos golden en `tests/golden/<nombre>.txt`. Atrapa regresiones
+//! de salida que la suite unitaria no ve (cambios de formato, redondeo, orden).
+//!
+//! Solo entran ejemplos **deterministas** (misma salida corrida 2 veces) y
+//! que **no bloquean** en `input()`; los que fallan esos criterios están
+//! documentados en MDS/VERIFICACION.md.
+//!
+//! Regenerar los goldens tras un cambio de salida intencionado:
+//!
+//! ```text
+//! TENSORLANG_GOLDEN_UPDATE=1 cargo test --test examples
+//! ```
+//!
+//! Cada ejemplo corre en `target/golden_cwd` (se limpia antes y después):
+//! los directorios de salida que crea un ejemplo no contaminan al siguiente
+//! ni al repo. Las rutas absolutas de `examples/` se normalizan a `<RAIZ>`
+//! para que el golden sea igual en cualquier máquina.
+
+use std::env;
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+
+/// Ejemplos deterministas que terminan sin pedir entrada por stdin.
+const EXAMPLES: &[&str] = &[
+    "archivos",
+    "aumentar",
+    "base",
+    "benchmark_cuda",
+    "cuda",
+    "datos_aft",
+    "entrena_aft",
+    "geometry",
+    "guardar_int8",
+    "guardia",
+    "habla_chat",
+    "hiperbolica",
+    "hugging_face",
+    "metrics",
+    "modelo_mini",
+    "notebooks",
+    "optimizadores",
+    "processing",
+    "python_embebido",
+    "time",
+    "transformer",
+    "tree",
+    "vision",
+];
+
+const TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Reemplaza `needle` en `haystack` por `replacement` sin distinguir
+/// mayúsculas de minúsculas (ASCII: `to_ascii_lowercase` conserva la
+/// longitud, así que los índices siguen valiendo para el texto original).
+fn replace_ci(haystack: &str, needle: &str, replacement: &str) -> String {
+    if needle.is_empty() {
+        return haystack.to_string();
+    }
+    let hay_low = haystack.to_ascii_lowercase();
+    let needle_low = needle.to_ascii_lowercase();
+    let mut out = String::with_capacity(haystack.len());
+    let mut from = 0usize;
+    while let Some(pos) = hay_low[from..].find(&needle_low) {
+        let abs = from + pos;
+        out.push_str(&haystack[from..abs]);
+        out.push_str(replacement);
+        from = abs + needle.len();
+    }
+    out.push_str(&haystack[from..]);
+    out
+}
+
+/// Normaliza la salida para compararla en cualquier máquina: la raíz del
+/// repo → `<RAIZ>` (con `/` y `\`) y CRLF → LF.
+fn normalize(output: &str, root: &Path) -> String {
+    let root_str = root.to_string_lossy();
+    let mut out = output.replace("\r\n", "\n");
+    out = replace_ci(&out, &root_str, "<RAIZ>");
+    out = replace_ci(&out, &root_str.replace('\\', "/"), "<RAIZ>");
+    out = replace_ci(&out, &root_str.replace('/', "\\"), "<RAIZ>");
+    out
+}
+
+/// Corre un ejemplo con stdin cerrado y timeout; devuelve (salida, exit code).
+fn run_example(bin: &Path, script: &Path, cwd: &Path) -> (String, i32) {
+    let mut child = Command::new(bin)
+        .arg(script)
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|e| panic!("no se pudo lanzar {:?}: {e}", bin));
+
+    let mut out_pipe = child.stdout.take().expect("stdout piped");
+    let mut err_pipe = child.stderr.take().expect("stderr piped");
+    let t_out = thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = out_pipe.read_to_end(&mut buf);
+        buf
+    });
+    let t_err = thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = err_pipe.read_to_end(&mut buf);
+        buf
+    });
+
+    let deadline = Instant::now() + TIMEOUT;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    panic!(
+                        "timeout de {} s ejecutando {} (queda colgado, \
+                         probablemente en input())",
+                        TIMEOUT.as_secs(),
+                        script.file_name().unwrap_or_default().to_string_lossy()
+                    );
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+            Err(e) => panic!("esperando {:?}: {e}", script),
+        }
+    };
+
+    let stdout = t_out.join().expect("hilo stdout");
+    let stderr = t_err.join().expect("hilo stderr");
+    let mut combined = String::from_utf8_lossy(&stdout).into_owned();
+    let err_text = String::from_utf8_lossy(&stderr);
+    if !err_text.is_empty() {
+        combined.push_str(&err_text);
+    }
+    let code = status.code().unwrap_or(-1);
+    (combined, code)
+}
+
+/// Resumen corto de la diferencia para el mensaje de fallo.
+fn diff_summary(got: &str, want: &str) -> String {
+    let got_lines: Vec<&str> = got.lines().collect();
+    let want_lines: Vec<&str> = want.lines().collect();
+    for (i, (g, w)) in got_lines.iter().zip(want_lines.iter()).enumerate() {
+        if g != w {
+            return format!(
+                "linea {} distinta:\n    got : {g:?}\n    want: {w:?}",
+                i + 1
+            );
+        }
+    }
+    format!(
+        "distinta longitud: got {} lineas ({} bytes), want {} lineas ({} bytes)",
+        got_lines.len(),
+        got.len(),
+        want_lines.len(),
+        want.len()
+    )
+}
+
+#[test]
+fn examples_deterministas_coinciden_con_golden() {
+    let bin = PathBuf::from(env!("CARGO_BIN_EXE_tensorlang"));
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let examples_dir = root.join("examples");
+    let golden_dir = root.join("tests").join("golden");
+    // cwd limpio por ejemplo: todo lo que un ejemplo escriba relativo al
+    // cwd cae en target/ y se borra; no toca el repo ni a otros ejemplos.
+    let cwd = root.join("target").join("golden_cwd");
+    let update = env::var_os("TENSORLANG_GOLDEN_UPDATE").is_some();
+
+    let mut failures: Vec<String> = Vec::new();
+    let mut regenerated = 0usize;
+
+    for name in EXAMPLES {
+        let script = examples_dir.join(format!("{name}.tlang"));
+        if !script.is_file() {
+            failures.push(format!("{name}: falta el ejemplo {}", script.display()));
+            continue;
+        }
+
+        let _ = fs::remove_dir_all(&cwd);
+        fs::create_dir_all(&cwd)
+            .unwrap_or_else(|e| panic!("no se pudo crear {}: {e}", cwd.display()));
+
+        let (raw, code) = run_example(&bin, &script, &cwd);
+        let got = normalize(&raw, &root);
+
+        if code != 0 {
+            failures.push(format!(
+                "{name}: exit code {code} (se esperaba 0)\n{}",
+                got.lines().take(20).collect::<Vec<_>>().join("\n")
+            ));
+            continue;
+        }
+
+        let golden_path = golden_dir.join(format!("{name}.txt"));
+        if update {
+            fs::create_dir_all(&golden_dir)
+                .unwrap_or_else(|e| panic!("no se pudo crear {}: {e}", golden_dir.display()));
+            fs::write(&golden_path, &got)
+                .unwrap_or_else(|e| panic!("no se pudo escribir {}: {e}", golden_path.display()));
+            regenerated += 1;
+            continue;
+        }
+
+        match fs::read_to_string(&golden_path) {
+            Ok(want) => {
+                if want != got {
+                    failures.push(format!(
+                        "{name}: la salida cambio\n  {}",
+                        diff_summary(&got, &want)
+                    ));
+                }
+            }
+            Err(_) => failures.push(format!(
+                "{name}: falta el golden {} (regeneralo con \
+                 TENSORLANG_GOLDEN_UPDATE=1 cargo test --test examples)",
+                golden_path.display()
+            )),
+        }
+    }
+
+    let _ = fs::remove_dir_all(&cwd);
+
+    if update {
+        println!("goldens regenerados: {regenerated}/{}", EXAMPLES.len());
+        return;
+    }
+
+    assert!(
+        failures.is_empty(),
+        "\n{} de {} ejemplos no coinciden con tests/golden:\n\n{}\n",
+        failures.len(),
+        EXAMPLES.len(),
+        failures.join("\n\n")
+    );
+}

@@ -1,0 +1,9 @@
+cuda compilado: no
+disponible: no
+dispositivos: 0
+activo: no
+precision: f64
+dispositivo: (ninguno)
+error: cuda: este binario se compiló sin --features cuda
+sin GPU usable: compilá con --features cuda y un driver NVIDIA presente
+cargo build --release --features cuda

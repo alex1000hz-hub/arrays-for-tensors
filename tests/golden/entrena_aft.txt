@@ -1,0 +1,4 @@
+loss inicial: 101.5
+w aprendido: [[3.0146248764863923]]
+b aprendido: 1.9570010796747912
+loss final: 0.0003087902469283718
