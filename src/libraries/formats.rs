@@ -58,7 +58,7 @@ use crate::value::Value;
 static REGISTRY: OnceLock<Mutex<HashMap<usize, FormatDef>>> = OnceLock::new();
 static NEXT_ID: AtomicUsize = AtomicUsize::new(1);
 
-const MEMBERS: &str = "formats, nuevo, reservadas, es_reservada";
+const MEMBERS: &str = "formats, formato, nuevo, reservadas, es_reservada";
 const METHOD_NAMES: &str = "guardar, guardar_int8, cargar, es_valido, extension, nombre";
 const VERSION: u32 = 1;
 const DTYPE_F64: u8 = 0;
@@ -213,9 +213,10 @@ pub fn bindings() -> Vec<(String, Value)> {
 /// ningún formato, solo valida contra los miembros conocidos).
 pub fn resolve_member(path: &str, member: &str) -> Result<Value, String> {
     match (path, member) {
-        ("formats", "formats") | ("formats", "nuevo") | ("formats", "new") => {
-            Ok(Value::NativeFn("formats.formats".to_string()))
-        }
+        ("formats", "formats")
+        | ("formats", "formato")
+        | ("formats", "nuevo")
+        | ("formats", "new") => Ok(Value::NativeFn("formats.formats".to_string())),
         ("formats", "reservadas") => Ok(Value::NativeFn("formats.reservadas".to_string())),
         ("formats", "es_reservada") => Ok(Value::NativeFn("formats.es_reservada".to_string())),
         _ => Err(format!(

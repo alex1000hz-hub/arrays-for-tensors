@@ -12,6 +12,11 @@
   crear el formato y se pueden consultar con `formats.reservadas()` /
   `formats.es_reservada(ext)`. Ejemplo: `examples/formats_demo.tlang`
   (entra a la matriz del golden).
+- **Import `of <lib> collect <miembro>`:** nueva sintaxis estilo
+  Python (`from` como alias) que registra miembros sueltos sin
+  prefijo, lazy como `collect`. `of`/`from` son contextuales y no
+  rompen su uso como identificadores. Ejemplo:
+  `examples/of_demo.tlang`.
 
 ## 1.5.14 — 2026-12-24
 

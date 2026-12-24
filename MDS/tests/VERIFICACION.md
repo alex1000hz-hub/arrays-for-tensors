@@ -3,7 +3,7 @@
 > Estado: **verificada** (CPU; el backend CUDA espera prueba en GPU
 > real, ver la última ronda). Las rondas al final registran resultados
 > reales; la suite completa y `scripts/check.ps1` se ejecutaron por
-> última vez el 2026-12-24: **507 tests pasados, 0 fallidos,
+> última vez el 2026-12-24: **513 tests pasados, 0 fallidos,
 > 3 ignorados** en ambos modos de compilación (con y sin `--features
 > cuda`) y GUI **9/9 PASS** (`RESULTADO: OK`).
 
@@ -2203,13 +2203,13 @@ ejemplos permanentes quedaron en `examples/` y en
   pesos). Sin llamada previa el comportamiento no cambia. Descubrimiento
   clave: **sin sembrar el RNG usaba nanos del reloj**, por eso la salida
   de `guardia.tlang` variaba entre corridas (+2 tests).
-- **Golden de ejemplos:** `tests/examples.rs` corre **21 ejemplos
+- **Golden de ejemplos:** `tests/examples.rs` corre **22 ejemplos
   deterministas** comparando el stdout exacto contra `tests/golden/*.txt`
   (regenerar: `TENSORLANG_GOLDEN_UPDATE=1 cargo test --test examples`).
   Normaliza rutas absolutas a `<RAIZ>`, separadores `\`→`/` y CRLF→LF
   (con `autocrlf` el working copy trae CRLF y todo fallaba en un clon
   recién hecho; libm tampoco coincide entre SO: números a 9 decimales
-  y línea `python: <ruta>`). Los 21 ejemplos ahora llaman
+  y línea `python: <ruta>`). Los 22 ejemplos ahora llaman
   `semilla(42)`. Excluidos de la matriz: 5 que se
   quedan en `input()` (`chat_unificado`, `entrena_chat`, `tensores`,
   `vision_dataset`, `vision_lenguaje`), 6 no deterministas
@@ -2286,10 +2286,17 @@ ejemplos permanentes quedaron en `examples/` y en
 - **Gates:** +9 unitarios en el módulo, +5 de integración en
   `tests/formats.rs` (round-trip f64 exacto, int8 aproximado, magic
   ajena, extensión reservada, atajo y propiedades); ejemplo
-  `examples/formats_demo.tlang` en el golden (21 ejemplos). Suite
+  `examples/formats_demo.tlang` en el golden (sumó 1 a la matriz). Suite
   completa: **507 tests pasados, 0 fallidos, 3 ignorados**; fmt y
   clippy limpios. Versión: CHANGELOG como «1.5.15 — en desarrollo»
   (la `v1.5.14-rc1` publicada no cambia).
+- **Import `of <lib> collect <miembro>`:** sintaxis nueva estilo
+  Python (`from` como alias) que deja miembros sueltos registrados
+  sin prefijo, lazy como `collect` (`of`/`from` contextuales: el
+  parser solo entra con lookahead `<id> collect`, así que no rompen
+  su uso como identificadores). +6 tests en `tests/collect_from.rs`;
+  ejemplo `examples/of_demo.tlang` en el golden (22 ejemplos).
+  Suite: **513 tests pasados, 0 fallidos, 3 ignorados**.
 
 
 

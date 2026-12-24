@@ -56,6 +56,7 @@ const EXAMPLES: &[&str] = &[
     "hugging_face",
     "metrics",
     "modelo_mini",
+    "of_demo",
     "optimizadores",
     "processing",
     "python_embebido",

@@ -24,6 +24,24 @@ write(computer.os())
 <end>
 ```
 
+## Importar miembros sueltos: `of ... collect ...`
+
+Además de `collect <lib>`, `of <lib> collect <miembro>[, ...]`
+importa miembros puntuales y los deja sin prefijo (estilo Python
+`from ... import ...`; `from` también vale como `of`):
+
+```tlang
+of huggingface collect dataset
+write(dataset)   // hugging_face.dataset
+
+<end>
+```
+
+Sigue siendo lazy: importar no ejecuta nada de la librería, recién
+al llamar al miembro se carga esa parte. `of`/`from` son palabras
+contextuales (solo abren el import si sigue `<librería> collect`),
+así que no rompen su uso como variables (`let of = 5` funciona).
+
 ## `computer`
 
 Información del equipo donde corre AFT:

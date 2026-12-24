@@ -190,6 +190,13 @@ impl Parser {
                 self.advance();
                 Ok(Stmt::Continue)
             }
+            TokenKind::Identifier(word)
+                if (word == "of" || word == "from")
+                    && matches!(self.peek_kind_at(1), TokenKind::Identifier(_))
+                    && matches!(self.peek_kind_at(2), TokenKind::Collect) =>
+            {
+                self.parse_collect_from()
+            }
             TokenKind::Identifier(_) if matches!(self.peek_kind_at(1), TokenKind::Assign) => {
                 self.parse_assign()
             }
@@ -292,6 +299,31 @@ impl Parser {
             _ => None,
         };
         Ok(Stmt::Collect { name, alias })
+    }
+
+    /// `of <librería> collect <miembro>[, <miembro>...]` (alias
+    /// `from`): importa miembros sueltos sin prefijo, estilo Python
+    /// `from ... import ...`. `of`/`from` son contextuales: el parser
+    /// solo entra acá si sigue `<identificador> collect`, así que
+    /// siguen valiendo como nombres de variable en cualquier otro uso.
+    fn parse_collect_from(&mut self) -> Result<Stmt, String> {
+        self.advance(); // of | from
+        let library = self.expect_identifier(
+            "se esperaba el nombre de la librería después de 'of' (ej.: of hugging_face collect dataset)",
+        )?;
+        self.expect(
+            &TokenKind::Collect,
+            "se esperaba 'collect' después de la librería (ej.: of hugging_face collect dataset)",
+        )?;
+        let mut members = vec![self.expect_member_name(
+            "se esperaba el nombre de un miembro a importar después de 'collect'",
+        )?];
+        while self.consume_if(&TokenKind::Comma) {
+            members.push(
+                self.expect_member_name("se esperaba el nombre de un miembro después de ','")?,
+            );
+        }
+        Ok(Stmt::CollectFrom { library, members })
     }
 
     fn parse_let(&mut self) -> Result<Stmt, String> {

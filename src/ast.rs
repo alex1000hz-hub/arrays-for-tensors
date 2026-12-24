@@ -32,6 +32,10 @@ pub enum Stmt {
         name: String,
         alias: Option<String>,
     },
+    CollectFrom {
+        library: String,
+        members: Vec<String>,
+    },
     Return(Expr),
     For {
         var: String,

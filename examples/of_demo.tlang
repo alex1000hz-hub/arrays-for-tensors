@@ -1,0 +1,16 @@
+// of_demo: importar miembros sueltos con `of <lib> collect <miembro>`
+// (el `from ... import` de Python, en sintaxis TensorLang). Equivale a
+// `collect hugging_face` + acceso `hugging_face.dataset`, pero el
+// nombre queda directo, sin prefijo. Importar sigue siendo lazy: no
+// se ejecuta nada de la librería hasta llamar al miembro.
+semilla(42)
+
+of huggingface collect dataset
+write(dataset)
+
+of formats collect formats, es_reservada
+let f = formats("soy_gaY")
+write(f.extension())
+write(es_reservada("exe"))
+write(es_reservada("zip"))
+<end>
