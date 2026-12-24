@@ -1,5 +1,5 @@
 train: [2, 2] | val: [2, 2]
-sin guardia - train: 0.11691080831727485 | val: 3.5802204994420554
+sin guardia - train: 0.116910808 | val: 3.580220499
 guardia corto en el paso 31
-con guardia - paso: 31 | train: 0.5230152566780295 | val: 0.9030152421098083
+con guardia - paso: 31 | train: 0.523015257 | val: 0.903015242
 ok

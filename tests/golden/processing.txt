@@ -19,5 +19,5 @@ salida visible
 output: 0 true
 salida heredada
 call: 0
-python: C:/Python314/python.EXE
+python: <ruta>
 timeout: true false

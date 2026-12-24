@@ -29,9 +29,12 @@ use std::time::{Duration, Instant};
 
 /// Ejemplos deterministas que terminan sin pedir entrada por stdin.
 ///
-/// No entra `habla_chat`: lee `salida_chat/chat_bpe.txt`, que genera
-/// `entrena_chat.tlang` y ese se queda en `input()` (verificado en
-/// VERIFICACION.md). En un checkout limpio no existe y el ejemplo falla.
+/// No entran:
+/// - `habla_chat`: lee `salida_chat/chat_bpe.txt`, que genera
+///   `entrena_chat.tlang` y ese se queda en `input()`; en un checkout
+///   limpio no existe y el ejemplo falla.
+/// - `notebooks`: necesita el engine de MathNote
+///   (`MATHNOTE_ENGINE`, `engine/math_engine.py`), que no está en CI.
 const EXAMPLES: &[&str] = &[
     "archivos",
     "aumentar",
@@ -47,7 +50,6 @@ const EXAMPLES: &[&str] = &[
     "hugging_face",
     "metrics",
     "modelo_mini",
-    "notebooks",
     "optimizadores",
     "processing",
     "python_embebido",
@@ -80,15 +82,106 @@ fn replace_ci(haystack: &str, needle: &str, replacement: &str) -> String {
     out
 }
 
-/// Normaliza la salida para compararla en cualquier máquina: la raíz del
-/// repo → `<RAIZ>` (con `/` y `\`) y CRLF → LF.
+/// Reformatea un número con9 decimales fijos y sin ceros colgantes,
+/// para que `1` y `1.0000000000000002` (diferencia de libm entre
+/// plataformas) queden iguales. Los enteros sin punto no se tocan.
+fn normalize_number(token: &str) -> String {
+    let v: f64 = match token.parse() {
+        Ok(v) => v,
+        Err(_) => return token.to_string(),
+    };
+    if !v.is_finite() {
+        return token.to_string();
+    }
+    let mut s = format!("{v:.9}");
+    if s.contains('.') {
+        while s.ends_with('0') {
+            s.pop();
+        }
+        if s.ends_with('.') {
+            s.pop();
+        }
+    }
+    s
+}
+
+/// Normaliza la salida para compararla en cualquier máquina:
+/// - la raíz del repo → `<RAIZ>` (con `/` y `\`),
+/// - CRLF → LF,
+/// - números →9 decimales fijos (libm de Linux y Windows difieren en
+///   el último bit: `1.0000000000000002` vs `1`, `…692` vs `…695`),
+/// - la línea `python: <ruta>` → `python: <ruta>` (cada máquina tiene
+///   su Python en otro lado).
 fn normalize(output: &str, root: &Path) -> String {
     let root_str = root.to_string_lossy();
     let mut out = output.replace("\r\n", "\n");
     out = replace_ci(&out, &root_str, "<RAIZ>");
     out = replace_ci(&out, &root_str.replace('\\', "/"), "<RAIZ>");
     out = replace_ci(&out, &root_str.replace('/', "\\"), "<RAIZ>");
-    out
+
+    let mut result = String::with_capacity(out.len());
+    let bytes = out.as_bytes();
+    let mut i = 0usize;
+    while i < out.len() {
+        let c = out[i..].chars().next().unwrap_or('\0');
+        let next = i + c.len_utf8();
+        let is_start =
+            c.is_ascii_digit() || (c == '-' && bytes.get(next).is_some_and(|n| n.is_ascii_digit()));
+        if !is_start {
+            result.push(c);
+            i = next;
+            continue;
+        }
+        // Consume un número completo: [+-]? dígitos [. dígitos]
+        // [eE [+-] dígitos], y salta hasta el final (si no, el bucle
+        // re-procesaria los dígitos del medio y duplicaría cifras).
+        let mut j = next;
+        let mut has_dot_or_exp = false;
+        while j < bytes.len() && bytes[j].is_ascii_digit() {
+            j += 1;
+        }
+        if j < bytes.len() && bytes[j] == b'.' {
+            has_dot_or_exp = true;
+            j += 1;
+            while j < bytes.len() && bytes[j].is_ascii_digit() {
+                j += 1;
+            }
+        }
+        if j < bytes.len() && (bytes[j] == b'e' || bytes[j] == b'E') {
+            let mut k = j + 1;
+            if k < bytes.len() && (bytes[k] == b'+' || bytes[k] == b'-') {
+                k += 1;
+            }
+            if k < bytes.len() && bytes[k].is_ascii_digit() {
+                has_dot_or_exp = true;
+                j = k;
+                while j < bytes.len() && bytes[j].is_ascii_digit() {
+                    j += 1;
+                }
+            }
+        }
+        let token = &out[i..j];
+        if has_dot_or_exp && token.chars().any(|c| c.is_ascii_digit()) {
+            result.push_str(&normalize_number(token));
+        } else {
+            result.push_str(token);
+        }
+        i = j;
+    }
+    let mut lines: Vec<String> = result
+        .lines()
+        .map(|l| {
+            if l.starts_with("python: ") {
+                "python: <ruta>".to_string()
+            } else {
+                l.to_string()
+            }
+        })
+        .collect();
+    if out.ends_with('\n') {
+        lines.push(String::new());
+    }
+    lines.join("\n")
 }
 
 /// Corre un ejemplo con stdin cerrado y timeout; devuelve (salida, exit code).
@@ -216,9 +309,9 @@ fn examples_deterministas_coinciden_con_golden() {
 
         match fs::read_to_string(&golden_path) {
             Ok(want) => {
-                // git puede dejar CRLF en el working copy (autocrlf);
-                // la salida del proceso siempre es LF.
-                let want = want.replace("\r\n", "\n");
+                // Normaliza también el golden: tolera CRLF (autocrlf) y
+                // cualquier regeneración previa con otra variante.
+                let want = normalize(&want, &root);
                 if want != got {
                     failures.push(format!(
                         "{name}: la salida cambio\n  {}",
