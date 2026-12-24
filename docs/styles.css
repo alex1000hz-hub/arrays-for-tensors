@@ -170,6 +170,20 @@ main {
   line-height: 1.5;
 }
 
+/* Prerelease: boton secundario, menos llamativo que la descarga. */
+.boton.prerelease {
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  color: rgba(255, 255, 255, 0.85);
+  font-weight: 500;
+}
+
+.boton.prerelease:hover {
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: none;
+  transform: translateY(-1px);
+}
+
 footer {
   text-align: center;
   padding: 1.4rem 1rem 2rem;
