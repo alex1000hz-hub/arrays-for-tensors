@@ -186,10 +186,13 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     remove_registry();
 
     /* La carpeta contiene al propio exe: diferir el borrado con cmd
-       (ping espera ~2 s, suficiente para que este proceso salga). */
-    _snprintf(command, sizeof(command) - 1,
-              "cmd.exe /c \"ping -n 3 127.0.0.1 >nul & rd /s /q \\\"%s\\\"\"",
-              g_dir);
+       (ping espera ~2 s, suficiente para que este proceso salga). La
+       ruta viaja por variable de entorno: con CreateProcess, las
+       comillas escapadas \" no las entiende cmd y el rd fallaba. */
+    SetEnvironmentVariableA("TENSORLANG_UNINSTALL_DIR", g_dir);
+    lstrcpyA(command,
+             "cmd.exe /c ping -n 3 127.0.0.1 >nul & "
+             "rd /s /q \"%TENSORLANG_UNINSTALL_DIR%\"");
     ZeroMemory(&si, sizeof(si));
     si.cb = sizeof(si);
     si.dwFlags = STARTF_USESHOWWINDOW;
