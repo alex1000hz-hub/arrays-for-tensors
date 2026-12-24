@@ -3,7 +3,7 @@
 > Estado: **verificada** (CPU; el backend CUDA espera prueba en GPU
 > real, ver la última ronda). Las rondas al final registran resultados
 > reales; la suite completa y `scripts/check.ps1` se ejecutaron por
-> última vez el 2026-12-24: **524 tests pasados, 0 fallidos,
+> última vez el 2026-12-24: **532 tests pasados, 0 fallidos,
 > 3 ignorados** en ambos modos de compilación (con y sin `--features
 > cuda`) y GUI **9/9 PASS** (`RESULTADO: OK`).
 
@@ -2313,6 +2313,39 @@ ejemplos permanentes quedaron en `examples/` y en
   `dgen` es contextual (solo abre bloque si sigue `{`). +4 tests en
   `tests/constructors.rs`. Suite: **524 tests pasados, 0 fallidos,
   3 ignorados**.
+
+### Release 1.6.0 (2026-12-24)
+
+Salto directo desde la `v1.5.14-rc1` a estable (la rc1 fue el paso de
+prueba; no se publicó un estable 1.5.14 propio).
+
+- **Formats v2:** layout versión 2 con CRC32 final (un archivo
+  corrupto falla con «checksum inválido») y dtype f32
+  (`f.guardar_f32(...)`, mitad de bytes por valor); la v1 sin checksum
+  también se lee. Tests: vector CRC conocido, round-trip f32, compat
+  v1, checksum ante truncado/sobrante/bit flip (+3 unitarios, +1 de
+  integración).
+- **Comodín `*` en `of`:** `of <lib> collect *` importa todos los
+  miembros de una librería sin prefijo (lazy, sin alias; con `*` el
+  `alias` es error de parseo). Tabla central
+  `libraries::member_names` verificada por test contra
+  `resolve_member` de cada librería.
+- **Ejemplo `demo_total.tlang`:** todo junto (secciones de model +
+  `dgen` con el formato, entrenamiento con losses/timing, métricas y
+  pesos en formato propio) — entra al golden (23 ejemplos).
+- **Bench commiteado:** `bench/benchmark.csv|json` (TensorLang vs
+  PyTorch vs TensorFlow: facilidad, dificultad, librerías,
+  tokenización y líneas de código de la misma regresión).
+- **Assets (estable):** ZIP 23.514.170 B (894 entradas, sha256
+  `6460bd86…e38f`) y `TensorLang-Setup-1.6.0.exe` 24.597.713 B
+  (sha256 `2c125bee…64d1`), generados con `package_windows.ps1` +
+  `build_setup.ps1`; `check_install.ps1` **11/11 PASS** con la 1.6.0.
+  Release: https://github.com/alex1000hz-hub/arrays-for-tensors/releases/tag/v1.6.0
+  (tag `v1.6.0` pusheado; espejo local en tensorlang).
+- **Gates:** suite **532 tests pasados, 0 fallidos, 3 ignorados**;
+  fmt/clippy limpios; `.\pre-push.ps1` → `RESULTADO: OK`; CI verde
+  en windows-latest y ubuntu-latest. Webs en 1.6.0 estable (sin botón
+  de prerelease).
 
 
 
