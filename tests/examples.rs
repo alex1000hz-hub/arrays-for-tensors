@@ -35,6 +35,12 @@ use std::time::{Duration, Instant};
 ///   limpio no existe y el ejemplo falla.
 /// - `notebooks`: necesita el engine de MathNote
 ///   (`MATHNOTE_ENGINE`, `engine/math_engine.py`), que no está en CI.
+/// - `guardar_int8`: imprime el tamaño en bytes del JSON serializado y
+///   el factor de compresión; la cantidad de dígitos de cada float
+///   depende del último bit de libm (139 bytes en Windows, 142 en
+///   Linux), así que esa salida es dependiente de plataforma. El
+///   camino save/load int8 lo cubre la suite unitaria
+///   (`save_load_params` en tests/autograd.rs).
 const EXAMPLES: &[&str] = &[
     "archivos",
     "aumentar",
@@ -44,7 +50,6 @@ const EXAMPLES: &[&str] = &[
     "datos_aft",
     "entrena_aft",
     "geometry",
-    "guardar_int8",
     "guardia",
     "hiperbolica",
     "hugging_face",
@@ -107,7 +112,10 @@ fn normalize_number(token: &str) -> String {
 
 /// Normaliza la salida para compararla en cualquier máquina:
 /// - la raíz del repo → `<RAIZ>` (con `/` y `\`),
-/// - CRLF → LF,
+/// - CRLF → LF y separadores de ruta `\` → `/` (el SO manda: Windows
+///   imprime `E:\...\target\golden_cwd`, Linux `/.../target/golden_cwd`;
+///   tras el reemplazo de raíz queda `<RAIZ>\target\...` vs
+///   `<RAIZ>/target/...`),
 /// - números →9 decimales fijos (libm de Linux y Windows difieren en
 ///   el último bit: `1.0000000000000002` vs `1`, `…692` vs `…695`),
 /// - la línea `python: <ruta>` → `python: <ruta>` (cada máquina tiene
@@ -118,6 +126,7 @@ fn normalize(output: &str, root: &Path) -> String {
     out = replace_ci(&out, &root_str, "<RAIZ>");
     out = replace_ci(&out, &root_str.replace('\\', "/"), "<RAIZ>");
     out = replace_ci(&out, &root_str.replace('/', "\\"), "<RAIZ>");
+    out = out.replace('\\', "/");
 
     let mut result = String::with_capacity(out.len());
     let bytes = out.as_bytes();

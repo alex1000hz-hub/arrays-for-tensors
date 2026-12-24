@@ -2203,18 +2203,24 @@ ejemplos permanentes quedaron en `examples/` y en
   pesos). Sin llamada previa el comportamiento no cambia. Descubrimiento
   clave: **sin sembrar el RNG usaba nanos del reloj**, por eso la salida
   de `guardia.tlang` variaba entre corridas (+2 tests).
-- **Golden de ejemplos:** `tests/examples.rs` corre **22 ejemplos
+- **Golden de ejemplos:** `tests/examples.rs` corre **20 ejemplos
   deterministas** comparando el stdout exacto contra `tests/golden/*.txt`
   (regenerar: `TENSORLANG_GOLDEN_UPDATE=1 cargo test --test examples`).
-  Normaliza rutas absolutas a `<RAIZ>` y CRLF→LF (con `autocrlf` el
-  working copy trae CRLF y todo fallaba en un clon recién hecho). Los 22
-  ejemplos ahora llaman `semilla(42)`. Excluidos de la matriz: 5 que se
+  Normaliza rutas absolutas a `<RAIZ>`, separadores `\`→`/` y CRLF→LF
+  (con `autocrlf` el working copy trae CRLF y todo fallaba en un clon
+  recién hecho; libm tampoco coincide entre SO: números a 9 decimales
+  y línea `python: <ruta>`). Los 20 ejemplos ahora llaman
+  `semilla(42)`. Excluidos de la matriz: 5 que se
   quedan en `input()` (`chat_unificado`, `entrena_chat`, `tensores`,
   `vision_dataset`, `vision_lenguaje`), 6 no deterministas
   (`entrena_batch_aft`, `entrena_cuda`, `entrena_mlp_aft`,
-  `entrena_transformer_aft`, `normas`, `optimizers`) y `habla_chat`
+  `entrena_transformer_aft`, `normas`, `optimizers`), `habla_chat`
   (lee `salida_chat/chat_bpe.txt`, que genera `entrena_chat` y ese
-  cuelga: en un checkout limpio no existe).
+  cuelga: en un checkout limpio no existe), `notebooks` (necesita el
+  engine de MathNote, ausente en CI) y `guardar_int8` (imprime bytes
+  del JSON serializado: la cantidad de dígitos por float depende del
+  último bit de libm — 139 B en Windows, 142 B en Linux; el camino
+  int8 lo cubre `save_load_params` en la suite unitaria).
 - **Primera experiencia:**
   - `tensorlang-gui --version` / `--help` **visibles desde terminal**
     (`AttachConsole` a la consola del padre; con `-mwindows` se perdían).

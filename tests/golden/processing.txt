@@ -12,7 +12,7 @@ ok: false
 cmd: python -c import sys; print('python', sys.version_info[0]); print('aviso', file=sys.stderr); sys.exit(3)
 HOLA MUNDO
 desde-env
-<RAIZ>\target\golden_cwd
+<RAIZ>/target/golden_cwd
 
 check: 0
 salida visible

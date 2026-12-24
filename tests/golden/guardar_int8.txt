@@ -1,4 +1,0 @@
-loss entrenada: 0.175628038
-JSON: 139 bytes | int8: 98 bytes | factor: 1.418367347 x
-loss recargada: 0.175671284
-ok
