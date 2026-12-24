@@ -169,3 +169,29 @@ fn alias_del_meme_of_time() {
     );
     assert_success_with_stdout(&output, "ok\n");
 }
+
+#[test]
+fn wildcard_formats() {
+    let output = run_source(
+        "wildcard_formats",
+        concat!(
+            "of formats collect *\n",
+            "write(es_reservada(\"exe\"))\n",
+            "write(formato(\"tieso\").extension())\n",
+        ),
+    );
+    assert_success_with_stdout(&output, "true\ntieso\n");
+}
+
+#[test]
+fn wildcard_time() {
+    // El comodín también trae el miembro `time` (la función reloj).
+    let output = run_source("wildcard_time", "of time collect *\nwrite(time)\n");
+    assert_success_with_stdout(&output, "time.time\n");
+}
+
+#[test]
+fn wildcard_no_admite_alias() {
+    let output = run_source("wildcard_alias", "of formats collect * alias f\nwrite(1)\n");
+    assert_error_contains(&output, "no admite");
+}

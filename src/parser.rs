@@ -320,11 +320,31 @@ impl Parser {
             &TokenKind::Collect,
             "se esperaba 'collect' después de la librería (ej.: of hugging_face collect dataset)",
         )?;
+        // Comodín: `of <lib> collect *` importa todos los miembros.
+        if self.consume_if(&TokenKind::Star) {
+            match self.peek_kind().clone() {
+                TokenKind::Identifier(word) if word == "alias" || word == "as" => {
+                    return Err(self.error(
+                        "el comodín '*' no admite 'alias'; importá miembros puntuales (ej.: of time collect sleep alias dorminar)",
+                    ));
+                }
+                _ => {}
+            }
+            return Ok(Stmt::CollectFrom {
+                library,
+                wildcard: true,
+                members: Vec::new(),
+            });
+        }
         let mut members = vec![self.parse_collect_from_member()?];
         while self.consume_if(&TokenKind::Comma) {
             members.push(self.parse_collect_from_member()?);
         }
-        Ok(Stmt::CollectFrom { library, members })
+        Ok(Stmt::CollectFrom {
+            library,
+            wildcard: false,
+            members,
+        })
     }
 
     /// Un miembro del `of ... collect`, con su `alias <nombre>`

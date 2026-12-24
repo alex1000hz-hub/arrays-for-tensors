@@ -2209,16 +2209,27 @@ impl<'a> Interpreter<'a> {
                 }
                 Ok(Flow::Normal)
             }
-            Stmt::CollectFrom { library, members } => {
-                // `of <lib> collect <miembros...>`: valida la librería
-                // y deja cada miembro registrado sin prefijo. Sigue
-                // siendo lazy: resolve_member devuelve el proxy/función,
-                // no ejecuta nada de la librería.
+            Stmt::CollectFrom {
+                library,
+                wildcard,
+                members,
+            } => {
+                // `of <lib> collect <miembros...>` (o `collect *`):
+                // valida la librería y deja cada miembro registrado
+                // sin prefijo. Sigue siendo lazy: resolve_member solo
+                // devuelve el proxy/función, no ejecuta nada.
                 let _ = crate::libraries::import(library)?;
-                for (member, alias) in members {
-                    let value = crate::libraries::resolve_member(library, member)?;
-                    let local_name = alias.clone().unwrap_or_else(|| member.clone());
-                    self.define(local_name, value);
+                if *wildcard {
+                    for member in crate::libraries::member_names(library)? {
+                        let value = crate::libraries::resolve_member(library, &member)?;
+                        self.define(member, value);
+                    }
+                } else {
+                    for (member, alias) in members {
+                        let value = crate::libraries::resolve_member(library, member)?;
+                        let local_name = alias.clone().unwrap_or_else(|| member.clone());
+                        self.define(local_name, value);
+                    }
                 }
                 Ok(Flow::Normal)
             }

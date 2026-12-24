@@ -38,6 +38,7 @@ pub enum Stmt {
     },
     CollectFrom {
         library: String,
+        wildcard: bool,
         members: Vec<(String, Option<String>)>,
     },
     Return(Expr),
