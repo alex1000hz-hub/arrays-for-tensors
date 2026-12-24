@@ -1,4 +1,0 @@
-Chat TensorLang (modelo de ejemplo entrenado con chat_corpus.txt)
-Escribí 'salir' o dejá la línea vacía para terminar.
-Tú: Hasta luego.
-

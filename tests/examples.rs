@@ -28,6 +28,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 /// Ejemplos deterministas que terminan sin pedir entrada por stdin.
+///
+/// No entra `habla_chat`: lee `salida_chat/chat_bpe.txt`, que genera
+/// `entrena_chat.tlang` y ese se queda en `input()` (verificado en
+/// VERIFICACION.md). En un checkout limpio no existe y el ejemplo falla.
 const EXAMPLES: &[&str] = &[
     "archivos",
     "aumentar",
@@ -39,7 +43,6 @@ const EXAMPLES: &[&str] = &[
     "geometry",
     "guardar_int8",
     "guardia",
-    "habla_chat",
     "hiperbolica",
     "hugging_face",
     "metrics",
@@ -213,6 +216,9 @@ fn examples_deterministas_coinciden_con_golden() {
 
         match fs::read_to_string(&golden_path) {
             Ok(want) => {
+                // git puede dejar CRLF en el working copy (autocrlf);
+                // la salida del proceso siempre es LF.
+                let want = want.replace("\r\n", "\n");
                 if want != got {
                     failures.push(format!(
                         "{name}: la salida cambio\n  {}",
