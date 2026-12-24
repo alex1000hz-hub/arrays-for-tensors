@@ -1,12 +1,12 @@
-// Recursos de la GUI: icono propio + VERSIONINFO (1.5.14.0).
+// Recursos de la GUI: icono propio + VERSIONINFO (1.6.0.0).
 // Compila windres desde gui/ (lo hace build.ps1): windres -O coff app.rc app.res.o
 #include <winver.h>
 
 1 ICON "tensorlang.ico"
 
 1 VERSIONINFO
- FILEVERSION 1,5,14,0
- PRODUCTVERSION 1,5,14,0
+ FILEVERSION 1,6,0,0
+ PRODUCTVERSION 1,6,0,0
  FILEFLAGSMASK 0x3fL
  FILEFLAGS 0x0L
  FILEOS 0x40004L
@@ -19,11 +19,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "TensorLang"
             VALUE "FileDescription", "TensorLang GUI"
-            VALUE "FileVersion", "1.5.14.0"
+            VALUE "FileVersion", "1.6.0.0"
             VALUE "InternalName", "tensorlang-gui"
             VALUE "OriginalFilename", "tensorlang-gui.exe"
             VALUE "ProductName", "TensorLang"
-            VALUE "ProductVersion", "1.5.14.0"
+            VALUE "ProductVersion", "1.6.0.0"
         END
     END
     BLOCK "VarFileInfo"

@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.5.15 — en desarrollo
+## 1.6.0 — 2026-12-24
 
 - **Librería `formats`:** formatos de pesos definidos por el usuario.
   `formats.formats("soy_gaY")` crea un formato (magic = nombre, hasta
@@ -28,6 +28,14 @@
   (nombres, formatos, etiquetas…): `dgen { formato := "pesos" }` lo
   deja en la variable `dgen`, legible con `dgen.formato`; ningún
   `constructors.*` lo lee.
+- **Formats v2: checksum y f32:** `f.guardar_f32(...)` guarda en f32
+  (mitad de bytes por valor) y el layout v2 cierra con CRC32: un
+  archivo corrupto falla con «checksum inválido» al cargar. La v1 sin
+  checksum también se lee.
+- **Comodín en `of`:** `of formats collect *` importa todos los
+  miembros de una librería sin prefijo (lazy, sin alias por miembro).
+- **Salto de versión:** la 1.6.0 sale estable salteando el estable
+  1.5.14 (la `v1.5.14-rc1` quedó como paso previo de prueba).
 
 ## 1.5.14 — 2026-12-24
 
