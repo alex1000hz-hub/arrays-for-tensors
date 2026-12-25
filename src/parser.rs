@@ -1,4 +1,6 @@
-use crate::ast::{BinOp, Expr, IndexArg, ModelItem, Program, Stmt, UnOp};
+use crate::ast::{
+    AssemblyInstr, AssemblyOperand, BinOp, Expr, IndexArg, ModelItem, Program, Stmt, UnOp,
+};
 use crate::lexer::{Token, TokenKind};
 
 const MAX_PARSE_DEPTH: usize = 128;
@@ -202,6 +204,21 @@ impl Parser {
             {
                 self.parse_dgen_decl()
             }
+            TokenKind::Identifier(word)
+                if word == "compiled" && matches!(self.peek_kind_at(1), TokenKind::LBrace) =>
+            {
+                self.parse_compiled_block()
+            }
+            TokenKind::Identifier(word)
+                if word == "compiled" && matches!(self.peek_kind_at(1), TokenKind::LParen) =>
+            {
+                self.parse_compiled_call()
+            }
+            TokenKind::Identifier(word)
+                if word == "assembly" && matches!(self.peek_kind_at(1), TokenKind::LBrace) =>
+            {
+                self.parse_assembly_block()
+            }
             TokenKind::Identifier(_) if matches!(self.peek_kind_at(1), TokenKind::Assign) => {
                 self.parse_assign()
             }
@@ -399,6 +416,16 @@ impl Parser {
             )?;
             let body = self.parse_block()?;
             return Ok(Stmt::FnDecl { name, params, body });
+        }
+
+        // `let f { ... }`: función sin parámetros, sin paréntesis.
+        if self.is(&TokenKind::LBrace) {
+            let body = self.parse_block()?;
+            return Ok(Stmt::FnDecl {
+                name,
+                params: Vec::new(),
+                body,
+            });
         }
 
         let declared_type = if self.consume_if(&TokenKind::Colon) {
@@ -643,6 +670,112 @@ impl Parser {
         }
 
         Ok(Stmt::DgenDecl { fields })
+    }
+
+    /// `compiled { ... }`: bloque que pasa por la etapa de compilación
+    /// (chequeos estáticos) y recién entonces se ejecuta. Contextual:
+    /// `compiled` solo abre esto si sigue `{`.
+    fn parse_compiled_block(&mut self) -> Result<Stmt, String> {
+        self.advance(); // compiled
+        let body = self.parse_block()?;
+        Ok(Stmt::CompiledBlock { body })
+    }
+
+    /// `compiled(<expr>)`: compila y ejecuta una expresión (pensado
+    /// para `compiled(main())`: fija a `main` como función compilada).
+    fn parse_compiled_call(&mut self) -> Result<Stmt, String> {
+        self.advance(); // compiled
+        self.expect(&TokenKind::LParen, "se esperaba '(' después de 'compiled'")?;
+        let expr = self.parse_expr()?;
+        self.expect(
+            &TokenKind::RParen,
+            "se esperaba ')' después de la expresión de 'compiled'",
+        )?;
+        Ok(Stmt::CompiledCall { expr })
+    }
+
+    /// `assembly { ... }`: instrucciones tipo ensamblador (mov, add,
+    /// sub, print) sobre registros rax/rbx/rcx/rdx. Esto NO compila:
+    /// se ensambla (cada instrucción pasa a su forma ejecutable).
+    fn parse_assembly_block(&mut self) -> Result<Stmt, String> {
+        self.advance(); // assembly
+        self.expect(&TokenKind::LBrace, "se esperaba '{' después de 'assembly'")?;
+
+        let mut instrs: Vec<AssemblyInstr> = Vec::new();
+        loop {
+            self.skip_semicolons();
+            if self.consume_if(&TokenKind::RBrace) {
+                break;
+            }
+            if self.at_eof() {
+                return Err(self.error("se esperaba '}' para cerrar assembly"));
+            }
+            let mnemonic = self.expect_identifier(
+                "se esperaba una instrucción de ensamblador (mov, add, sub, print)",
+            )?;
+            match mnemonic.as_str() {
+                "mov" | "add" | "sub" => {
+                    let reg = self.expect_assembly_register()?;
+                    self.expect(
+                        &TokenKind::Comma,
+                        "se esperaba ',' entre el registro y el operando",
+                    )?;
+                    let operand = self.parse_assembly_operand()?;
+                    instrs.push(match mnemonic.as_str() {
+                        "mov" => AssemblyInstr::Mov(reg, operand),
+                        "add" => AssemblyInstr::Add(reg, operand),
+                        _ => AssemblyInstr::Sub(reg, operand),
+                    });
+                }
+                "print" => {
+                    let reg = self.expect_assembly_register()?;
+                    instrs.push(AssemblyInstr::Print(reg));
+                }
+                other => {
+                    return Err(self.error(&format!(
+                        "instrucción de ensamblador desconocida '{}' (mov, add, sub, print)",
+                        other
+                    )));
+                }
+            }
+        }
+
+        Ok(Stmt::AssemblyBlock { instrs })
+    }
+
+    fn expect_assembly_register(&mut self) -> Result<String, String> {
+        let name = self.expect_identifier("se esperaba un registro (rax, rbx, rcx, rdx)")?;
+        if matches!(name.as_str(), "rax" | "rbx" | "rcx" | "rdx") {
+            Ok(name)
+        } else {
+            Err(self.error(&format!(
+                "registro desconocido '{}' (rax, rbx, rcx, rdx)",
+                name
+            )))
+        }
+    }
+
+    fn parse_assembly_operand(&mut self) -> Result<AssemblyOperand, String> {
+        let negative = self.consume_if(&TokenKind::Minus);
+        match self.peek_kind().clone() {
+            TokenKind::Number(n) => {
+                self.advance();
+                Ok(AssemblyOperand::Imm(if negative { -n } else { n }))
+            }
+            TokenKind::Decimal(_) => {
+                Err(self.error("el inmediato de assembly debe ser un entero (sin decimales)"))
+            }
+            TokenKind::Identifier(_) => {
+                if negative {
+                    return Err(self.error("un registro no puede llevar signo '-'"));
+                }
+                Ok(AssemblyOperand::Reg(self.expect_assembly_register()?))
+            }
+            _ => {
+                Err(self
+                    .error("se esperaba un inmediato entero o un registro (rax, rbx, rcx, rdx)"))
+            }
+        }
     }
 
     fn parse_return(&mut self) -> Result<Stmt, String> {

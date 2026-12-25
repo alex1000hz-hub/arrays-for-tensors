@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{self, BufRead, Write};
 use std::rc::Rc;
 
-use crate::ast::{BinOp, Expr, IndexArg, ModelItem, Stmt, UnOp};
+use crate::ast::{AssemblyInstr, AssemblyOperand, BinOp, Expr, IndexArg, ModelItem, Stmt, UnOp};
 use crate::tensor::{
     check_shape_limit, format_shape, DType, Device, ElemOp, ReduceKind, Selection, Tensor,
     UnaryKind,
@@ -186,6 +186,58 @@ struct Contract {
 type TreeParams<'a> = &'a [(String, Option<String>)];
 type TreeBody<'a> = &'a [Stmt];
 
+/// Modo fijo de una función declarada por el usuario: cada función
+/// queda fijada como compilada o interpretada en su primer uso, y
+/// mezclar modos es error (ver `check_fn_kind`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FnKind {
+    Compiled,
+    Interpreted,
+}
+
+impl FnKind {
+    fn label(self) -> &'static str {
+        match self {
+            FnKind::Compiled => "compilada",
+            FnKind::Interpreted => "interpretada",
+        }
+    }
+}
+
+/// Etapa de ensamblado: traduce las instrucciones a su forma
+/// ejecutable y las corre en una mini-VM de registros. Esto NO es
+/// compilar: es ensamblar (instrucción legible → instrucción de la VM).
+fn run_assembly(instrs: &[AssemblyInstr]) {
+    let mut regs: HashMap<&str, i64> =
+        HashMap::from([("rax", 0), ("rbx", 0), ("rcx", 0), ("rdx", 0)]);
+    fn value_of(regs: &HashMap<&str, i64>, operand: &AssemblyOperand) -> i64 {
+        match operand {
+            AssemblyOperand::Imm(n) => *n,
+            // El parser ya validó que el registro existe.
+            AssemblyOperand::Reg(r) => regs[r.as_str()],
+        }
+    }
+    for instr in instrs {
+        match instr {
+            AssemblyInstr::Mov(reg, operand) => {
+                let v = value_of(&regs, operand);
+                regs.insert(reg.as_str(), v);
+            }
+            AssemblyInstr::Add(reg, operand) => {
+                let v = value_of(&regs, operand);
+                let cur = regs[reg.as_str()];
+                regs.insert(reg.as_str(), cur.wrapping_add(v));
+            }
+            AssemblyInstr::Sub(reg, operand) => {
+                let v = value_of(&regs, operand);
+                let cur = regs[reg.as_str()];
+                regs.insert(reg.as_str(), cur.wrapping_sub(v));
+            }
+            AssemblyInstr::Print(reg) => println!("{}", regs[reg.as_str()]),
+        }
+    }
+}
+
 struct Interpreter<'a> {
     scopes: Vec<HashMap<String, Value>>,
     // `let f(...)`: nombres del AST. `tree f(...)`: tuplas del AST
@@ -200,6 +252,10 @@ struct Interpreter<'a> {
     loaders: Vec<LoaderState>,
     call_depth: usize,
     steps: usize,
+    /// Modo fijo (compilada/interpretada) ya fijado por función.
+    fn_kinds: HashMap<String, FnKind>,
+    /// > 0 mientras se ejecuta adentro de un `compiled`.
+    compiled_depth: usize,
 }
 
 impl<'a> Interpreter<'a> {
@@ -216,6 +272,198 @@ impl<'a> Interpreter<'a> {
             loaders: Vec::new(),
             call_depth: 0,
             steps: 0,
+            fn_kinds: HashMap::new(),
+            compiled_depth: 0,
+        }
+    }
+
+    /// Fija (primera vez) o verifica el modo de una función del
+    /// usuario: compilada adentro de `compiled`, interpretada fuera.
+    /// Mezclar es error, con el mensaje acordado.
+    fn check_fn_kind(&mut self, name: &str) -> Result<(), String> {
+        let want = if self.compiled_depth > 0 {
+            FnKind::Compiled
+        } else {
+            FnKind::Interpreted
+        };
+        match self.fn_kinds.get(name) {
+            Some(existing) if *existing != want => Err(format!(
+                "'{}' no se definió como una salida interpretada o compilada fija: ya está fija como {} y se invocó en modo {}",
+                name,
+                existing.label(),
+                want.label()
+            )),
+            Some(_) => Ok(()),
+            None => {
+                self.fn_kinds.insert(name.to_string(), want);
+                Ok(())
+            }
+        }
+    }
+
+    /// Etapa de compilación de un `compiled`: chequeos estáticos
+    /// ANTES de ejecutar nada (hoy: división/módulo por cero literal).
+    /// Recorre el bloque entero, incluidos cuerpos de funciones
+    /// declaradas adentro.
+    fn compile_check_stmt(&self, stmt: &Stmt) -> Result<(), String> {
+        match stmt {
+            Stmt::Let { value, .. }
+            | Stmt::Assign(_, value)
+            | Stmt::Return(value)
+            | Stmt::Expr(value) => self.compile_check_expr(value),
+            Stmt::When { arms, else_body } => {
+                for (cond, body) in arms {
+                    self.compile_check_expr(cond)?;
+                    for stmt in body {
+                        self.compile_check_stmt(stmt)?;
+                    }
+                }
+                if let Some(else_body) = else_body {
+                    for stmt in else_body {
+                        self.compile_check_stmt(stmt)?;
+                    }
+                }
+                Ok(())
+            }
+            Stmt::While { cond, body } => {
+                self.compile_check_expr(cond)?;
+                for stmt in body {
+                    self.compile_check_stmt(stmt)?;
+                }
+                Ok(())
+            }
+            Stmt::For {
+                start,
+                end,
+                step,
+                body,
+                ..
+            } => {
+                self.compile_check_expr(start)?;
+                self.compile_check_expr(end)?;
+                if let Some(step) = step {
+                    self.compile_check_expr(step)?;
+                }
+                for stmt in body {
+                    self.compile_check_stmt(stmt)?;
+                }
+                Ok(())
+            }
+            Stmt::ForEach { iterable, body, .. } => {
+                self.compile_check_expr(iterable)?;
+                for stmt in body {
+                    self.compile_check_stmt(stmt)?;
+                }
+                Ok(())
+            }
+            Stmt::ModelDecl { items, .. } => {
+                for item in items {
+                    if let ModelItem::Field(_, expr) = item {
+                        self.compile_check_expr(expr)?;
+                    }
+                }
+                Ok(())
+            }
+            Stmt::DgenDecl { fields } => {
+                for (_, expr) in fields {
+                    self.compile_check_expr(expr)?;
+                }
+                Ok(())
+            }
+            Stmt::FnDecl { body, .. } => {
+                for stmt in body {
+                    self.compile_check_stmt(stmt)?;
+                }
+                Ok(())
+            }
+            Stmt::TreeDecl {
+                needs, gives, body, ..
+            } => {
+                for expr in needs {
+                    self.compile_check_expr(expr)?;
+                }
+                if let Some(gives) = gives {
+                    self.compile_check_expr(gives)?;
+                }
+                for stmt in body {
+                    self.compile_check_stmt(stmt)?;
+                }
+                Ok(())
+            }
+            Stmt::CompiledBlock { body } => {
+                for stmt in body {
+                    self.compile_check_stmt(stmt)?;
+                }
+                Ok(())
+            }
+            Stmt::CompiledCall { expr } => self.compile_check_expr(expr),
+            Stmt::Collect { .. }
+            | Stmt::CollectFrom { .. }
+            | Stmt::AssemblyBlock { .. }
+            | Stmt::Break
+            | Stmt::Continue => Ok(()),
+        }
+    }
+
+    fn compile_check_expr(&self, expr: &Expr) -> Result<(), String> {
+        match expr {
+            Expr::Binary(left, op, right) => {
+                let rhs_zero = matches!(&**right, Expr::Number(0))
+                    || matches!(&**right, Expr::Decimal(d) if *d == 0.0);
+                if rhs_zero {
+                    match op {
+                        BinOp::Div => {
+                            return Err(
+                                "división por cero en tiempo de compilación (compiled)".to_string()
+                            );
+                        }
+                        BinOp::Mod => {
+                            return Err(
+                                "módulo por cero en tiempo de compilación (compiled)".to_string()
+                            );
+                        }
+                        _ => {}
+                    }
+                }
+                self.compile_check_expr(left)?;
+                self.compile_check_expr(right)
+            }
+            Expr::Unary(_, inner) => self.compile_check_expr(inner),
+            Expr::Call(_, args) => {
+                for arg in args {
+                    self.compile_check_expr(arg)?;
+                }
+                Ok(())
+            }
+            Expr::Member(inner, _) => self.compile_check_expr(inner),
+            Expr::MethodCall(inner, _, args) => {
+                self.compile_check_expr(inner)?;
+                for arg in args {
+                    self.compile_check_expr(arg)?;
+                }
+                Ok(())
+            }
+            Expr::Array(elems) => {
+                for elem in elems {
+                    self.compile_check_expr(elem)?;
+                }
+                Ok(())
+            }
+            Expr::Index(recv, args) => {
+                self.compile_check_expr(recv)?;
+                for arg in args {
+                    match arg {
+                        IndexArg::Single(e) => self.compile_check_expr(e)?,
+                        IndexArg::Slice(a, b, c) => {
+                            for part in [a, b, c].into_iter().flatten() {
+                                self.compile_check_expr(part)?;
+                            }
+                        }
+                    }
+                }
+                Ok(())
+            }
+            _ => Ok(()),
         }
     }
 
@@ -2075,6 +2323,7 @@ impl<'a> Interpreter<'a> {
                 // Redeclarar con `let` borra cualquier contrato previo.
                 self.tree_functions.remove(name);
                 self.contracts.remove(name);
+                self.fn_kinds.remove(name);
                 Ok(Flow::Normal)
             }
             Stmt::TreeDecl {
@@ -2089,6 +2338,7 @@ impl<'a> Interpreter<'a> {
                     .insert(name.clone(), (params.as_slice(), body.as_slice()));
                 // Una `tree` pisa a una `let` anterior con el mismo nombre.
                 self.functions.remove(name);
+                self.fn_kinds.remove(name);
                 self.contracts.insert(
                     name.clone(),
                     Contract {
@@ -2186,6 +2436,32 @@ impl<'a> Interpreter<'a> {
                     }
                 }
                 self.define("dgen".to_string(), Value::Model(evaluated_fields));
+                Ok(Flow::Normal)
+            }
+            Stmt::CompiledBlock { body } => {
+                // Etapa de compilación: chequeos estáticos primero;
+                // recién después se ejecuta (con modo compilado activo
+                // para fijar/verificar las funciones llamadas).
+                for stmt in body {
+                    self.compile_check_stmt(stmt)?;
+                }
+                self.compiled_depth += 1;
+                let result = self.exec_block(body);
+                self.compiled_depth -= 1;
+                result
+            }
+            Stmt::CompiledCall { expr } => {
+                self.compile_check_expr(expr)?;
+                self.compiled_depth += 1;
+                let result = self.eval_expr(expr);
+                self.compiled_depth -= 1;
+                result?;
+                Ok(Flow::Normal)
+            }
+            Stmt::AssemblyBlock { instrs } => {
+                // Ensamblar (no compilar): instrucciones → forma
+                // ejecutable, y a la mini-VM de registros.
+                run_assembly(instrs);
                 Ok(Flow::Normal)
             }
             Stmt::Collect { name, alias } => {
@@ -3563,6 +3839,10 @@ impl<'a> Interpreter<'a> {
                 name
             ));
         };
+
+        // Modo fijo compilada/interpretada (ver `compiled`): se fija
+        // en el primer uso y mezclar modos es error.
+        self.check_fn_kind(name)?;
 
         if param_names.len() != args.len() {
             return Err(format!(

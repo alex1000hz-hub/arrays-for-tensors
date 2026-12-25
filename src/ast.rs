@@ -32,6 +32,15 @@ pub enum Stmt {
     DgenDecl {
         fields: Vec<(String, Expr)>,
     },
+    CompiledBlock {
+        body: Vec<Stmt>,
+    },
+    CompiledCall {
+        expr: Expr,
+    },
+    AssemblyBlock {
+        instrs: Vec<AssemblyInstr>,
+    },
     Collect {
         name: String,
         alias: Option<String>,
@@ -70,6 +79,22 @@ pub enum Stmt {
 pub enum ModelItem {
     Field(String, Expr),
     Merge(String),
+}
+
+/// Instrucción de un bloque `assembly { ... }` (etapa de ensamblado:
+/// no se compila, se ensambla a instrucciones ejecutables).
+#[derive(Debug, Clone, PartialEq)]
+pub enum AssemblyInstr {
+    Mov(String, AssemblyOperand),
+    Add(String, AssemblyOperand),
+    Sub(String, AssemblyOperand),
+    Print(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum AssemblyOperand {
+    Imm(i64),
+    Reg(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]

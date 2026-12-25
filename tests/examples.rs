@@ -41,6 +41,11 @@ use std::time::{Duration, Instant};
 ///   Linux), así que esa salida es dependiente de plataforma. El
 ///   camino save/load int8 lo cubre la suite unitaria
 ///   (`save_load_params` en tests/autograd.rs).
+/// - `hugging_face`: lee la API viva de HuggingFace
+///   (`charge.dataset(...)`); los metadatos devueltos (tamaños,
+///   conteos) cambian con el tiempo y el golden deriva solo —pasó en
+///   diciembre de 2026 sin tocar código—. La librería la cubren sus
+///   tests unitarios.
 const EXAMPLES: &[&str] = &[
     "archivos",
     "aumentar",
@@ -54,7 +59,6 @@ const EXAMPLES: &[&str] = &[
     "geometry",
     "guardia",
     "hiperbolica",
-    "hugging_face",
     "metrics",
     "modelo_mini",
     "of_demo",

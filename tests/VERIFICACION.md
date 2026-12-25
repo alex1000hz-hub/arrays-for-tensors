@@ -3,7 +3,7 @@
 > Estado: **verificada** (CPU; el backend CUDA espera prueba en GPU
 > real, ver la última ronda). Las rondas al final registran resultados
 > reales; la suite completa y `scripts/check.ps1` se ejecutaron por
-> última vez el 2026-12-24: **536 tests pasados, 0 fallidos,
+> última vez el 2026-12-24: **545 tests pasados, 0 fallidos,
 > 3 ignorados** en ambos modos de compilación (con y sin `--features
 > cuda`) y GUI **9/9 PASS** (`RESULTADO: OK`).
 
@@ -2332,7 +2332,7 @@ prueba; no se publicó un estable 1.5.14 propio).
   `resolve_member` de cada librería.
 - **Ejemplo `demo_total.tlang`:** todo junto (secciones de model +
   `dgen` con el formato, entrenamiento con losses/timing, métricas y
-  pesos en formato propio) — entra al golden (23 ejemplos).
+  pesos en formato propio) — entra al golden (23 en ese momento; hoy 22 tras excluir `hugging_face`).
 - **Bench commiteado:** `bench/benchmark.csv|json` (TensorLang vs
   PyTorch vs TensorFlow: facilidad, dificultad, librerías,
   tokenización y líneas de código de la misma regresión).
@@ -2360,6 +2360,20 @@ prueba; no se publicó un estable 1.5.14 propio).
   `--features cuda` y corre matmul/sumas con diferencia 0 en la GPU
   falsa. +4 tests de robustez. Suite: **536 tests pasados, 0 fallidos,
   3 ignorados**.
+- **Post-1.6.0: `compiled`/`assembly` nativos + golden sin HF en vivo:**
+  `compiled {}`/`compiled(f())` pasa por la etapa de compilación
+  (chequeo de división/módulo por cero literal antes de ejecutar nada)
+  y fija cada función como compilada o interpretada en su primer uso:
+  mezclar modos es error («no se definió como una salida interpretada
+  o compilada fija»). `assembly {}` **ensambla** (no compila):
+  instrucciones `mov`/`add`/`sub`/`print` sobre registros
+  rax/rbx/rcx/rdx ejecutadas en una mini-VM. `let f {}` sin paréntesis
+  también declara. Alcance honesto: no hay AOT a binario del SO en esta
+  etapa (es compilación interna en el proceso). De paso, el golden de
+  `hugging_face` derivó solo (lee la API viva; los tamaños devueltos
+  cambian con el tiempo) y salió de la matriz —la librería la cubren
+  sus unitarios—. +9 tests en `tests/compiled.rs`. Suite:
+  **545 tests pasados, 0 fallidos, 3 ignorados**; fmt/clippy limpios.
 
 
 
