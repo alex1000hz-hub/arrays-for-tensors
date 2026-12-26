@@ -63,6 +63,27 @@ write(i"pi~[3.14159:.2f]")           // pi~3.14 (formato :.Nf)
 decimales y exige un número. Un stringt común (sin `i`) no interpola
 nada, y la variable `i` sigue siendo variable fuera de este uso.
 
+## Diccionarios y listas
+
+Un **diccionario** es un Model como expresión: `{ clave := valor, ... }`
+(anidable; clave repetida gana la última; coma final opcional). Sirve
+inline donde antes había que declarar un bloque `model {}`/`dgen {}`:
+
+```tlang
+let cfg = {lr := 0.1, steps := 100}
+write(cfg.lr)    // 0.1
+let t = constructors.training({lr := 0.5})   // overrides directos
+```
+
+Para **listas** garantizadas (sin que un literal numérico se vuelva
+tensor), el builtin `lista(...)` (alias `list`): `lista()` vacía y
+`lista(1, "a", [3])` heterogénea. El resto de métodos de lista
+(`agregar`, `ordenar`, ...) sigue igual.
+
+Y `tensorlang check <archivo.tlang>` chequea sin ejecutar: sintaxis,
+división/módulo por cero literal (etapa de compilación) y llamadas a
+funciones no definidas.
+
 ## `computer`
 
 Información del equipo donde corre AFT:

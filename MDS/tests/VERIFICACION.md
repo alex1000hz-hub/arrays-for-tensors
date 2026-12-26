@@ -3,7 +3,7 @@
 > Estado: **verificada** (CPU; el backend CUDA espera prueba en GPU
 > real, ver la última ronda). Las rondas al final registran resultados
 > reales; la suite completa y `scripts/check.ps1` se ejecutaron por
-> última vez el 2026-12-24: **554 tests pasados, 0 fallidos,
+> última vez el 2026-12-24: **567 tests pasados, 0 fallidos,
 > 3 ignorados** en ambos modos de compilación (con y sin `--features
 > cuda`) y GUI **9/9 PASS** (`RESULTADO: OK`).
 
@@ -2382,6 +2382,16 @@ prueba; no se publicó un estable 1.5.14 propio).
   strings comunes no cambian. Verificado por VMC (`numero 6`,
   `pi~3.14 total 7`). +9 tests en `tests/interpolacion.rs`. Suite:
   **554 tests pasados, 0 fallidos, 3 ignorados**.
+- **Las tres rápidas del backlog (§10 de `plan.md`):** diccionarios
+  literales `{ clave := valor }` como expresión (Model inline,
+  anidable, clave repetida = gana la última), builtin `lista()`/`list()`
+  (vacía real y heterogénea garantizada, sin pasar por la lógica de
+  literal-tensor) y comando **`tensorlang check <archivo>`** (chequeo
+  estático sin ejecutar: parseo + etapa de compilación + funciones no
+  definidas contra let/tree/collect/of/builtins, vía
+  `interpreter::check_program`). +8 tests en `tests/lista_dict.rs` y
+  +5 en `tests/check_cmd.rs`. Suite: **567 tests pasados, 0 fallidos,
+  3 ignorados**; fmt/clippy limpios.
 
 
 

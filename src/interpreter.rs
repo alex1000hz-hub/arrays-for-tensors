@@ -206,6 +206,293 @@ impl FnKind {
     }
 }
 
+/// Nombres que el despacho de llamadas ya resuelve sin ser
+/// funciones del usuario (builtins). Cosechado de los brazos
+/// `name == "..."` y de `tensor_builtin` en `eval_call`: si se
+/// agrega un builtin nuevo, sumarlo acá o `check` lo va a marcar.
+const BUILTIN_NAMES: &[&str] = &[
+    "accuracy",
+    "adam",
+    "adamw",
+    "arange",
+    "assert",
+    "binary_cross_entropy",
+    "cargar_int8",
+    "clip_grad",
+    "cross_entropy",
+    "eye",
+    "gather",
+    "grad_norm",
+    "guardar_int8",
+    "input",
+    "linear_var",
+    "lista",
+    "list",
+    "load_params",
+    "mse",
+    "num_params",
+    "ones",
+    "open",
+    "rand",
+    "randn",
+    "rmsprop",
+    "save_params",
+    "seed",
+    "semilla",
+    "sgd",
+    "sgd_step",
+    "sum",
+    "tensor",
+    "var",
+    "write",
+    "zero_grad",
+    "zeros",
+];
+
+/// Chequeo estático de un programa (`tensorlang check`): la misma
+/// etapa de compilación de `compiled` (división/módulo por cero
+/// literal) más llamadas a funciones no definidas. No ejecuta nada
+/// del programa. Los nombres definidos se juntan de forma permisiva
+/// (declaraciones en cualquier bloque + bindings de collect/of) para
+/// no dar falsos positivos; los builtins salen de `BUILTIN_NAMES`.
+pub fn check_program(stmts: &[Stmt]) -> Result<(), String> {
+    let interp = Interpreter::new();
+    for stmt in stmts {
+        interp.compile_check_stmt(stmt)?;
+    }
+    let mut defined: HashSet<String> = HashSet::new();
+    collect_defined(stmts, &mut defined)?;
+    for stmt in stmts {
+        check_calls_stmt(stmt, &defined)?;
+    }
+    Ok(())
+}
+
+fn collect_defined(stmts: &[Stmt], defined: &mut HashSet<String>) -> Result<(), String> {
+    for stmt in stmts {
+        match stmt {
+            Stmt::FnDecl { name, params, body } => {
+                defined.insert(name.clone());
+                for param in params {
+                    defined.insert(param.clone());
+                }
+                collect_defined(body, defined)?;
+            }
+            Stmt::TreeDecl {
+                name, params, body, ..
+            } => {
+                defined.insert(name.clone());
+                for (param, _) in params {
+                    defined.insert(param.clone());
+                }
+                collect_defined(body, defined)?;
+            }
+            Stmt::Let { name, .. } | Stmt::Assign(name, _) => {
+                defined.insert(name.clone());
+            }
+            Stmt::For { var, body, .. } | Stmt::ForEach { var, body, .. } => {
+                defined.insert(var.clone());
+                collect_defined(body, defined)?;
+            }
+            Stmt::When { arms, else_body } => {
+                for (_, body) in arms {
+                    collect_defined(body, defined)?;
+                }
+                if let Some(else_body) = else_body {
+                    collect_defined(else_body, defined)?;
+                }
+            }
+            Stmt::ModelDecl { .. } => {
+                defined.insert("model".to_string());
+            }
+            Stmt::DgenDecl { .. } => {
+                defined.insert("dgen".to_string());
+            }
+            Stmt::Collect { name, alias } => {
+                for (binding, _) in crate::libraries::import(name)? {
+                    defined.insert(binding);
+                }
+                if let Some(alias) = alias {
+                    defined.insert(alias.clone());
+                }
+            }
+            Stmt::CollectFrom {
+                library,
+                wildcard,
+                members,
+            } => {
+                let _ = crate::libraries::import(library)?;
+                if *wildcard {
+                    for member in crate::libraries::member_names(library)? {
+                        defined.insert(member);
+                    }
+                } else {
+                    for (member, alias) in members {
+                        defined.insert(alias.clone().unwrap_or_else(|| member.clone()));
+                    }
+                }
+            }
+            Stmt::CompiledBlock { body } => collect_defined(body, defined)?,
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn check_calls_stmt(stmt: &Stmt, defined: &HashSet<String>) -> Result<(), String> {
+    match stmt {
+        Stmt::Let { value, .. }
+        | Stmt::Assign(_, value)
+        | Stmt::Return(value)
+        | Stmt::Expr(value) => check_calls_expr(value, defined),
+        Stmt::When { arms, else_body } => {
+            for (cond, body) in arms {
+                check_calls_expr(cond, defined)?;
+                for stmt in body {
+                    check_calls_stmt(stmt, defined)?;
+                }
+            }
+            if let Some(else_body) = else_body {
+                for stmt in else_body {
+                    check_calls_stmt(stmt, defined)?;
+                }
+            }
+            Ok(())
+        }
+        Stmt::For {
+            start,
+            end,
+            step,
+            body,
+            ..
+        } => {
+            check_calls_expr(start, defined)?;
+            check_calls_expr(end, defined)?;
+            if let Some(step) = step {
+                check_calls_expr(step, defined)?;
+            }
+            for stmt in body {
+                check_calls_stmt(stmt, defined)?;
+            }
+            Ok(())
+        }
+        Stmt::ForEach { iterable, body, .. } => {
+            check_calls_expr(iterable, defined)?;
+            for stmt in body {
+                check_calls_stmt(stmt, defined)?;
+            }
+            Ok(())
+        }
+        Stmt::ModelDecl { items, .. } => {
+            for item in items {
+                if let ModelItem::Field(_, expr) = item {
+                    check_calls_expr(expr, defined)?;
+                }
+            }
+            Ok(())
+        }
+        Stmt::DgenDecl { fields } => {
+            for (_, expr) in fields {
+                check_calls_expr(expr, defined)?;
+            }
+            Ok(())
+        }
+        Stmt::FnDecl { body, .. } => {
+            for stmt in body {
+                check_calls_stmt(stmt, defined)?;
+            }
+            Ok(())
+        }
+        Stmt::TreeDecl {
+            needs, gives, body, ..
+        } => {
+            for expr in needs {
+                check_calls_expr(expr, defined)?;
+            }
+            if let Some(gives) = gives {
+                check_calls_expr(gives, defined)?;
+            }
+            for stmt in body {
+                check_calls_stmt(stmt, defined)?;
+            }
+            Ok(())
+        }
+        Stmt::CompiledBlock { body } => {
+            for stmt in body {
+                check_calls_stmt(stmt, defined)?;
+            }
+            Ok(())
+        }
+        Stmt::CompiledCall { expr } => check_calls_expr(expr, defined),
+        _ => Ok(()),
+    }
+}
+
+fn check_calls_expr(expr: &Expr, defined: &HashSet<String>) -> Result<(), String> {
+    match expr {
+        Expr::Call(name, args) => {
+            if !defined.contains(name) && !BUILTIN_NAMES.contains(&name.as_str()) {
+                return Err(format!(
+                    "función no definida: '{}' (check estático: no está declarada con let/tree, importada con collect/of, ni es builtin)",
+                    name
+                ));
+            }
+            for arg in args {
+                check_calls_expr(arg, defined)?;
+            }
+            Ok(())
+        }
+        Expr::Binary(left, _, right) => {
+            check_calls_expr(left, defined)?;
+            check_calls_expr(right, defined)
+        }
+        Expr::Unary(_, inner) => check_calls_expr(inner, defined),
+        Expr::Member(inner, _) => check_calls_expr(inner, defined),
+        Expr::MethodCall(inner, _, args) => {
+            check_calls_expr(inner, defined)?;
+            for arg in args {
+                check_calls_expr(arg, defined)?;
+            }
+            Ok(())
+        }
+        Expr::Array(elems) => {
+            for elem in elems {
+                check_calls_expr(elem, defined)?;
+            }
+            Ok(())
+        }
+        Expr::Index(recv, args) => {
+            check_calls_expr(recv, defined)?;
+            for arg in args {
+                match arg {
+                    IndexArg::Single(e) => check_calls_expr(e, defined)?,
+                    IndexArg::Slice(a, b, c) => {
+                        for part in [a, b, c].into_iter().flatten() {
+                            check_calls_expr(part, defined)?;
+                        }
+                    }
+                }
+            }
+            Ok(())
+        }
+        Expr::InterpStr(parts) => {
+            for part in parts {
+                if let InterpPart::Value(inner, _) = part {
+                    check_calls_expr(inner, defined)?;
+                }
+            }
+            Ok(())
+        }
+        Expr::ModelLit(fields) => {
+            for (_, field_expr) in fields {
+                check_calls_expr(field_expr, defined)?;
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Etapa de ensamblado: traduce las instrucciones a su forma
 /// ejecutable y las corre en una mini-VM de registros. Esto NO es
 /// compilar: es ensamblar (instrucción legible → instrucción de la VM).
@@ -436,6 +723,12 @@ impl<'a> Interpreter<'a> {
                     if let InterpPart::Value(expr, _) = part {
                         self.compile_check_expr(expr)?;
                     }
+                }
+                Ok(())
+            }
+            Expr::ModelLit(fields) => {
+                for (_, expr) in fields {
+                    self.compile_check_expr(expr)?;
                 }
                 Ok(())
             }
@@ -2796,6 +3089,20 @@ impl<'a> Interpreter<'a> {
                 }
                 Ok(Value::Str(out))
             }
+            Expr::ModelLit(fields) => {
+                // Diccionario literal: clave repetida = gana la última
+                // (misma regla que los bloques model/dgen).
+                let mut evaluated: Vec<(String, Value)> = Vec::new();
+                for (name, expr) in fields {
+                    let v = self.eval_expr(expr)?;
+                    if let Some(existing) = evaluated.iter_mut().find(|(k, _)| k == name) {
+                        existing.1 = v;
+                    } else {
+                        evaluated.push((name.clone(), v));
+                    }
+                }
+                Ok(Value::Model(evaluated))
+            }
             Expr::Bool(b) => Ok(Value::Bool(*b)),
             Expr::Var(name) => match self.lookup(name) {
                 Some(value) => Ok(value),
@@ -3238,6 +3545,16 @@ impl<'a> Interpreter<'a> {
                     other.type_name()
                 )),
             };
+        }
+
+        if name == "lista" || name == "list" {
+            // Lista honesta: `lista()` vacía, `lista(a, b, ...)`
+            // heterogénea (sin pasar por la lógica de literal tensor).
+            let mut items = Vec::with_capacity(args.len());
+            for arg in args {
+                items.push(self.eval_expr(arg)?);
+            }
+            return Ok(Value::List(items));
         }
 
         if name == "mse" {

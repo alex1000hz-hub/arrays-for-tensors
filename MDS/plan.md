@@ -359,17 +359,22 @@ commit de referencia.
 
 ### Rápidas, alto impacto
 
-- [ ] **Diccionarios literales** `{ clave := valor }` como expresión:
+- [x] **Diccionarios literales** `{ clave := valor }` como expresión:
   hoy el único «dict» es el bloque `model {}`/`dgen {}` (sentencias).
   Un literal inline (`let cfg = { lr := 0.1, steps := 100 }`) cierra el
-  hueco y habilita configs locales sin bloques globales.
-- [ ] **`lista(...)` builtin**: `lista()` = lista vacía real (hoy `[]`
+  hueco y habilita configs locales sin bloques globales. **Hecho:**
+  `Expr::ModelLit` → `Value::Model` inline (anidable, clave repetida =
+  gana la última, coma final opcional).
+- [x] **`lista(...)` builtin**: `lista()` = lista vacía real (hoy `[]`
   es tensor vacío y el idioma es `["x"].skip(1)`) y
   `lista(1, "a", [3])` = lista heterogénea garantizada (los literales
-  numéricos homogéneos suelen volverse tensor).
-- [ ] **`tensorlang check <archivo>`**: chequeo estático sin ejecutar
+  numéricos homogéneos suelen volverse tensor). **Hecho** (+ alias
+  `list(...)`).
+- [x] **`tensorlang check <archivo>`**: chequeo estático sin ejecutar
   (parseo + división/módulo por cero literal + funciones no definidas),
-  reusando la etapa de `compiled`; útil en CI/pre-push.
+  reusando la etapa de `compiled`; útil en CI/pre-push. **Hecho:**
+  `interpreter::check_program` (compilación + nombres definidos por
+  let/tree/collect/of/builtins), sin ejecutar el programa.
 
 ### Medianas, muy de lenguaje
 

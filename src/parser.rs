@@ -1127,6 +1127,32 @@ impl Parser {
                 )?;
                 Ok(Expr::Array(elements))
             }
+            TokenKind::LBrace => {
+                // Diccionario literal: `{ clave := valor, ... }` →
+                // un Model inline (el equivalente en expresión de los
+                // bloques model{}/dgen{}). Coma final opcional.
+                self.advance();
+                let mut fields: Vec<(String, Expr)> = Vec::new();
+                loop {
+                    self.skip_semicolons();
+                    if self.consume_if(&TokenKind::RBrace) {
+                        break;
+                    }
+                    if self.at_eof() {
+                        return Err(self.error("se esperaba '}' para cerrar el diccionario"));
+                    }
+                    let field_name = self
+                        .expect_member_name("se esperaba el nombre de un campo del diccionario")?;
+                    self.expect(
+                        &TokenKind::ColonAssign,
+                        "se esperaba ':=' después del nombre del campo",
+                    )?;
+                    let value = self.parse_expr()?;
+                    fields.push((field_name, value));
+                    self.consume_if(&TokenKind::Comma);
+                }
+                Ok(Expr::ModelLit(fields))
+            }
             TokenKind::LParen => {
                 self.advance();
                 let expr = self.parse_expr()?;

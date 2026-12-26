@@ -12,6 +12,13 @@
   (ej. `i"numero [a]"`), con escape `[[` para el corchete literal y
   formato `:.Nf` para decimales. La variable `i` no se confunde con
   el prefijo y los strings comunes no interpolan.
+- **Diccionarios literales:** `{ clave := valor, ... }` como expresión
+  crea un `model` inline (anidable; clave repetida gana la última),
+  utilizable directo como overrides de `constructors.*`.
+- **`lista(...)` builtin** (alias `list`): `lista()` vacía real y
+  `lista(a, b, ...)` heterogénea garantizada.
+- **`tensorlang check <archivo>`:** chequeo estático sin ejecutar
+  (sintaxis + división por cero literal + funciones no definidas).
 
 ## 1.6.0 — 2026-12-24
 

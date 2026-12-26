@@ -111,6 +111,7 @@ pub enum Expr {
     Decimal(f64),
     Str(String),
     InterpStr(Vec<InterpPart>),
+    ModelLit(Vec<(String, Expr)>),
     Bool(bool),
     Var(String),
     Binary(Box<Expr>, BinOp, Box<Expr>),
