@@ -38,6 +38,121 @@
       </p>
     </section>
 
+    <section class="recuadro" id="ejemplos">
+      <h2>Examples:</h2>
+      <p class="nota">Código real de <a href="https://github.com/alex1000hz-hub/arrays-for-tensors/tree/main/examples" target="_blank" rel="noopener">la carpeta <code>examples/</code> del repo</a>, tal cual corre con <code>tensorlang archivo.tlang</code> (o desde la GUI).</p>
+
+      <h3>Base: variables, funciones y condicionales</h3>
+      <pre class="codigo"><code>// Ejemplo base de TensorLang: determinístico, sin entrada por teclado.
+// Si querés leer un nombre desde la terminal, descomentá la línea siguiente:
+// let nombre = input("Como te llamas? ")
+
+semilla(42)
+let nombre: stringt = "Atom"
+let edad: number = 18
+let altura: decimal = 1.75
+
+let saludar(x) {
+    write("Hola " + x)
+}
+
+saludar(nombre)
+
+when edad == 18 {
+    write("Mayor de edad")
+} these edad == 17 {
+    write("Casi mayor")
+} didnt {
+    write("Menor de edad")
+}
+
+write(edad)
+write(altura)
+
+model {
+    name := "atom"
+}
+
+write(model)
+
+&lt;end&gt;</code></pre>
+      <p class="ejemplo-salida-titulo">Salida:</p>
+      <pre class="salida"><code>Hola Atom
+Mayor de edad
+18
+1.75
+atom</code></pre>
+      <p class="ejemplo-link"><a href="https://github.com/alex1000hz-hub/arrays-for-tensors/blob/main/examples/base.tlang" target="_blank" rel="noopener">examples/base.tlang en GitHub</a></p>
+
+      <h3>Formatos propios de pesos (librería formats)</h3>
+      <p class="ejemplo-desc">Tu formato, tu magic y tu extensión: acá <code>soy_gaY</code> guarda los pesos en f64 exacto o int8 cuantizado, con checksum CRC al cargar.</p>
+      <pre class="codigo"><code>// formats_demo: guardar pesos en un formato propio con la librería
+// `formats`. El formato define el layout binario (magic + versión +
+// entradas por tensor); acá se llama "soy_gaY" y la extensión se
+// deriva del nombre: .soygay.
+semilla(42)
+collect formats
+
+let f = formats.formats("soy_gaY")
+let w = var([[1.5, -2.25], [3.0, 0.125]])
+let b = var([0.5, -0.5])
+
+// f64 exacto: lo que se guarda es lo que se lee.
+f.guardar("red.soygay", [w, b])
+let cargados = f.cargar("red.soygay")
+write(cargados[0])
+write(cargados[1])
+
+// int8 cuantizado: mismo archivo, mitad de bytes por peso (aprox).
+f.guardar_int8("red_int8.soygay", [w, b])
+let aprox = f.cargar("red_int8.soygay")
+write(aprox[0])
+write(f.extension())
+&lt;end&gt;</code></pre>
+      <p class="ejemplo-salida-titulo">Salida:</p>
+      <pre class="salida"><code>[[1.5, -2.25], [3, 0.125]]
+[0.5, -0.5]
+[[1.5118110236220472, -2.2440944881889764], [3, 0.11811023622047244]]
+soygay</code></pre>
+      <p class="ejemplo-link"><a href="https://github.com/alex1000hz-hub/arrays-for-tensors/blob/main/examples/formats_demo.tlang" target="_blank" rel="noopener">examples/formats_demo.tlang en GitHub</a></p>
+
+      <h3>Imports directos: <code>of ... collect</code></h3>
+      <p class="ejemplo-desc">Traés solo el miembro que usás (lazy, sin ejecutar la librería), con alias por miembro y comodín <code>*</code>.</p>
+      <pre class="codigo"><code>// of_demo: importar miembros sueltos con `of &lt;lib&gt; collect &lt;miembro&gt;`
+// (el `from ... import` de Python, en sintaxis TensorLang). Equivale a
+// `collect hugging_face` + acceso `hugging_face.dataset`, pero el
+// nombre queda directo, sin prefijo. Importar sigue siendo lazy: no
+// se ejecuta nada de la librería hasta llamar al miembro.
+semilla(42)
+
+of huggingface collect dataset
+write(dataset)
+
+of formats collect formats, es_reservada
+let f = formats("soy_gaY")
+write(f.extension())
+write(es_reservada("exe"))
+write(es_reservada("zip"))
+
+// Cada miembro puede llevar alias, como el `collect ... alias`:
+// `of time collect sleep alias dorminar` deja `dorminar` listo.
+of formats collect es_reservada alias reservada
+write(reservada("zip"))
+
+of time collect sleep alias dorminar
+dorminar(0)
+write("ok")
+&lt;end&gt;</code></pre>
+      <p class="ejemplo-salida-titulo">Salida:</p>
+      <pre class="salida"><code>hugging_face.dataset
+soygay
+true
+false
+false
+ok</code></pre>
+      <p class="ejemplo-link"><a href="https://github.com/alex1000hz-hub/arrays-for-tensors/blob/main/examples/of_demo.tlang" target="_blank" rel="noopener">examples/of_demo.tlang en GitHub</a></p>
+    </section>
+
     <section class="recuadro" id="documentacion">
       <h2>Documentación:</h2>
       <div class="botones">

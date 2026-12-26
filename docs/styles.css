@@ -184,6 +184,51 @@ main {
   transform: translateY(-1px);
 }
 
+/* Examples: bloques de código */
+#ejemplos h3 {
+  margin-top: 1.6rem;
+  font-size: 1.15rem;
+}
+
+.ejemplo-desc {
+  margin: 0.4rem 0 0.2rem;
+  opacity: 0.9;
+  line-height: 1.5;
+}
+
+pre.codigo,
+pre.salida {
+  background: #12142b;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 12px;
+  padding: 1rem 1.1rem;
+  margin-top: 0.6rem;
+  overflow-x: auto;
+  font-family: "Cascadia Code", Consolas, "Courier New", monospace;
+  font-size: 0.92rem;
+  line-height: 1.45;
+}
+
+pre.codigo {
+  color: #e6e8ff;
+}
+
+pre.salida {
+  background: #0e1420;
+  color: #9ee6b8;
+  margin-top: 0.35rem;
+}
+
+.ejemplo-salida-titulo {
+  margin: 0.9rem 0 0;
+  font-weight: 600;
+}
+
+.ejemplo-link {
+  margin-top: 0.5rem;
+  font-size: 0.92rem;
+}
+
 footer {
   text-align: center;
   padding: 1.4rem 1rem 2rem;
