@@ -84,6 +84,16 @@ Y `tensorlang check <archivo.tlang>` chequea sin ejecutar: sintaxis,
 división/módulo por cero literal (etapa de compilación) y llamadas a
 funciones no definidas.
 
+## Exportar otro archivo: `export`
+
+`export "hermano.tlang"` ejecuta otro `.tlang` en el mismo intérprete
+(estado compartido: funciones y variables del hermano quedan
+disponibles después). La ruta relativa se resuelve contra la carpeta
+del archivo actual (`__here__`) —pensado para hermanos en la misma
+carpeta—; absoluta también vale. Un ciclo de exports se corta con
+error a los 16 niveles. En el REPL: `/export <archivo>` (y la
+sentencia, tipeada en el buffer, también funciona).
+
 ## `computer`
 
 Información del equipo donde corre AFT:

@@ -236,7 +236,7 @@ fn print_banner() {
     println!("  Escribi tu programa linea por linea y terminalo con <end> para ejecutarlo.");
     println!("  Salir: Ctrl+D (en Windows, Ctrl+Z y Enter)");
     println!(
-        "  Comandos shell: /run <archivo>  /list files  /cd <ruta>  /help  /exit  (&& encadena)"
+        "  Comandos shell: /run <archivo>  /export <archivo>  /list files  /cd <ruta>  /help  /exit  (&& encadena)"
     );
     println!();
 }
@@ -263,10 +263,17 @@ fn parse_shell_segment(segment: &str) -> (&str, &str) {
 fn shell_exec(segment: &str) -> Result<ShellOutcome, String> {
     let (cmd, arg) = parse_shell_segment(segment);
     match cmd {
-        "/run" => {
+        "/run" | "/export" => {
             if arg.is_empty() {
                 return Err("uso: /run <archivo>".to_string());
             }
+            // Las comillas que envuelven la ruta se sacan (el ejemplo
+            // típico trae espacios: /export "hola mundo.tlang").
+            let arg = if arg.len() >= 2 && arg.starts_with('"') && arg.ends_with('"') {
+                &arg[1..arg.len() - 1]
+            } else {
+                arg
+            };
             run_file(arg)?;
             Ok(ShellOutcome::Continue)
         }
@@ -324,6 +331,7 @@ fn shell_exec(segment: &str) -> Result<ShellOutcome, String> {
         "/help" => {
             println!("Comandos shell:");
             println!("  /run <archivo>      Ejecuta un archivo .tlang");
+            println!("  /export <archivo>   Igual que /run: abre y ejecuta el archivo (en la carpeta actual o con ruta)");
             println!("  /list files [ruta]  Lista los archivos de la carpeta actual (o de <ruta>)");
             println!("  /cd <ruta>          Cambia la carpeta actual");
             println!("  /help               Esta ayuda");

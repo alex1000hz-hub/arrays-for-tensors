@@ -19,6 +19,10 @@
   `lista(a, b, ...)` heterogénea garantizada.
 - **`tensorlang check <archivo>`:** chequeo estático sin ejecutar
   (sintaxis + división por cero literal + funciones no definidas).
+- **`export "archivo.tlang"`:** ejecuta un `.tlang` hermano (misma
+  carpeta, resuelto contra `__here__`) compartiendo estado con el
+  programa actual; guarda anti-ciclos. En el REPL además:
+  `/export <archivo>`.
 
 ## 1.6.0 — 2026-12-24
 

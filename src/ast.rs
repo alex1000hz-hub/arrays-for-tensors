@@ -41,6 +41,7 @@ pub enum Stmt {
     AssemblyBlock {
         instrs: Vec<AssemblyInstr>,
     },
+    Export(String),
     Collect {
         name: String,
         alias: Option<String>,

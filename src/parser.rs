@@ -264,6 +264,18 @@ impl Parser {
             {
                 self.parse_assembly_block()
             }
+            TokenKind::Identifier(word)
+                if word == "export" && matches!(self.peek_kind_at(1), TokenKind::Str(_)) =>
+            {
+                self.advance(); // export
+                match self.peek_kind().clone() {
+                    TokenKind::Str(path) => {
+                        self.advance();
+                        Ok(Stmt::Export(path))
+                    }
+                    _ => unreachable!("el guard ya verificó el stringt"),
+                }
+            }
             TokenKind::Identifier(_) if matches!(self.peek_kind_at(1), TokenKind::Assign) => {
                 self.parse_assign()
             }

@@ -545,6 +545,8 @@ struct Interpreter<'a> {
     fn_kinds: HashMap<String, FnKind>,
     /// > 0 mientras se ejecuta adentro de un `compiled`.
     compiled_depth: usize,
+    /// Anidamiento actual de `export "..."` (guarda anti-ciclos).
+    export_depth: usize,
 }
 
 impl<'a> Interpreter<'a> {
@@ -563,6 +565,7 @@ impl<'a> Interpreter<'a> {
             steps: 0,
             fn_kinds: HashMap::new(),
             compiled_depth: 0,
+            export_depth: 0,
         }
     }
 
@@ -689,6 +692,7 @@ impl<'a> Interpreter<'a> {
             Stmt::Collect { .. }
             | Stmt::CollectFrom { .. }
             | Stmt::AssemblyBlock { .. }
+            | Stmt::Export(_)
             | Stmt::Break
             | Stmt::Continue => Ok(()),
         }
@@ -2765,6 +2769,100 @@ impl<'a> Interpreter<'a> {
                 // Ensamblar (no compilar): instrucciones → forma
                 // ejecutable, y a la mini-VM de registros.
                 run_assembly(instrs);
+                Ok(Flow::Normal)
+            }
+            Stmt::Export(path) => {
+                // Corre otro .tlang en este mismo intérprete (estado
+                // compartido). Relativo = contra la carpeta del archivo
+                // actual (__here__), o sea: el hermano, si está ahí.
+                const MAX_EXPORT_DEPTH: usize = 16;
+                if self.export_depth >= MAX_EXPORT_DEPTH {
+                    return Err(format!(
+                        "export '{}': demasiados archivos anidados (¿ciclo de exports?)",
+                        path
+                    ));
+                }
+                let here = match self.lookup("__here__") {
+                    Some(Value::Str(s)) => s,
+                    _ => String::new(),
+                };
+                let full = if std::path::Path::new(path).is_absolute() || here.is_empty() {
+                    std::path::PathBuf::from(path)
+                } else {
+                    std::path::Path::new(&here).join(path)
+                };
+                let src = std::fs::read_to_string(&full).map_err(|e| {
+                    format!(
+                        "export: no se pudo leer '{}' (buscado en '{}'): {}",
+                        path,
+                        full.display(),
+                        e
+                    )
+                })?;
+                let src = src.strip_prefix('\u{feff}').unwrap_or(&src);
+                let tokens =
+                    crate::lexer::tokenize(src).map_err(|e| format!("export '{}': {}", path, e))?;
+                let program = crate::parser::Parser::new(tokens)
+                    .parse_program()
+                    .map_err(|e| format!("export '{}': {}", path, e))?;
+                // La tabla de funciones del intérprete guarda referencias
+                // al AST (params/cuerpos); el programa exportado tiene
+                // que vivir lo que viva el intérprete. Se filtra el
+                // slice (acotado por MAX_EXPORT_DEPTH).
+                let program: &[Stmt] = Box::leak(program.into_boxed_slice());
+                // __here__/__out__ pasan al hijo mientras corre y se
+                // restauran al salir (los exports anidados resuelven
+                // contra SU carpeta).
+                let prev_here = self.lookup("__here__");
+                let prev_out = self.lookup("__out__");
+                let child_dir = full
+                    .parent()
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let child_out = std::path::Path::new(&child_dir)
+                    .parent()
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                self.define("__here__".to_string(), Value::Str(child_dir));
+                self.define("__out__".to_string(), Value::Str(child_out));
+                self.export_depth += 1;
+                let mut result: Result<(), String> = Ok(());
+                for stmt in program {
+                    match self.exec_stmt(stmt) {
+                        Ok(Flow::Normal) => {}
+                        Ok(Flow::Return(_)) => break,
+                        Ok(Flow::Break) => {
+                            result = Err("break fuera de un bucle".to_string());
+                            break;
+                        }
+                        Ok(Flow::Continue) => {
+                            result = Err("continue fuera de un bucle".to_string());
+                            break;
+                        }
+                        Err(e) => {
+                            result = Err(format!("export '{}': {}", path, e));
+                            break;
+                        }
+                    }
+                }
+                self.export_depth -= 1;
+                match prev_here {
+                    Some(value) => self.define("__here__".to_string(), value),
+                    None => {
+                        if let Some(scope) = self.scopes.last_mut() {
+                            scope.remove("__here__");
+                        }
+                    }
+                }
+                match prev_out {
+                    Some(value) => self.define("__out__".to_string(), value),
+                    None => {
+                        if let Some(scope) = self.scopes.last_mut() {
+                            scope.remove("__out__");
+                        }
+                    }
+                }
+                result?;
                 Ok(Flow::Normal)
             }
             Stmt::Collect { name, alias } => {

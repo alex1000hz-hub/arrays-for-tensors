@@ -375,6 +375,10 @@ commit de referencia.
   reusando la etapa de `compiled`; útil en CI/pre-push. **Hecho:**
   `interpreter::check_program` (compilación + nombres definidos por
   let/tree/collect/of/builtins), sin ejecutar el programa.
+- [x] **`export "archivo.tlang"`** (pedido del usuario): ejecuta un
+  `.tlang` hermano (misma carpeta, resuelto contra `__here__`)
+  compartiendo estado, con guarda anti-ciclos (16 niveles). También
+  comando shell `/export <archivo>` en el REPL. **Hecho.**
 
 ### Medianas, muy de lenguaje
 
