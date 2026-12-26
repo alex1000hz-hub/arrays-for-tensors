@@ -399,8 +399,13 @@ commit de referencia.
 
 ### Grandes (después)
 
-- [ ] **REPL**: `tensorlang` sin argumentos abre prompt interactivo
-  (el intérprete ya es stateful entre líneas).
+- [x] **REPL**: `tensorlang` sin argumentos abre prompt interactivo
+  (el intérprete ya es stateful entre líneas). **Hecho:** estado
+  persistente entre bloques `<end>` (variables, funciones, collects y
+  exports viven en un solo `Repl`); el protocolo por bloques y los
+  comandos shell (`/run`, `/export`, `/cd`, `/list`) no cambian.
+  `/run` y `/export` del shell siguen corriendo el archivo en
+  intérprete fresco (como siempre).
 - [ ] **Módulos de archivo**: `collect "modulo.tlang"` para proyectos
   multi-archivo (hoy los programas son de un solo `.tlang`).
 - [ ] **`tensorlang fmt`**: formateador con impresor de AST (el más

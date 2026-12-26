@@ -125,6 +125,12 @@ test "doble de 21" {
 }
 ```
 
+En el REPL (`tensorlang` sin argumentos) el estado **persiste entre
+bloques** `<end>`: lo declarado en uno (variables, funciones,
+collects, exports) sigue vivo en el siguiente, y un error en un bloque
+no corta la sesión. Los comandos shell `/run` y `/export` corren el
+archivo con intérprete fresco, como siempre.
+
 ## `computer`
 
 Información del equipo donde corre AFT:

@@ -3,7 +3,7 @@
 > Estado: **verificada** (CPU; el backend CUDA espera prueba en GPU
 > real, ver la última ronda). Las rondas al final registran resultados
 > reales; la suite completa y `scripts/check.ps1` se ejecutaron por
-> última vez el 2026-12-24: **589 tests pasados, 0 fallidos,
+> última vez el 2026-12-24: **592 tests pasados, 0 fallidos,
 > 3 ignorados** en ambos modos de compilación (con y sin `--features
 > cuda`) y GUI **9/9 PASS** (`RESULTADO: OK`).
 
@@ -2416,6 +2416,15 @@ prueba; no se publicó un estable 1.5.14 propio).
   alguno falla. El `check` estático también los recorre. +7 tests en
   `tests/comprehensions.rs`, +5 en `tests/inline_tests.rs`. Suite:
   **589 tests pasados, 0 fallidos, 3 ignorados**; fmt/clippy limpios.
+- **REPL con estado persistente:** el modo interactivo corre todos los
+  bloques `<end>` en **un solo** intérprete (`interpreter::Repl`)
+  —antes cada bloque arrancaba fresco—, así que variables, funciones,
+  collects y `export` persisten entre bloques y un error no corta la
+  sesión. El protocolo por bloques y los comandos shell no cambian
+  (`/run` y `/export` del shell siguen con intérprete fresco por
+  archivo). +3 tests en `tests/repl.rs` (persistencia, error que no
+  corta, export dentro del REPL). Suite: **592 tests pasados,
+  0 fallidos, 3 ignorados**.
 
 
 

@@ -31,6 +31,9 @@
 - **Tests inline:** bloques `test "nombre" { ... }` que no corren en
   la corrida normal; `tensorlang test <archivo>` los ejecuta aislados
   reportando PASS/FAIL por bloque.
+- **REPL con estado persistente:** el modo interactivo conserva
+  variables, funciones, collects y exports entre bloques `<end>` en
+  vez de arrancar de cero en cada uno.
 
 ## 1.6.0 — 2026-12-24
 

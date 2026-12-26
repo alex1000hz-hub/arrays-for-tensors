@@ -13,6 +13,53 @@ use crate::tensor::{
 };
 use crate::value::{next_var_id, Value, VarHandle, VarOp, VarState};
 
+/// Sesión REPL: un solo intérprete vivo entre bloques, para que
+/// `let`, funciones, collects y `export` persistan de un `<end>` al
+/// siguiente (antes cada bloque corría con intérprete fresco).
+/// El programa de cada bloque se filtra (`Box::leak`) porque la
+/// tabla de funciones guarda referencias a sus cuerpos.
+pub struct Repl {
+    inner: Interpreter<'static>,
+}
+
+impl Repl {
+    pub fn new() -> Self {
+        let mut inner = Interpreter::new();
+        let (here, out) = source_dirs(None);
+        inner.define("__here__".to_string(), Value::Str(here));
+        inner.define("__out__".to_string(), Value::Str(out));
+        Repl { inner }
+    }
+
+    pub fn run_block(&mut self, src: &str) -> Result<(), String> {
+        let tokens = crate::lexer::tokenize(src)?;
+        let (program, lines) = crate::parser::Parser::new(tokens).parse_program_with_lines()?;
+        let program: &[Stmt] = Box::leak(program.into_boxed_slice());
+        let mut index = 0usize;
+        while index < program.len() {
+            let stmt = &program[index];
+            let line = lines.get(index).copied().unwrap_or(1);
+            match self.inner.exec_stmt(stmt) {
+                Ok(Flow::Normal) => {
+                    index += 1;
+                }
+                Ok(Flow::Return(_)) => break,
+                Ok(Flow::Break) => {
+                    return Err(format!("Error en línea {}: break fuera de un bucle", line));
+                }
+                Ok(Flow::Continue) => {
+                    return Err(format!(
+                        "Error en línea {}: continue fuera de un bucle",
+                        line
+                    ));
+                }
+                Err(e) => return Err(format!("Error en línea {}: {}", line, e)),
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Como `run`, pero definiendo `__here__` (carpeta del archivo fuente,
 /// con `/` final) y `__out__` (su carpeta padre) en el ámbito global.
 /// Sin archivo (REPL) valen la carpeta actual y su padre.

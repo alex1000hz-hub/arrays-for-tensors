@@ -125,10 +125,6 @@ fn run_test_file(path: &str) -> Result<(usize, usize), String> {
     interpreter::run_tests_with_source_path(&program, &lines, Some(path))
 }
 
-fn run_source(src: &str) -> Result<(), String> {
-    run_source_with_path(src, None)
-}
-
 fn escape_for_tensorlang_string(text: &str) -> String {
     let mut out = String::new();
     for ch in text.chars() {
@@ -380,6 +376,9 @@ fn interactive() {
     print_banner();
     let stdin = io::stdin();
     let mut buffer = String::new();
+    // Estado persistente entre bloques: lo declarado en un <end>
+    // sigue vivo en el siguiente (variables, funciones, collects).
+    let mut repl = interpreter::Repl::new();
 
     loop {
         if buffer.is_empty() {
@@ -408,7 +407,8 @@ fn interactive() {
         if line.trim() == "<end>" {
             let source = std::mem::take(&mut buffer);
             let source = format!("{}\n<end>\n", source.trim_end());
-            if let Err(e) = run_source(&source) {
+            let source = preprocess_python_blocks(&source);
+            if let Err(e) = repl.run_block(&source) {
                 eprintln!("{}", e);
             }
             continue;
