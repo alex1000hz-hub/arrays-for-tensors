@@ -42,8 +42,12 @@ sin Inno):
   (`pythonw.exe`); si no está, el Setup avisa y no instala.
 - **Solo CLI** — solo `tensorlang.exe` (+ `uninstall.exe`): sin GUI,
   sin runtime, sin accesos directos.
+- **Install all** — todo junto: Default + Nuklear + tkinter (con
+  accesos extra `TensorLang Nuklear` y `TensorLang tkinter` en el
+  Escritorio; el principal apunta a la Default). Requiere Python 3
+  igual que tkinter.
 
-La variable `TENSORLANG_SETUP_GUI=default|nuklear|tkinter|cli` saltea
+La variable `TENSORLANG_SETUP_GUI=default|nuklear|tkinter|cli|all` saltea
 el diálogo (instalaciones silenciosas y `scripts/check_install.ps1`,
 que verifica los cuatro modos podando lo no elegido).
 

@@ -2454,6 +2454,11 @@ prueba; no se publicó un estable 1.5.14 propio).
   clic en Ejecutar con salida real) y `gui_tk/tensorlang_tk.py`.
   `check_install.ps1` subió a **15/15** instalando y verificando los
   modos cli/nuklear/tkinter en carpetas temporales.
+- **Install all en el Setup:** quinta opción del diálogo (y
+  `TENSORLANG_SETUP_GUI=all`): no poda nada, instala Default +
+  Nuklear + tkinter + CLI con accesos extra en el Escritorio para
+  Nuklear/tkinter; exige Python igual que tkinter.
+  `check_install.ps1` en **16/16**.
 - **Auditoría pura vía VMC:** barrido de los 22 ejemplos del golden
   por `/select`+`/run -timeout 60` con el binario del PATH actualizado
   (todos exit 0), 6 probes de error deliberado por `/error` —contrato

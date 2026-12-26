@@ -101,6 +101,9 @@ static int parse_gui_choice(const char *s)
         return 2;
     if (strcmp(s, "cli") == 0 || strcmp(s, "solo") == 0)
         return 3;
+    if (strcmp(s, "all") == 0 || strcmp(s, "todo") == 0 ||
+        strcmp(s, "todos") == 0)
+        return 4;
     return 0;
 }
 
@@ -114,6 +117,8 @@ static const char *gui_choice_label(void)
         return "tkinter (Python)";
     case 3:
         return "Solo CLI (sin GUI)";
+    case 4:
+        return "Install all (Default + Nuklear + tkinter + CLI)";
     default:
         return "Default (GTK4)";
     }
@@ -173,6 +178,8 @@ static LRESULT CALLBACK gui_choice_wndproc(HWND hwnd, UINT msg, WPARAM wparam,
                 g_gui_choice = 2;
             else if (IsDlgButtonChecked(hwnd, 1004))
                 g_gui_choice = 3;
+            else if (IsDlgButtonChecked(hwnd, 1005))
+                g_gui_choice = 4;
             else
                 g_gui_choice = 0;
             DestroyWindow(hwnd);
@@ -213,6 +220,7 @@ static int choose_gui_dialog(HINSTANCE inst)
         L"Nuklear (liviana, un solo .exe)",
         L"tkinter (liviana, requiere Python 3)",
         L"Solo CLI (sin interfaz gráfica)",
+        L"Install all (Default + Nuklear + tkinter + CLI)",
     };
 
     g_dialog_cancelled = 0;
@@ -242,7 +250,7 @@ static int choose_gui_dialog(HINSTANCE inst)
                     L"¿Qué interfaz querés instalar? (podés cambiarla reinstalando)",
                     WS_CHILD | WS_VISIBLE | SS_LEFT, 20, 14, 430, 36, hwnd, NULL,
                     inst, NULL);
-    for (i = 0; i < 4; i++)
+    for (i = 0; i < 5; i++)
     {
         DWORD style = WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON;
         if (i == 0)
@@ -315,23 +323,24 @@ static void prune_gtk_runtime(const char *dest)
     delete_tree(sub);
 }
 
-/* Deja instalado solo lo de la interfaz elegida. */
+/* Deja instalado solo lo de la interfaz elegida. En modo "Install
+ * all" (4) no se poda nada: quedan las tres interfaces + el CLI. */
 static void apply_gui_choice(const char *dest)
 {
     char sub[MAX_PATH];
-    if (g_gui_choice != 1)
+    if (g_gui_choice != 1 && g_gui_choice != 4)
     {
         lstrcpyA(sub, dest);
         lstrcatA(sub, "\\tensorlang-nuklear.exe");
         DeleteFileA(sub);
     }
-    if (g_gui_choice != 2)
+    if (g_gui_choice != 2 && g_gui_choice != 4)
     {
         lstrcpyA(sub, dest);
         lstrcatA(sub, "\\gui_tk");
         delete_tree(sub);
     }
-    if (g_gui_choice != 0)
+    if (g_gui_choice != 0 && g_gui_choice != 4)
     {
         lstrcpyA(sub, dest);
         lstrcatA(sub, "\\tensorlang-gui.exe");
@@ -391,9 +400,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
             g_gui_choice = chosen;
         }
     }
-    if (g_gui_choice == 2 && !find_pythonw())
+    if ((g_gui_choice == 2 || g_gui_choice == 4) && !find_pythonw())
     {
-        show_error("La opción tkinter requiere Python 3 en el PATH\n"
+        show_error("Las opciones con tkinter requieren Python 3 en el PATH\n"
                    "(pythonw.exe). Instalalo desde python.org y volvé a\n"
                    "correr el Setup, o elegí otra interfaz.");
         return 1;
@@ -492,6 +501,29 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
             lstrcatA(lnk, "\\Programs\\TensorLang GUI.lnk"); /* legacy */
             DeleteFileA(lnk);
         }
+        if (g_gui_choice == 4)
+        {
+            /* Install all: accesos extra para Nuklear y tkinter en el
+             * Escritorio (el principal apunta a la Default). */
+            char desk[MAX_PATH];
+            char nk_target[MAX_PATH];
+            char tk_args[MAX_PATH];
+            if (SUCCEEDED(SHGetFolderPathA(NULL, CSIDL_DESKTOPDIRECTORY,
+                                           NULL, 0, desk)))
+            {
+                lstrcpyA(nk_target, dest);
+                lstrcatA(nk_target, "\\tensorlang-nuklear.exe");
+                lstrcpyA(lnk, desk);
+                lstrcatA(lnk, "\\TensorLang Nuklear.lnk");
+                create_shortcut(lnk, nk_target, dest, "");
+
+                _snprintf(tk_args, sizeof(tk_args) - 1,
+                          "\"%s\\gui_tk\\tensorlang_tk.py\"", dest);
+                lstrcpyA(lnk, desk);
+                lstrcatA(lnk, "\\TensorLang tkinter.lnk");
+                create_shortcut(lnk, g_python_exe, dest, tk_args);
+            }
+        }
         CoUninitialize();
     }
 
@@ -532,7 +564,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
         lstrcpyA(icon_path, dest);
         if (g_gui_choice == 1)
             lstrcatA(icon_path, "\\tensorlang-nuklear.exe");
-        else if (g_gui_choice == 0)
+        else if (g_gui_choice == 0 || g_gui_choice == 4)
             lstrcatA(icon_path, "\\tensorlang-gui.exe");
         else
             lstrcatA(icon_path, "\\tensorlang.exe");

@@ -327,6 +327,17 @@ try {
     } else {
         Ok 'Modo tkinter' 'salteado: sin Python en esta maquina'
     }
+
+    if ($pyw) {
+        $allDir = Invoke-SetupMode 'all'
+        $modeDirs += $allDir
+        $allOk = (Test-Path (Join-Path $allDir 'tensorlang.exe')) -and
+                 (Test-Path (Join-Path $allDir 'tensorlang-gui.exe')) -and
+                 (Test-Path (Join-Path $allDir 'tensorlang-nuklear.exe')) -and
+                 (Test-Path (Join-Path $allDir 'gui_tk\tensorlang_tk.py')) -and
+                 ((Get-ChildItem -LiteralPath $allDir -Filter '*.dll' -File -ErrorAction SilentlyContinue).Count -ge 61)
+        if ($allOk) { Ok 'Modo Install-all: todo presente con runtime' $allDir } else { Bad 'Modo Install-all: todo presente con runtime' $allDir }
+    }
 } catch {
     Bad 'Modos de interfaz (Setup)' $_.Exception.Message
 } finally {
