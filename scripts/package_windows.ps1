@@ -4,9 +4,10 @@
 # antes de publicar.)
 #
 # Valida antes de comprimir: las 61 DLLs del runtime GTK, lib\ (loaders
-# de pixbuf), share\ (iconos), requirements.txt, CLI y GUI (con la
-# version de Cargo.toml) y los helpers gspawn de GLib. Reabre el ZIP y
-# vuelve a verificar que cada pieza requerida este adentro.
+# de pixbuf), share\ (iconos), requirements.txt, CLI, GUI GTK4, GUI
+# Nuklear y el script tkinter (con la version de Cargo.toml donde
+# aplica) y los helpers gspawn de GLib. Reabre el ZIP y vuelve a
+# verificar que cada pieza requerida este adentro.
 #
 # Uso:
 #   powershell -NoProfile -File scripts\package_windows.ps1 `
@@ -21,6 +22,7 @@ param(
     [string]$Src,
     [string]$Cli,
     [string]$Gui,
+    [string]$NuklearGui,
     [string]$MsyRoot = 'E:\msys64-gtk',
     [string]$Out
 )
@@ -33,6 +35,8 @@ $version = (Select-String -Path (Join-Path $root 'Cargo.toml') -Pattern '^versio
 if (-not $version) { throw "No se pudo leer la version de Cargo.toml" }
 if (-not $Cli) { $Cli = Join-Path $root 'target\release\tensorlang.exe' }
 if (-not $Gui) { $Gui = Join-Path $root 'gui\tensorlang-gui.exe' }
+if (-not $NuklearGui) { $NuklearGui = Join-Path $root 'gui_nuklear\tensorlang-nuklear.exe' }
+$TkScript = Join-Path $root 'gui_tk\tensorlang_tk.py'
 if (-not $Out) { $Out = Join-Path $root "target\TensorLang-$version-windows.zip" }
 
 # Cierre transitivo medido con objdump (61 DLLs) + los helpers de spawn
@@ -81,6 +85,8 @@ Write-Host "Src=$Src  Cli=$Cli  Gui=$Gui"
 # 1) Piezas fuente.
 Require-File $Cli 'el CLI'
 Require-File $Gui 'la GUI'
+Require-File $NuklearGui 'la GUI Nuklear'
+Require-File $TkScript 'la GUI tkinter (gui_tk\tensorlang_tk.py)'
 Require-File (Join-Path $Src 'requirements.txt') 'requirements.txt'
 Require-Dir (Join-Path $Src 'lib') 'lib\ (loaders de pixbuf)'
 Require-Dir (Join-Path $Src 'share') 'share\ (iconos del tema)'
@@ -105,12 +111,16 @@ if ($cliVer -ne "TensorLang $version") {
 if ($guiVer -notlike "TensorLang GUI $version*") {
     $fail += "GUI reporta '$guiVer', se esperaba 'TensorLang GUI $version*'"
 }
+$nkVer = (& $NuklearGui --version 2>&1 | Out-String).Trim()
+if ($nkVer -notlike "TensorLang GUI $version (Nuklear*") {
+    $fail += "GUI Nuklear reporta '$nkVer', se esperaba 'TensorLang GUI $version (Nuklear*'"
+}
 if ($fail.Count -gt 0) {
     Write-Host "FALLO LA VALIDACION:" -ForegroundColor Red
     $fail | ForEach-Object { Write-Host "  - $_" -ForegroundColor Red }
     exit 1
 }
-Write-Host "Versiones OK: $cliVer / $guiVer"
+Write-Host "Versiones OK: $cliVer / $guiVer / $nkVer"
 
 # 3) Staging limpio.
 $stage = Join-Path $root 'target\dist'
@@ -127,6 +137,8 @@ Copy-Item -Recurse -Force (Join-Path $Src 'share') (Join-Path $stage 'share')
 Copy-Item -Force (Join-Path $Src 'requirements.txt') (Join-Path $stage 'requirements.txt')
 Copy-Item -Force $Cli (Join-Path $stage 'tensorlang.exe')
 Copy-Item -Force $Gui (Join-Path $stage 'tensorlang-gui.exe')
+Copy-Item -Force $NuklearGui (Join-Path $stage 'tensorlang-nuklear.exe')
+Copy-Item -Recurse -Force (Join-Path $root 'gui_tk') (Join-Path $stage 'gui_tk')
 foreach ($h in $requiredHelpers) { Copy-Item -Force (Join-Path $binMsy $h) (Join-Path $stage $h) }
 Write-Host "Staging: $nDll DLLs + lib + share + CLI + GUI + helpers"
 
@@ -158,7 +170,7 @@ $missing = @()
 foreach ($d in $requiredDlls) { if (-not $names.ContainsKey($d)) { $missing += $d } }
 foreach ($h in $requiredHelpers) { if (-not $names.ContainsKey($h)) { $missing += $h } }
 foreach ($l in $requiredLoaders) { if (-not $names.ContainsKey("lib/gdk-pixbuf-2.0/2.10.0/loaders/$l")) { $missing += "lib/.../$l" } }
-foreach ($must in @('tensorlang.exe', 'tensorlang-gui.exe', 'requirements.txt')) {
+foreach ($must in @('tensorlang.exe', 'tensorlang-gui.exe', 'tensorlang-nuklear.exe', 'gui_tk/tensorlang_tk.py', 'requirements.txt')) {
     if (-not $names.ContainsKey($must)) { $missing += $must }
 }
 if (-not ($names.Keys | Where-Object { $_ -like 'share/*' })) { $missing += 'share/ (iconos)' }

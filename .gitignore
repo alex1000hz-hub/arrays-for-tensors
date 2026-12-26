@@ -28,3 +28,7 @@ gui/probe_out/
 
 # Artefacto de windres (recursos de la GUI, gui/build.ps1)
 gui/app.res.o
+
+# GUI Nuklear (exe compilado) y cache de la GUI tkinter
+gui_nuklear/*.exe
+gui_tk/__pycache__/

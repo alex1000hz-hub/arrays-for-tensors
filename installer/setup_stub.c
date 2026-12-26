@@ -43,13 +43,14 @@ static void show_error(const char *message)
 }
 
 static int create_shortcut(const char *lnk_path, const char *target,
-                           const char *workdir)
+                           const char *workdir, const char *args)
 {
     IShellLinkW *link = NULL;
     IPersistFile *persist = NULL;
     WCHAR wtarget[1024];
     WCHAR wwork[1024];
     WCHAR wlnk[1024];
+    WCHAR wargs[1024];
     HRESULT hr;
 
     MultiByteToWideChar(CP_ACP, 0, target, -1, wtarget, 1024);
@@ -62,6 +63,11 @@ static int create_shortcut(const char *lnk_path, const char *target,
         return 0;
     link->lpVtbl->SetPath(link, wtarget);
     link->lpVtbl->SetWorkingDirectory(link, wwork);
+    if (args != NULL && args[0] != '\0')
+    {
+        MultiByteToWideChar(CP_ACP, 0, args, -1, wargs, 1024);
+        link->lpVtbl->SetArguments(link, wargs);
+    }
     if (SUCCEEDED(link->lpVtbl->QueryInterface(link, &IID_IPersistFile,
                                                (void **)&persist)) &&
         persist != NULL)
@@ -78,6 +84,263 @@ static int run_quiet(const char *command)
     return system(command);
 }
 
+/* --- Elección de interfaz al instalar ---------------------------------
+ * 0 = Default (GTK4), 1 = Nuklear, 2 = tkinter (Python), 3 = Solo CLI.
+ * Sale del diálogo (o de TENSORLANG_SETUP_GUI) antes de copiar nada;
+ * las opciones no elegidas se podan de la carpeta instalada. */
+static int g_gui_choice = 0;
+static char g_python_exe[MAX_PATH] = "";
+
+static int parse_gui_choice(const char *s)
+{
+    if (s == NULL)
+        return 0;
+    if (strcmp(s, "nuklear") == 0)
+        return 1;
+    if (strcmp(s, "tkinter") == 0 || strcmp(s, "tk") == 0)
+        return 2;
+    if (strcmp(s, "cli") == 0 || strcmp(s, "solo") == 0)
+        return 3;
+    return 0;
+}
+
+static const char *gui_choice_label(void)
+{
+    switch (g_gui_choice)
+    {
+    case 1:
+        return "Nuklear";
+    case 2:
+        return "tkinter (Python)";
+    case 3:
+        return "Solo CLI (sin GUI)";
+    default:
+        return "Default (GTK4)";
+    }
+}
+
+/* Busca pythonw.exe (o python.exe/pyw.exe/pip... no: python) en el PATH
+ * y deja la ruta completa en g_python_exe. 1 = encontrado. */
+static int find_pythonw(void)
+{
+    const char *names[] = {"pythonw.exe", "python.exe", "pyw.exe", "py.exe"};
+    const char *path_env = getenv("PATH");
+    int ni;
+    if (path_env == NULL)
+        return 0;
+    for (ni = 0; ni < 4; ni++)
+    {
+        const char *p = path_env;
+        while (*p != '\0')
+        {
+            const char *semi = strchr(p, ';');
+            size_t len = semi ? (size_t)(semi - p) : strlen(p);
+            if (len > 0 && len < MAX_PATH - 32)
+            {
+                char candidate[MAX_PATH];
+                memcpy(candidate, p, len);
+                candidate[len] = '\0';
+                if (candidate[len - 1] != '\\')
+                    lstrcatA(candidate, "\\");
+                lstrcatA(candidate, names[ni]);
+                if (GetFileAttributesA(candidate) != INVALID_FILE_ATTRIBUTES)
+                {
+                    lstrcpynA(g_python_exe, candidate, MAX_PATH);
+                    return 1;
+                }
+            }
+            if (semi == NULL)
+                break;
+            p = semi + 1;
+        }
+    }
+    return 0;
+}
+
+static INT_PTR CALLBACK gui_choice_proc(HWND hwnd, UINT msg, WPARAM wparam,
+                                        LPARAM lparam)
+{
+    (void)lparam;
+    switch (msg)
+    {
+    case WM_INITDIALOG:
+        CheckDlgButton(hwnd, 1001, BST_CHECKED);
+        return TRUE;
+    case WM_COMMAND:
+        if (LOWORD(wparam) == IDOK)
+        {
+            if (IsDlgButtonChecked(hwnd, 1002))
+                g_gui_choice = 1;
+            else if (IsDlgButtonChecked(hwnd, 1003))
+                g_gui_choice = 2;
+            else if (IsDlgButtonChecked(hwnd, 1004))
+                g_gui_choice = 3;
+            else
+                g_gui_choice = 0;
+            EndDialog(hwnd, IDOK);
+            return TRUE;
+        }
+        if (LOWORD(wparam) == IDCANCEL)
+        {
+            EndDialog(hwnd, IDCANCEL);
+            return TRUE;
+        }
+        break;
+    }
+    return FALSE;
+}
+
+/* Diálogo de elección construido en memoria (sin .rc). Devuelve la
+ * elección (0..3), -1 si el usuario canceló, o 0 (default) si el
+ * diálogo no se pudo crear. */
+static int choose_gui_dialog(HINSTANCE inst)
+{
+    struct ItemSpec
+    {
+        DWORD style;
+        int id;
+        short x, y, cx, cy;
+        const WCHAR *text;
+    };
+    static const struct ItemSpec items[] = {
+        {WS_CHILD | WS_VISIBLE | SS_LEFT, -1, 10, 8, 205, 20,
+         L"¿Qué interfaz querés instalar? (podés cambiarla reinstalando)"},
+        {WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTORADIOBUTTON | WS_GROUP,
+         1001, 16, 34, 200, 11, L"Default (GTK4, completa)"},
+        {WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON, 1002, 16, 48, 200, 11,
+         L"Nuklear (liviana, un solo .exe)"},
+        {WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON, 1003, 16, 62, 200, 11,
+         L"tkinter (liviana, requiere Python 3)"},
+        {WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON, 1004, 16, 76, 200, 11,
+         L"Solo CLI (sin interfaz gráfica)"},
+        {WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, IDOK, 118, 98,
+         52, 14, L"Aceptar"},
+        {WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, IDCANCEL, 174, 98,
+         52, 14, L"Cancelar"},
+    };
+    unsigned char buffer[4096];
+    unsigned char *p = buffer;
+    DLGTEMPLATE *tpl = (DLGTEMPLATE *)p;
+    INT_PTR result;
+    int i;
+
+    tpl->style = DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU;
+    tpl->cdit = 7;
+    tpl->x = 0;
+    tpl->y = 0;
+    tpl->cx = 230;
+    tpl->cy = 122;
+    p += sizeof(DLGTEMPLATE);
+    *(WORD *)p = 0;
+    p += 2; /* menú: ninguno */
+    *(WORD *)p = 0;
+    p += 2; /* clase: default */
+    {
+        const WCHAR *title = L"TensorLang - Instalador";
+        int n = lstrlenW(title);
+        memcpy(p, title, (size_t)(n + 1) * sizeof(WCHAR));
+        p += (size_t)(n + 1) * sizeof(WCHAR);
+    }
+    *(WORD *)p = 9;
+    p += 2; /* tamaño de fuente */
+    {
+        const WCHAR *font = L"Segoe UI";
+        int n = lstrlenW(font);
+        memcpy(p, font, (size_t)(n + 1) * sizeof(WCHAR));
+        p += (size_t)(n + 1) * sizeof(WCHAR);
+    }
+    for (i = 0; i < 7; i++)
+    {
+        DLGITEMTEMPLATE *it;
+        int n;
+        p += (4 - ((UINT_PTR)p & 3)) & 3;
+        it = (DLGITEMTEMPLATE *)p;
+        it->style = items[i].style;
+        it->id = (DWORD)items[i].id;
+        it->x = items[i].x;
+        it->y = items[i].y;
+        it->cx = items[i].cx;
+        it->cy = items[i].cy;
+        p += sizeof(DLGITEMTEMPLATE);
+        n = lstrlenW(items[i].text);
+        memcpy(p, items[i].text, (size_t)(n + 1) * sizeof(WCHAR));
+        p += (size_t)(n + 1) * sizeof(WCHAR);
+        *(WORD *)p = 0; /* extraCount */
+        p += 2;
+    }
+
+    result = DialogBoxIndirectParamA(inst, (LPCDLGTEMPLATEA)buffer, NULL,
+                                     gui_choice_proc, 0);
+    if (result == IDOK)
+        return g_gui_choice;
+    if (result == IDCANCEL)
+        return -1;
+    return 0;
+}
+
+static void delete_tree(const char *path)
+{
+    char cmd[1024];
+    _snprintf(cmd, sizeof(cmd) - 1, "rd /s /q \"%s\"", path);
+    run_quiet(cmd);
+}
+
+static void delete_by_pattern(const char *dir, const char *pattern)
+{
+    char full[MAX_PATH];
+    WIN32_FIND_DATAA fd;
+    HANDLE h;
+    _snprintf(full, sizeof(full) - 1, "%s\\%s", dir, pattern);
+    h = FindFirstFileA(full, &fd);
+    if (h == INVALID_HANDLE_VALUE)
+        return;
+    do
+    {
+        char one[MAX_PATH];
+        _snprintf(one, sizeof(one) - 1, "%s\\%s", dir, fd.cFileName);
+        DeleteFileA(one);
+    } while (FindNextFileA(h, &fd));
+    FindClose(h);
+}
+
+static void prune_gtk_runtime(const char *dest)
+{
+    char sub[MAX_PATH];
+    delete_by_pattern(dest, "*.dll");
+    delete_by_pattern(dest, "gspawn-*.exe");
+    lstrcpyA(sub, dest);
+    lstrcatA(sub, "\\lib");
+    delete_tree(sub);
+    lstrcpyA(sub, dest);
+    lstrcatA(sub, "\\share");
+    delete_tree(sub);
+}
+
+/* Deja instalado solo lo de la interfaz elegida. */
+static void apply_gui_choice(const char *dest)
+{
+    char sub[MAX_PATH];
+    if (g_gui_choice != 1)
+    {
+        lstrcpyA(sub, dest);
+        lstrcatA(sub, "\\tensorlang-nuklear.exe");
+        DeleteFileA(sub);
+    }
+    if (g_gui_choice != 2)
+    {
+        lstrcpyA(sub, dest);
+        lstrcatA(sub, "\\gui_tk");
+        delete_tree(sub);
+    }
+    if (g_gui_choice != 0)
+    {
+        lstrcpyA(sub, dest);
+        lstrcatA(sub, "\\tensorlang-gui.exe");
+        DeleteFileA(sub);
+        prune_gtk_runtime(dest);
+    }
+}
+
 int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
                    LPSTR lpCmdLine, int nCmdShow)
 {
@@ -91,7 +354,6 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     FILE *zip_file = NULL;
     size_t payload_size;
 
-    (void)hInstance;
     (void)hPrevInstance;
     (void)lpCmdLine;
     (void)nCmdShow;
@@ -113,6 +375,30 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
         lstrcatA(dest, "\\TensorLang");
     }
     CreateDirectoryA(dest, NULL);
+
+    /* Elección de interfaz: TENSORLANG_SETUP_GUI manda si está (tests
+     * y modo silencioso); sin eso y fuera del modo test, va el diálogo. */
+    {
+        const char *env_gui = getenv("TENSORLANG_SETUP_GUI");
+        if (env_gui != NULL)
+        {
+            g_gui_choice = parse_gui_choice(env_gui);
+        }
+        else if (!g_test_mode)
+        {
+            int chosen = choose_gui_dialog(hInstance);
+            if (chosen < 0)
+                return 0; /* cancelado por el usuario: no se instaló nada */
+            g_gui_choice = chosen;
+        }
+    }
+    if (g_gui_choice == 2 && !find_pythonw())
+    {
+        show_error("La opción tkinter requiere Python 3 en el PATH\n"
+                   "(pythonw.exe). Instalalo desde python.org y volvé a\n"
+                   "correr el Setup, o elegí otra interfaz.");
+        return 1;
+    }
 
     payload_size = (size_t)(_binary_payload_zip_end - _binary_payload_zip_start);
     if (GetTempPathA(MAX_PATH, temp_dir) == 0)
@@ -162,14 +448,33 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
         return 1;
     }
 
-    if (!g_test_mode)
+    /* Poda según la interfaz elegida (en default se sacan las
+     * alternativas para no inflar la instalación). */
+    apply_gui_choice(dest);
+
+    if (!g_test_mode && g_gui_choice != 3)
     {
         char target[MAX_PATH];
+        char target_args[MAX_PATH] = "";
         char lnk[MAX_PATH];
 
         CoInitialize(NULL);
-        lstrcpyA(target, dest);
-        lstrcatA(target, "\\tensorlang-gui.exe");
+        if (g_gui_choice == 1)
+        {
+            lstrcpyA(target, dest);
+            lstrcatA(target, "\\tensorlang-nuklear.exe");
+        }
+        else if (g_gui_choice == 2)
+        {
+            lstrcpyA(target, g_python_exe);
+            _snprintf(target_args, sizeof(target_args) - 1,
+                      "\"%s\\gui_tk\\tensorlang_tk.py\"", dest);
+        }
+        else
+        {
+            lstrcpyA(target, dest);
+            lstrcatA(target, "\\tensorlang-gui.exe");
+        }
 
         /* Acceso "TensorLang" (el nombre viejo "TensorLang GUI" se
            elimina para que actualizar no deje dos accesos). */
@@ -177,14 +482,14 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
                                        lnk)))
         {
             lstrcatA(lnk, "\\TensorLang.lnk");
-            create_shortcut(lnk, target, dest);
+            create_shortcut(lnk, target, dest, target_args);
             lstrcatA(lnk, "\\TensorLang GUI.lnk"); /* legacy */
             DeleteFileA(lnk);
         }
         if (SUCCEEDED(SHGetFolderPathA(NULL, CSIDL_STARTMENU, NULL, 0, lnk)))
         {
             lstrcatA(lnk, "\\Programs\\TensorLang.lnk");
-            create_shortcut(lnk, target, dest);
+            create_shortcut(lnk, target, dest, target_args);
             lstrcatA(lnk, "\\Programs\\TensorLang GUI.lnk"); /* legacy */
             DeleteFileA(lnk);
         }
@@ -226,7 +531,12 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
         _snprintf(uninstall_string, sizeof(uninstall_string) - 1,
                   "\"%s\\uninstall.exe\"", dest);
         lstrcpyA(icon_path, dest);
-        lstrcatA(icon_path, "\\tensorlang-gui.exe");
+        if (g_gui_choice == 1)
+            lstrcatA(icon_path, "\\tensorlang-nuklear.exe");
+        else if (g_gui_choice == 0)
+            lstrcatA(icon_path, "\\tensorlang-gui.exe");
+        else
+            lstrcatA(icon_path, "\\tensorlang.exe");
 
         if (RegCreateKeyExA(HKEY_CURRENT_USER,
                             "Software\\Microsoft\\Windows\\CurrentVersion\\"
@@ -264,13 +574,18 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     if (!g_test_mode)
     {
         char message[MAX_PATH + 256];
+        const char *shortcuts_msg = (g_gui_choice == 3)
+                                        ? "No se crearon accesos directos (solo CLI)."
+                                        : "Se crearon accesos directos en el Escritorio y el menu "
+                                          "Inicio.";
         _snprintf(message, sizeof(message) - 1,
                   "TensorLang %s fue instalado en:\r\n%s\r\n\r\n"
-                  "Se crearon accesos directos en el Escritorio y el menu "
-                  "Inicio.\r\n\r\n"
+                  "%s\r\n"
+                  "Interfaz elegida: %s.\r\n\r\n"
                   "Para desinstalar: uninstall.exe en esa carpeta o "
                   "\"Aplicaciones instaladas\".",
-                  TENSORLANG_VERSION, dest);
+                  TENSORLANG_VERSION, dest, shortcuts_msg,
+                  gui_choice_label());
         MessageBoxA(NULL, message, "TensorLang - Instalador",
                     MB_OK | MB_ICONINFORMATION);
     }

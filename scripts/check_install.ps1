@@ -13,6 +13,8 @@
 #        - con helpers  -> debe spawneal y dar "TensorLang <version>"
 #        - sin helpers  -> debe FALLAR con "helper" (control negativo)
 #   5. Desinstala (uninstall.exe --yes) y verifica que borre la carpeta.
+#   6. Modos de interfaz (TENSORLANG_SETUP_GUI=cli|tkinter|nuklear):
+#      instala cada modo en temporal y verifica que poda lo no elegido.
 #
 # Uso:
 #   powershell -NoProfile -File scripts\check_install.ps1 `
@@ -265,6 +267,70 @@ if (-not (Test-Path -LiteralPath $unins)) {
     }
     if ($gone) { Ok 'Desinstalador borra la carpeta' $install }
     else { Bad 'Desinstalador borra la carpeta' "sigue existiendo $install" }
+}
+
+# ---------------------------------------------------------------
+# 6) Modos de interfaz (TENSORLANG_SETUP_GUI): el Setup ofrece
+#    Default GTK / Nuklear / tkinter / Solo CLI. El default ya se
+#    verifico arriba; aca cada modo alternativo instala en temporal
+#    y tiene que podar lo no elegido (sin GUI ajena ni runtime GTK).
+# ---------------------------------------------------------------
+function Invoke-SetupMode([string]$Mode) {
+    $dest = Join-Path ([IO.Path]::GetTempPath()) ("tl_check_mode_" + $Mode + "_" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    $env:TENSORLANG_SETUP_DIR = $dest
+    $env:TENSORLANG_SETUP_GUI = $Mode
+    try {
+        $p = Start-Process -FilePath $Setup -PassThru
+        if (-not $p.WaitForExit(180000)) { $p.Kill(); throw "timeout en modo $Mode" }
+        if ($p.ExitCode -ne 0) { throw "Setup modo $Mode salio con $($p.ExitCode)" }
+    } finally {
+        $env:TENSORLANG_SETUP_DIR = $null
+        $env:TENSORLANG_SETUP_GUI = $null
+    }
+    return $dest
+}
+
+$modeDirs = @()
+try {
+    $cliDir = Invoke-SetupMode 'cli'
+    $modeDirs += $cliDir
+    $cliOk = (Test-Path (Join-Path $cliDir 'tensorlang.exe')) -and
+             -not (Test-Path (Join-Path $cliDir 'tensorlang-gui.exe')) -and
+             -not (Test-Path (Join-Path $cliDir 'tensorlang-nuklear.exe')) -and
+             -not (Test-Path (Join-Path $cliDir 'gui_tk')) -and
+             -not (Test-Path (Join-Path $cliDir 'lib')) -and
+             ((Get-ChildItem -LiteralPath $cliDir -Filter '*.dll' -File -ErrorAction SilentlyContinue).Count -eq 0)
+    if ($cliOk) { Ok 'Modo CLI: instala sin GUI ni runtime GTK' $cliDir } else { Bad 'Modo CLI: instala sin GUI ni runtime GTK' $cliDir }
+    $env:PATH = "C:\Windows\System32;C:\Windows"
+    $cliModeVer = (& (Join-Path $cliDir 'tensorlang.exe') --version 2>&1 | Out-String).Trim()
+    $env:PATH = $oldPath
+    if ($cliModeVer -eq "TensorLang $version") { Ok 'Modo CLI: tensorlang.exe anda solo' $cliModeVer } else { Bad 'Modo CLI: tensorlang.exe anda solo' "'$cliModeVer'" }
+
+    $nkDir = Invoke-SetupMode 'nuklear'
+    $modeDirs += $nkDir
+    $nkExe = Join-Path $nkDir 'tensorlang-nuklear.exe'
+    $env:PATH = "C:\Windows\System32;C:\Windows"
+    $nkVer = (& $nkExe --version 2>&1 | Out-String).Trim()
+    $env:PATH = $oldPath
+    if ((Test-Path $nkExe) -and -not (Test-Path (Join-Path $nkDir 'tensorlang-gui.exe')) -and $nkVer -like "TensorLang GUI $version*") {
+        Ok 'Modo Nuklear: exe presente y --version' $nkVer
+    } else { Bad 'Modo Nuklear: exe presente y --version' "'$nkVer'" }
+
+    $pyw = Get-Command pythonw.exe -ErrorAction SilentlyContinue
+    if (-not $pyw) { $pyw = Get-Command python.exe -ErrorAction SilentlyContinue }
+    if ($pyw) {
+        $tkDir = Invoke-SetupMode 'tkinter'
+        $modeDirs += $tkDir
+        if ((Test-Path (Join-Path $tkDir 'gui_tk\tensorlang_tk.py')) -and -not (Test-Path (Join-Path $tkDir 'tensorlang-gui.exe'))) {
+            Ok 'Modo tkinter: script presente, sin GUI GTK' $tkDir
+        } else { Bad 'Modo tkinter: script presente, sin GUI GTK' $tkDir }
+    } else {
+        Ok 'Modo tkinter' 'salteado: sin Python en esta maquina'
+    }
+} catch {
+    Bad 'Modos de interfaz (Setup)' $_.Exception.Message
+} finally {
+    foreach ($d in $modeDirs) { Remove-Item -Recurse -Force -LiteralPath $d -ErrorAction SilentlyContinue }
 }
 
 Summary
