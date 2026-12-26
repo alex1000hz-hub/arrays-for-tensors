@@ -87,6 +87,16 @@ Require-File $Cli 'el CLI'
 Require-File $Gui 'la GUI'
 Require-File $NuklearGui 'la GUI Nuklear'
 Require-File $TkScript 'la GUI tkinter (gui_tk\tensorlang_tk.py)'
+
+# Guarda anti-binario-viejo: si el fuente es más nuevo que el exe, el
+# ZIP llevaría una GUI sin los cambios (pasó de verdad: se empaquetó
+# un exe anterior a Configuraciones). Recompilar antes de empaquetar.
+foreach ($pair in @(@((Join-Path $root 'gui\main.c'), $Gui), @((Join-Path $root 'gui_nuklear\main.c'), $NuklearGui))) {
+    if ((Test-Path -LiteralPath $pair[0]) -and (Test-Path -LiteralPath $pair[1]) -and
+        (Get-Item -LiteralPath $pair[1]).LastWriteTime -lt (Get-Item -LiteralPath $pair[0]).LastWriteTime) {
+        $fail += "GUI vieja: $pair[1] es mas viejo que $pair[0]; recompilala (gui\\build.ps1 o gui_nuklear\\build.ps1)"
+    }
+}
 Require-File (Join-Path $Src 'requirements.txt') 'requirements.txt'
 Require-Dir (Join-Path $Src 'lib') 'lib\ (loaders de pixbuf)'
 Require-Dir (Join-Path $Src 'share') 'share\ (iconos del tema)'
