@@ -350,3 +350,44 @@ lanzarlo por faltar los helpers de spawn de GLib en el paquete):
   acceso directo de la rc sin errores y la checklist de arriba esté
   verde, se crea el tag estable y la web apunta ahí. Hasta entonces
   la estable sigue siendo la anterior.
+
+## 10. Backlog post-1.6.0: ideas para el lenguaje — PENDIENTE (2026-12-25)
+
+Ideas propuestas tras la 1.6.0, para ir siguiendo en orden. Nada de
+esto está implementado todavía; cada ítem se tilda al cerrarlo, con su
+commit de referencia.
+
+### Rápidas, alto impacto
+
+- [ ] **Diccionarios literales** `{ clave := valor }` como expresión:
+  hoy el único «dict» es el bloque `model {}`/`dgen {}` (sentencias).
+  Un literal inline (`let cfg = { lr := 0.1, steps := 100 }`) cierra el
+  hueco y habilita configs locales sin bloques globales.
+- [ ] **`lista(...)` builtin**: `lista()` = lista vacía real (hoy `[]`
+  es tensor vacío y el idioma es `["x"].skip(1)`) y
+  `lista(1, "a", [3])` = lista heterogénea garantizada (los literales
+  numéricos homogéneos suelen volverse tensor).
+- [ ] **`tensorlang check <archivo>`**: chequeo estático sin ejecutar
+  (parseo + división/módulo por cero literal + funciones no definidas),
+  reusando la etapa de `compiled`; útil en CI/pre-push.
+
+### Medianas, muy de lenguaje
+
+- [ ] **Interpolación de strings**: `"loss {x:.4f} en {pasos} pasos"`.
+- [ ] **Comprehensions**: `[x * 2 for x in xs]`,
+  `[f(x) for x in xs if x > 0]`.
+- [ ] **`test {}` inline + `tensorlang test <archivo>`**: tests en el
+  mismo lenguaje sin armar archivos Rust (`assert` ya es builtin).
+
+### Grandes (después)
+
+- [ ] **REPL**: `tensorlang` sin argumentos abre prompt interactivo
+  (el intérprete ya es stateful entre líneas).
+- [ ] **Módulos de archivo**: `collect "modulo.tlang"` para proyectos
+  multi-archivo (hoy los programas son de un solo `.tlang`).
+- [ ] **`tensorlang fmt`**: formateador con impresor de AST (el más
+  trabajoso; recién ahí tiene sentido `tensorlang doc` con `///`).
+
+Orden sugerido: diccionarios + `lista()` (un PR) → `check` →
+interpolación. Al cerrar cada ítem: test + doc (README de librerías o
+`MDS/BASE.md` si es sintaxis core) + tildar acá con el commit.
