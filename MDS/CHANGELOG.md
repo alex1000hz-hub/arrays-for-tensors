@@ -26,6 +26,11 @@
 - **Importar funciones de un hermano:** `of "archivo.tlang" export fn1, fn2 alias x`
   trae solo las funciones pedidas (`let`/`tree`) sin ejecutar el resto
   del archivo; una función inexistente da error listando las definidas.
+- **Comprehensions:** `[valor for x in iterable (if cond)]` sobre
+  lista, tensor 1D o stringt (un solo `for` en esta etapa).
+- **Tests inline:** bloques `test "nombre" { ... }` que no corren en
+  la corrida normal; `tensorlang test <archivo>` los ejecuta aislados
+  reportando PASS/FAIL por bloque.
 
 ## 1.6.0 — 2026-12-24
 

@@ -339,6 +339,7 @@ fn collect_defined(stmts: &[Stmt], defined: &mut HashSet<String>) -> Result<(), 
                     defined.insert(alias.clone().unwrap_or_else(|| member.clone()));
                 }
             }
+            Stmt::TestBlock { body, .. } => collect_defined(body, defined)?,
             Stmt::CompiledBlock { body } => collect_defined(body, defined)?,
             _ => {}
         }
@@ -424,6 +425,12 @@ fn check_calls_stmt(stmt: &Stmt, defined: &HashSet<String>) -> Result<(), String
             }
             Ok(())
         }
+        Stmt::TestBlock { body, .. } => {
+            for stmt in body {
+                check_calls_stmt(stmt, defined)?;
+            }
+            Ok(())
+        }
         Stmt::CompiledBlock { body } => {
             for stmt in body {
                 check_calls_stmt(stmt, defined)?;
@@ -496,8 +503,71 @@ fn check_calls_expr(expr: &Expr, defined: &HashSet<String>) -> Result<(), String
             }
             Ok(())
         }
+        Expr::Comprehension {
+            value,
+            iterable,
+            cond,
+            ..
+        } => {
+            check_calls_expr(value, defined)?;
+            check_calls_expr(iterable, defined)?;
+            if let Some(cond) = cond {
+                check_calls_expr(cond, defined)?;
+            }
+            Ok(())
+        }
         _ => Ok(()),
     }
+}
+
+/// Corre los bloques `test "..."` de un programa (`tensorlang test`):
+/// primero el nivel superior como setup (los tests solo se registran),
+/// después cada test en su scope aislado, reportando PASS/FAIL sin
+/// cortar. Devuelve (pasados, total). Aborta con Err solo si el setup
+/// (lo de afuera de los tests) falla.
+pub fn run_tests_with_source_path(
+    program: &crate::ast::Program,
+    lines: &[usize],
+    source_path: Option<&str>,
+) -> Result<(usize, usize), String> {
+    let mut interpreter = Interpreter::new();
+    let (here, out) = source_dirs(source_path);
+    interpreter.define("__here__".to_string(), Value::Str(here));
+    interpreter.define("__out__".to_string(), Value::Str(out));
+    for (index, stmt) in program.iter().enumerate() {
+        let line = lines.get(index).copied().unwrap_or(1);
+        match interpreter.exec_stmt(stmt) {
+            Ok(Flow::Normal) => {}
+            Ok(Flow::Return(_)) => break,
+            Ok(Flow::Break) => {
+                return Err(format!("Error en línea {}: break fuera de un bucle", line))
+            }
+            Ok(Flow::Continue) => {
+                return Err(format!(
+                    "Error en línea {}: continue fuera de un bucle",
+                    line
+                ));
+            }
+            Err(e) => return Err(format!("Error en línea {}: {}", line, e)),
+        }
+    }
+    let tests = std::mem::take(&mut interpreter.test_blocks);
+    let mut passed = 0usize;
+    for (name, body) in &tests {
+        interpreter.scopes.push(HashMap::new());
+        let result = interpreter.exec_block(body);
+        interpreter.scopes.pop();
+        match result {
+            Ok(Flow::Normal) | Ok(Flow::Return(_)) => {
+                passed += 1;
+                println!("PASS: {}", name);
+            }
+            Ok(Flow::Break) => println!("FAIL: {} — break fuera de un bucle", name),
+            Ok(Flow::Continue) => println!("FAIL: {} — continue fuera de un bucle", name),
+            Err(e) => println!("FAIL: {} — {}", name, e),
+        }
+    }
+    Ok((passed, tests.len()))
 }
 
 /// Etapa de ensamblado: traduce las instrucciones a su forma
@@ -554,6 +624,9 @@ struct Interpreter<'a> {
     compiled_depth: usize,
     /// Anidamiento actual de `export "..."` (guarda anti-ciclos).
     export_depth: usize,
+    /// Bloques `test "..."` registrados al correr (solo corren con
+    /// `tensorlang test`, nunca en la corrida normal).
+    test_blocks: Vec<(String, &'a [Stmt])>,
 }
 
 impl<'a> Interpreter<'a> {
@@ -573,6 +646,7 @@ impl<'a> Interpreter<'a> {
             fn_kinds: HashMap::new(),
             compiled_depth: 0,
             export_depth: 0,
+            test_blocks: Vec::new(),
         }
     }
 
@@ -727,6 +801,12 @@ impl<'a> Interpreter<'a> {
                 }
                 Ok(())
             }
+            Stmt::TestBlock { body, .. } => {
+                for stmt in body {
+                    self.compile_check_stmt(stmt)?;
+                }
+                Ok(())
+            }
             Stmt::CompiledBlock { body } => {
                 for stmt in body {
                     self.compile_check_stmt(stmt)?;
@@ -779,6 +859,19 @@ impl<'a> Interpreter<'a> {
             Expr::ModelLit(fields) => {
                 for (_, expr) in fields {
                     self.compile_check_expr(expr)?;
+                }
+                Ok(())
+            }
+            Expr::Comprehension {
+                value,
+                iterable,
+                cond,
+                ..
+            } => {
+                self.compile_check_expr(value)?;
+                self.compile_check_expr(iterable)?;
+                if let Some(cond) = cond {
+                    self.compile_check_expr(cond)?;
                 }
                 Ok(())
             }
@@ -2791,6 +2884,12 @@ impl<'a> Interpreter<'a> {
                 self.define("dgen".to_string(), Value::Model(evaluated_fields));
                 Ok(Flow::Normal)
             }
+            Stmt::TestBlock { name, body } => {
+                // En corrida normal el test solo se registra; lo
+                // ejecuta `tensorlang test` (run_tests_with_source_path).
+                self.test_blocks.push((name.clone(), body.as_slice()));
+                Ok(Flow::Normal)
+            }
             Stmt::CompiledBlock { body } => {
                 // Etapa de compilación: chequeos estáticos primero;
                 // recién después se ejecuta (con modo compilado activo
@@ -3294,6 +3393,95 @@ impl<'a> Interpreter<'a> {
                     }
                 }
                 Ok(Value::Model(evaluated))
+            }
+            Expr::Comprehension {
+                value,
+                var,
+                iterable,
+                cond,
+            } => {
+                let iter_value = self.eval_expr(iterable)?;
+                let items: Vec<Value> = match iter_value {
+                    Value::List(items) => items,
+                    Value::Tensor(tensor) => {
+                        if tensor.ndim() != 1 {
+                            return Err(format!(
+                                "la comprehension sobre un tensor espera un tensor 1D, pero se obtuvo la forma {}",
+                                format_shape(tensor.shape())
+                            ));
+                        }
+                        tensor.data().iter().map(|v| Value::Decimal(*v)).collect()
+                    }
+                    Value::Var(handle) => {
+                        let data = handle.borrow().data.clone();
+                        if data.ndim() != 1 {
+                            return Err(format!(
+                                "la comprehension sobre un tensor espera un tensor 1D, pero se obtuvo la forma {}",
+                                format_shape(data.shape())
+                            ));
+                        }
+                        data.data().iter().map(|v| Value::Decimal(*v)).collect()
+                    }
+                    Value::Str(text) => text.chars().map(|c| Value::Str(c.to_string())).collect(),
+                    other => {
+                        return Err(format!(
+                            "la comprehension espera una lista, un tensor 1D o un stringt iterable, pero se obtuvo {}",
+                            other.type_name()
+                        ));
+                    }
+                };
+                if items.len() > MAX_LOOP_STEPS {
+                    return Err(format!(
+                        "la comprehension tiene demasiados elementos (máximo {})",
+                        MAX_LOOP_STEPS
+                    ));
+                }
+                self.scopes.push(HashMap::new());
+                let mut out: Vec<Value> = Vec::new();
+                let mut result: Result<(), String> = Ok(());
+                for item in items {
+                    self.steps += 1;
+                    if self.steps > MAX_LOOP_STEPS {
+                        result = Err(format!(
+                            "Límite de pasos del bucle alcanzado (máximo {})",
+                            MAX_LOOP_STEPS
+                        ));
+                        break;
+                    }
+                    self.define(var.clone(), item);
+                    let keep = match cond {
+                        None => true,
+                        Some(cond_expr) => match self.eval_expr(cond_expr) {
+                            Ok(Value::Bool(b)) => b,
+                            Ok(Value::Number(n)) => n != 0,
+                            Ok(Value::Decimal(d)) => d != 0.0,
+                            Ok(other) => {
+                                result = Err(format!(
+                                    "el 'if' de la comprehension espera una condición bool, pero se obtuvo {}",
+                                    other.type_name()
+                                ));
+                                break;
+                            }
+                            Err(e) => {
+                                result = Err(e);
+                                break;
+                            }
+                        },
+                    };
+                    if !keep {
+                        continue;
+                    }
+                    match self.eval_expr(value) {
+                        Ok(v) => out.push(v),
+                        Err(e) => {
+                            result = Err(e);
+                            break;
+                        }
+                    }
+                }
+                self.scopes.pop();
+                result?;
+                Ok(Value::List(out))
             }
             Expr::Bool(b) => Ok(Value::Bool(*b)),
             Expr::Var(name) => match self.lookup(name) {

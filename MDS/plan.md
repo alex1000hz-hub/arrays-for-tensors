@@ -388,10 +388,14 @@ commit de referencia.
 - [x] **Interpolación de strings**: `"loss {x:.4f} en {pasos} pasos"`.
   Hecho como `i"..."` con `[]` en vez de `{}` (las llaves ya son
   bloques): `i"numero [a]"`, escape `[[`, formato `:.Nf`.
-- [ ] **Comprehensions**: `[x * 2 for x in xs]`,
-  `[f(x) for x in xs if x > 0]`.
-- [ ] **`test {}` inline + `tensorlang test <archivo>`**: tests en el
+- [x] **Comprehensions**: `[x * 2 for x in xs]`,
+  `[f(x) for x in xs if x > 0]`. **Hecho:** un solo `for` (+ `if`
+  opcional), sobre lista/tensor 1D/stringt; la variable no fuga.
+- [x] **`test {}` inline + `tensorlang test <archivo>`**: tests en el
   mismo lenguaje sin armar archivos Rust (`assert` ya es builtin).
+  **Hecho:** `test "nombre" { ... }` no corre en la corrida normal;
+  con `test` corre cada bloque aislado (setup compartido arriba) y
+  reporta PASS/FAIL sin cortar, exit 1 si alguno falla.
 
 ### Grandes (después)
 

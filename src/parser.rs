@@ -256,6 +256,11 @@ impl Parser {
                 self.parse_import_from_file()
             }
             TokenKind::Identifier(word)
+                if word == "test" && matches!(self.peek_kind_at(1), TokenKind::Str(_)) =>
+            {
+                self.parse_test_block()
+            }
+            TokenKind::Identifier(word)
                 if word == "compiled" && matches!(self.peek_kind_at(1), TokenKind::LBrace) =>
             {
                 self.parse_compiled_block()
@@ -485,6 +490,27 @@ impl Parser {
             members.push(self.parse_collect_from_member()?);
         }
         Ok(Stmt::ImportFromFile { path, members })
+    }
+
+    /// `test "nombre" { ... }`: bloque de test inline. Al correr el
+    /// archivo normalmente solo se registra (no ejecuta); con
+    /// `tensorlang test <archivo>` cada bloque corre aislado y se
+    /// reporta PASS/FAIL.
+    fn parse_test_block(&mut self) -> Result<Stmt, String> {
+        self.advance(); // test
+        let name = match self.peek_kind().clone() {
+            TokenKind::Str(s) => {
+                self.advance();
+                s
+            }
+            _ => {
+                return Err(self.error(
+                    "se esperaba el nombre del test como stringt (ej.: test \"suma\" { ... })",
+                ));
+            }
+        };
+        let body = self.parse_block()?;
+        Ok(Stmt::TestBlock { name, body })
     }
 
     fn parse_let(&mut self) -> Result<Stmt, String> {
@@ -1161,14 +1187,51 @@ impl Parser {
             }
             TokenKind::LBracket => {
                 self.advance();
-                let mut elements: Vec<Expr> = Vec::new();
-                if !self.is(&TokenKind::RBracket) {
-                    loop {
-                        elements.push(self.parse_expr()?);
-                        if !self.consume_if(&TokenKind::Comma) {
-                            break;
-                        }
+                if self.is(&TokenKind::RBracket) {
+                    self.advance();
+                    return Ok(Expr::Array(Vec::new()));
+                }
+                let first = self.parse_expr()?;
+                if matches!(self.peek_kind(), TokenKind::For) {
+                    // Comprehension: [valor for x in iterable (if cond)]
+                    self.advance(); // for
+                    let var = self.expect_identifier(
+                        "se esperaba el nombre de la variable del 'for' en la comprehension",
+                    )?;
+                    self.expect(
+                        &TokenKind::In,
+                        "se esperaba 'in' después de la variable (ej.: [x * 2 for x in xs])",
+                    )?;
+                    let iterable = self.parse_expr()?;
+                    let cond = if matches!(self.peek_kind(), TokenKind::Identifier(w) if w == "if")
+                    {
+                        self.advance();
+                        Some(Box::new(self.parse_expr()?))
+                    } else {
+                        None
+                    };
+                    if matches!(self.peek_kind(), TokenKind::For) {
+                        return Err(
+                            self.error("comprehensions con varios 'for' todavía no (uno solo)")
+                        );
                     }
+                    self.expect(
+                        &TokenKind::RBracket,
+                        "se esperaba ']' para cerrar la comprehension",
+                    )?;
+                    return Ok(Expr::Comprehension {
+                        value: Box::new(first),
+                        var,
+                        iterable: Box::new(iterable),
+                        cond,
+                    });
+                }
+                let mut elements: Vec<Expr> = vec![first];
+                while self.consume_if(&TokenKind::Comma) {
+                    if self.is(&TokenKind::RBracket) {
+                        break;
+                    }
+                    elements.push(self.parse_expr()?);
                 }
                 self.expect(
                     &TokenKind::RBracket,

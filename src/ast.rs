@@ -46,6 +46,10 @@ pub enum Stmt {
         path: String,
         members: Vec<(String, Option<String>)>,
     },
+    TestBlock {
+        name: String,
+        body: Vec<Stmt>,
+    },
     Collect {
         name: String,
         alias: Option<String>,
@@ -117,6 +121,12 @@ pub enum Expr {
     Str(String),
     InterpStr(Vec<InterpPart>),
     ModelLit(Vec<(String, Expr)>),
+    Comprehension {
+        value: Box<Expr>,
+        var: String,
+        iterable: Box<Expr>,
+        cond: Option<Box<Expr>>,
+    },
     Bool(bool),
     Var(String),
     Binary(Box<Expr>, BinOp, Box<Expr>),

@@ -80,6 +80,16 @@ tensor), el builtin `lista(...)` (alias `list`): `lista()` vacía y
 `lista(1, "a", [3])` heterogénea. El resto de métodos de lista
 (`agregar`, `ordenar`, ...) sigue igual.
 
+**Comprehensions**: `[valor for x in iterable (if cond)]` —un solo
+`for` en esta etapa— sobre lista, tensor 1D o stringt:
+
+```tlang
+let dobles = [x * 2 for x in lista(1, 2, 3)]       // [2, 4, 6]
+let grandes = [x for x in dobles if x > 2]          // [4, 6]
+```
+
+La variable del `for` no fuga fuera de la comprehension.
+
 Y `tensorlang check <archivo.tlang>` chequea sin ejecutar: sintaxis,
 división/módulo por cero literal (etapa de compilación) y llamadas a
 funciones no definidas.
@@ -98,6 +108,22 @@ Y para importar **solo funciones** (sin ejecutar el resto del
 archivo): `of "archivo.tlang" export fn1, fn2 alias x` —acepta
 `let` y `tree`, resuelve igual que `export` (misma carpeta) y una
 función inexistente da error listando las definidas.
+
+## Tests en el mismo archivo: `test {}`
+
+`test "nombre" { ... }` declara un test inline. En la corrida normal
+los bloques **no corren** (solo se registran); con
+`tensorlang test <archivo.tlang>` corre primero lo de afuera (setup
+compartido: lets, funciones, collects) y después cada bloque en scope
+aislado, imprimiendo `PASS:`/`FAIL:` por test sin cortar al primero
+que falla. Exit 1 si alguno falla. `assert(cond[, mensaje])` ya es
+builtin del lenguaje.
+
+```tlang
+test "doble de 21" {
+    assert(doble(21) == 42, "doble rompió")
+}
+```
 
 ## `computer`
 

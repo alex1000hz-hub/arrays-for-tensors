@@ -51,6 +51,18 @@ fn run_cli() {
                 std::process::exit(1);
             }
         }
+        3 if matches!(args[1].as_str(), "test") => match run_test_file(&args[2]) {
+            Ok((passed, total)) => {
+                println!("{}/{} tests pasaron", passed, total);
+                if passed != total {
+                    std::process::exit(1);
+                }
+            }
+            Err(e) => {
+                eprintln!("{}", e);
+                std::process::exit(1);
+            }
+        },
         3 if matches!(args[1].as_str(), "check") => {
             if let Err(e) = run_check(&args[2]) {
                 eprintln!("{}", e);
@@ -81,6 +93,7 @@ Uso:\n\
   tensorlang run <archivo.tlang>   Igual que pasar el archivo directo\n\
                                    (en el REPL el comando es /run)\n\
   tensorlang check <archivo.tlang> Chequeo estatico sin ejecutar (sintaxis, compilacion y nombres)\n\
+  tensorlang test <archivo.tlang>  Corre los bloques test del archivo y reporta PASS/FAIL\n\
   tensorlang --version            Muestra la version\n\
   tensorlang --help               Muestra esta ayuda\n"
 }
@@ -101,6 +114,15 @@ fn run_check(path: &str) -> Result<(), String> {
     let tokens = lexer::tokenize(src)?;
     let program = parser::Parser::new(tokens).parse_program()?;
     interpreter::check_program(&program)
+}
+
+fn run_test_file(path: &str) -> Result<(usize, usize), String> {
+    let src = std::fs::read_to_string(path)
+        .map_err(|e| format!("Error: no se pudo leer el archivo '{}': {}", path, e))?;
+    let src = src.strip_prefix('\u{feff}').unwrap_or(&src);
+    let tokens = lexer::tokenize(src)?;
+    let (program, lines) = parser::Parser::new(tokens).parse_program_with_lines()?;
+    interpreter::run_tests_with_source_path(&program, &lines, Some(path))
 }
 
 fn run_source(src: &str) -> Result<(), String> {
