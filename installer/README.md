@@ -18,7 +18,7 @@ powershell -NoProfile -File scripts\package_windows.ps1
 ```
 
 Ese script valida que no falte ninguna pieza (61 DLLs, `lib/`, `share/`,
-helpers gspawn, CLI y GUI con la versión de `Cargo.toml`) y reabre el
+helpers gspawn, CLI, GUI GTK4, GUI Nuklear y script tkinter) y reabre el
 ZIP para comprobarlo. Luego:
 
 ```powershell
@@ -27,6 +27,25 @@ powershell -NoProfile -File installer\build_setup.ps1
 
 Genera `target\TensorLang-Setup-<version>.exe` (lee la versión de
 `Cargo.toml`). Parámetros: `-Zip`, `-Out`, `-MsyRoot`.
+
+## Interfaz a instalar (elección en el Setup)
+
+Al correr, el Setup pregunta qué interfaz instalar (diálogo propio,
+sin Inno):
+- **Default (GTK4, completa)** — el flujo de siempre: GUI GTK4 +
+  runtime completo (61 DLLs). Las alternativas no quedan instaladas.
+- **Nuklear** — `tensorlang-nuklear.exe` (un solo .exe, sin runtime):
+  editor + Ejecutar + salida, con el mismo motor de pipes. No se
+  instala la GUI GTK ni su runtime.
+- **tkinter** — `gui_tk\tensorlang_tk.py` (Python): la misma idea en
+  tkinter, sin runtime GTK. Requiere Python 3 en el PATH
+  (`pythonw.exe`); si no está, el Setup avisa y no instala.
+- **Solo CLI** — solo `tensorlang.exe` (+ `uninstall.exe`): sin GUI,
+  sin runtime, sin accesos directos.
+
+La variable `TENSORLANG_SETUP_GUI=default|nuklear|tkinter|cli` saltea
+el diálogo (instalaciones silenciosas y `scripts/check_install.ps1`,
+que verifica los cuatro modos podando lo no elegido).
 
 ## Qué instala
 

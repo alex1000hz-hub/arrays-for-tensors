@@ -157,15 +157,13 @@ static int find_pythonw(void)
     return 0;
 }
 
-static INT_PTR CALLBACK gui_choice_proc(HWND hwnd, UINT msg, WPARAM wparam,
-                                        LPARAM lparam)
+static int g_dialog_cancelled = 0;
+
+static LRESULT CALLBACK gui_choice_wndproc(HWND hwnd, UINT msg, WPARAM wparam,
+                                           LPARAM lparam)
 {
-    (void)lparam;
     switch (msg)
     {
-    case WM_INITDIALOG:
-        CheckDlgButton(hwnd, 1001, BST_CHECKED);
-        return TRUE;
     case WM_COMMAND:
         if (LOWORD(wparam) == IDOK)
         {
@@ -177,105 +175,106 @@ static INT_PTR CALLBACK gui_choice_proc(HWND hwnd, UINT msg, WPARAM wparam,
                 g_gui_choice = 3;
             else
                 g_gui_choice = 0;
-            EndDialog(hwnd, IDOK);
-            return TRUE;
+            DestroyWindow(hwnd);
+            return 0;
         }
         if (LOWORD(wparam) == IDCANCEL)
         {
-            EndDialog(hwnd, IDCANCEL);
-            return TRUE;
+            g_dialog_cancelled = 1;
+            DestroyWindow(hwnd);
+            return 0;
         }
         break;
+    case WM_CLOSE:
+        g_dialog_cancelled = 1;
+        DestroyWindow(hwnd);
+        return 0;
+    case WM_DESTROY:
+        PostQuitMessage(0);
+        return 0;
     }
-    return FALSE;
+    return DefWindowProcW(hwnd, msg, wparam, lparam);
 }
 
-/* Diálogo de elección construido en memoria (sin .rc). Devuelve la
- * elección (0..3), -1 si el usuario canceló, o 0 (default) si el
- * diálogo no se pudo crear. */
+/* Ventana modal de elección construida con CreateWindowEx (sin
+ * plantilla de diálogo en memoria: más código, cero formatos
+ * frágiles). Devuelve la elección (0..3), -1 si el usuario canceló,
+ * o 0 (default) si la ventana no se pudo crear. */
 static int choose_gui_dialog(HINSTANCE inst)
 {
-    struct ItemSpec
-    {
-        DWORD style;
-        int id;
-        short x, y, cx, cy;
-        const WCHAR *text;
-    };
-    static const struct ItemSpec items[] = {
-        {WS_CHILD | WS_VISIBLE | SS_LEFT, -1, 10, 8, 205, 20,
-         L"¿Qué interfaz querés instalar? (podés cambiarla reinstalando)"},
-        {WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTORADIOBUTTON | WS_GROUP,
-         1001, 16, 34, 200, 11, L"Default (GTK4, completa)"},
-        {WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON, 1002, 16, 48, 200, 11,
-         L"Nuklear (liviana, un solo .exe)"},
-        {WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON, 1003, 16, 62, 200, 11,
-         L"tkinter (liviana, requiere Python 3)"},
-        {WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON, 1004, 16, 76, 200, 11,
-         L"Solo CLI (sin interfaz gráfica)"},
-        {WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, IDOK, 118, 98,
-         52, 14, L"Aceptar"},
-        {WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, IDCANCEL, 174, 98,
-         52, 14, L"Cancelar"},
-    };
-    unsigned char buffer[4096];
-    unsigned char *p = buffer;
-    DLGTEMPLATE *tpl = (DLGTEMPLATE *)p;
-    INT_PTR result;
+    static int class_registered = 0;
+    WNDCLASSW wc;
+    HWND hwnd;
+    MSG msg;
+    RECT rc;
     int i;
+    static const WCHAR *radio_labels[] = {
+        L"Default (GTK4, completa)",
+        L"Nuklear (liviana, un solo .exe)",
+        L"tkinter (liviana, requiere Python 3)",
+        L"Solo CLI (sin interfaz gráfica)",
+    };
 
-    tpl->style = DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU;
-    tpl->cdit = 7;
-    tpl->x = 0;
-    tpl->y = 0;
-    tpl->cx = 230;
-    tpl->cy = 122;
-    p += sizeof(DLGTEMPLATE);
-    *(WORD *)p = 0;
-    p += 2; /* menú: ninguno */
-    *(WORD *)p = 0;
-    p += 2; /* clase: default */
+    g_dialog_cancelled = 0;
+    g_gui_choice = 0;
+    if (!class_registered)
     {
-        const WCHAR *title = L"TensorLang - Instalador";
-        int n = lstrlenW(title);
-        memcpy(p, title, (size_t)(n + 1) * sizeof(WCHAR));
-        p += (size_t)(n + 1) * sizeof(WCHAR);
-    }
-    *(WORD *)p = 9;
-    p += 2; /* tamaño de fuente */
-    {
-        const WCHAR *font = L"Segoe UI";
-        int n = lstrlenW(font);
-        memcpy(p, font, (size_t)(n + 1) * sizeof(WCHAR));
-        p += (size_t)(n + 1) * sizeof(WCHAR);
-    }
-    for (i = 0; i < 7; i++)
-    {
-        DLGITEMTEMPLATE *it;
-        int n;
-        p += (4 - ((UINT_PTR)p & 3)) & 3;
-        it = (DLGITEMTEMPLATE *)p;
-        it->style = items[i].style;
-        it->id = (DWORD)items[i].id;
-        it->x = items[i].x;
-        it->y = items[i].y;
-        it->cx = items[i].cx;
-        it->cy = items[i].cy;
-        p += sizeof(DLGITEMTEMPLATE);
-        n = lstrlenW(items[i].text);
-        memcpy(p, items[i].text, (size_t)(n + 1) * sizeof(WCHAR));
-        p += (size_t)(n + 1) * sizeof(WCHAR);
-        *(WORD *)p = 0; /* extraCount */
-        p += 2;
+        memset(&wc, 0, sizeof(wc));
+        wc.style = CS_DBLCLKS;
+        wc.lpfnWndProc = gui_choice_wndproc;
+        wc.hInstance = inst;
+        wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
+        wc.lpszClassName = L"TensorLangGuiChoice";
+        if (!RegisterClassW(&wc) &&
+            GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
+            return 0;
+        class_registered = 1;
     }
 
-    result = DialogBoxIndirectParamW(inst, (LPCDLGTEMPLATEW)buffer, NULL,
-                                     gui_choice_proc, 0);
-    if (result == IDOK)
-        return g_gui_choice;
-    if (result == IDCANCEL)
-        return -1;
-    return 0;
+    hwnd = CreateWindowExW(WS_EX_DLGMODALFRAME, L"TensorLangGuiChoice",
+                           L"TensorLang - Instalador",
+                           WS_POPUP | WS_CAPTION | WS_SYSMENU, 0, 0, 470, 300,
+                           NULL, NULL, inst, NULL);
+    if (hwnd == NULL)
+        return 0;
+
+    CreateWindowExW(0, L"STATIC",
+                    L"¿Qué interfaz querés instalar? (podés cambiarla reinstalando)",
+                    WS_CHILD | WS_VISIBLE | SS_LEFT, 20, 14, 430, 36, hwnd, NULL,
+                    inst, NULL);
+    for (i = 0; i < 4; i++)
+    {
+        DWORD style = WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON;
+        if (i == 0)
+            style |= WS_GROUP | WS_TABSTOP;
+        CreateWindowExW(0, L"BUTTON", radio_labels[i], style, 32, 60 + i * 26,
+                        410, 20, hwnd, (HMENU)(INT_PTR)(1001 + i), inst, NULL);
+    }
+    CheckDlgButton(hwnd, 1001, BST_CHECKED);
+    CreateWindowExW(0, L"BUTTON", L"Aceptar",
+                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, 248, 226,
+                    100, 28, hwnd, (HMENU)(INT_PTR)IDOK, inst, NULL);
+    CreateWindowExW(0, L"BUTTON", L"Cancelar",
+                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 358, 226,
+                    100, 28, hwnd, (HMENU)(INT_PTR)IDCANCEL, inst, NULL);
+
+    GetWindowRect(hwnd, &rc);
+    SetWindowPos(hwnd, NULL,
+                 (GetSystemMetrics(SM_CXSCREEN) - (rc.right - rc.left)) / 2,
+                 (GetSystemMetrics(SM_CYSCREEN) - (rc.bottom - rc.top)) / 2, 0, 0,
+                 SWP_NOSIZE | SWP_NOZORDER);
+    ShowWindow(hwnd, SW_SHOW);
+    UpdateWindow(hwnd);
+
+    while (GetMessageW(&msg, NULL, 0, 0) > 0)
+    {
+        if (!IsDialogMessageW(hwnd, &msg))
+        {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+    return g_dialog_cancelled ? -1 : g_gui_choice;
 }
 
 static void delete_tree(const char *path)
