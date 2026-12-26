@@ -269,7 +269,7 @@ static int choose_gui_dialog(HINSTANCE inst)
         p += 2;
     }
 
-    result = DialogBoxIndirectParamA(inst, (LPCDLGTEMPLATEA)buffer, NULL,
+    result = DialogBoxIndirectParamW(inst, (LPCDLGTEMPLATEW)buffer, NULL,
                                      gui_choice_proc, 0);
     if (result == IDOK)
         return g_gui_choice;
