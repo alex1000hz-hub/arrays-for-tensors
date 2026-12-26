@@ -224,7 +224,7 @@ static int choose_gui_dialog(HINSTANCE inst)
     INT_PTR result;
     int i;
 
-    tpl->style = DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU;
+    tpl->style = DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU;
     tpl->cdit = 7;
     tpl->x = 0;
     tpl->y = 0;
