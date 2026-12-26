@@ -2432,6 +2432,15 @@ prueba; no se publicó un estable 1.5.14 propio).
   `geometry`, `isometria_disco_inversa` con nombre exacto,
   hiperbólicas delegadas en `metrics`, aliases en español de
   `optimizers` y el proxy `notebooks.run`/`run_math` en `notebooks`.
+- **Auditoría pura vía VMC:** barrido de los 22 ejemplos del golden
+  por `/select`+`/run -timeout 60` con el binario del PATH actualizado
+  (todos exit 0), 6 probes de error deliberado por `/error` —contrato
+  de `tree` roto, variable indefinida, división por cero, anidamiento
+  profundo (guarda de 128), archivo de formato truncado (checksum) y
+  ciclo de `export` a↔b (guarda de profundidad)— todos clasificados
+  como errores de ejecución limpios sin crashes ni cuelgues, `/test`
+  de `tree` contra su golden PASS y `/cuda` compilando
+  `--features cuda` con diferencia 0 en matmul y sumas. Sin hallazgos.
 
 
 
