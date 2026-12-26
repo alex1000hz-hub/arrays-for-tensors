@@ -144,3 +144,106 @@ fn export_ruta_absoluta() {
     let _ = fs::remove_dir_all(&dir);
     let _ = fs::remove_dir_all(&other);
 }
+
+#[test]
+fn of_export_importa_solo_la_funcion() {
+    // El archivo de origen tiene sentencias sueltas: el import NO las
+    // ejecuta, solo trae la función pedida.
+    let dir = unique_dir("importa");
+    let other = unique_dir("otro_cwd_imp");
+    write_tlang(
+        &dir,
+        "defs.tlang",
+        "write(\"no deberia verse\")\nlet doble(n) { return n * 2 }\n<end>\n",
+    );
+    let main = write_tlang(
+        &dir,
+        "main.tlang",
+        "of \"defs.tlang\" export doble\nwrite(doble(21))\n<end>\n",
+    );
+    let output = run_main(&main, &other);
+    assert_success_with_stdout(&output, "42\n");
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::remove_dir_all(&other);
+}
+
+#[test]
+fn of_export_alias_y_varias() {
+    let dir = unique_dir("importa_alias");
+    write_tlang(
+        &dir,
+        "defs.tlang",
+        "let doble(n) { return n * 2 }\nlet cuadrado(n) { return n * n }\n<end>\n",
+    );
+    let main = write_tlang(
+        &dir,
+        "main.tlang",
+        "of \"defs.tlang\" export doble alias d, cuadrado\nwrite(d(10))\nwrite(cuadrado(9))\n<end>\n",
+    );
+    let output = run_main(&main, &dir);
+    assert_success_with_stdout(&output, "20\n81\n");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn of_export_tree_con_contrato() {
+    let dir = unique_dir("importa_tree");
+    write_tlang(
+        &dir,
+        "defs.tlang",
+        "tree area(ancho: number, alto: number) -> number { return ancho * alto }\n<end>\n",
+    );
+    let main = write_tlang(
+        &dir,
+        "main.tlang",
+        "of \"defs.tlang\" export area\nwrite(area(3, 4))\n<end>\n",
+    );
+    let output = run_main(&main, &dir);
+    assert_success_with_stdout(&output, "12\n");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn of_export_no_definida_es_error() {
+    let dir = unique_dir("importa_falta");
+    write_tlang(&dir, "defs.tlang", "let doble(n) { return n * 2 }\n<end>\n");
+    let main = write_tlang(
+        &dir,
+        "main.tlang",
+        "of \"defs.tlang\" export fantasma\nwrite(1)\n<end>\n",
+    );
+    let output = run_main(&main, &dir);
+    assert!(!output.status.success(), "se esperaba exit != 0");
+    assert!(
+        stderr_of(&output).contains("no define la función 'fantasma'"),
+        "stderr: {:?}",
+        stderr_of(&output)
+    );
+    assert!(
+        stderr_of(&output).contains("doble"),
+        "stderr debería listar las definidas: {:?}",
+        stderr_of(&output)
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn of_export_y_compiled_se_combinan() {
+    // La función importada se fija como compilada al usarla adentro
+    // de compiled(...); llamarla directo después es el error de modo.
+    let dir = unique_dir("importa_compiled");
+    write_tlang(&dir, "defs.tlang", "let doble(n) { return n * 2 }\n<end>\n");
+    let main = write_tlang(
+        &dir,
+        "main.tlang",
+        "of \"defs.tlang\" export doble\ncompiled(doble(21))\ndoble(1)\n<end>\n",
+    );
+    let output = run_main(&main, &dir);
+    assert!(!output.status.success(), "se esperaba exit != 0");
+    assert!(
+        stderr_of(&output).contains("no se definió como una salida interpretada o compilada fija"),
+        "stderr: {:?}",
+        stderr_of(&output)
+    );
+    let _ = fs::remove_dir_all(&dir);
+}

@@ -250,6 +250,12 @@ impl Parser {
                 self.parse_dgen_decl()
             }
             TokenKind::Identifier(word)
+                if (word == "of" || word == "from")
+                    && matches!(self.peek_kind_at(1), TokenKind::Str(_)) =>
+            {
+                self.parse_import_from_file()
+            }
+            TokenKind::Identifier(word)
                 if word == "compiled" && matches!(self.peek_kind_at(1), TokenKind::LBrace) =>
             {
                 self.parse_compiled_block()
@@ -448,6 +454,37 @@ impl Parser {
             _ => None,
         };
         Ok((member, alias))
+    }
+
+    /// `of "archivo.tlang" export fn1, fn2 alias x`: importa funciones
+    /// puntuales desde un archivo hermano (sin ejecutar el resto).
+    fn parse_import_from_file(&mut self) -> Result<Stmt, String> {
+        self.advance(); // of | from
+        let path = match self.peek_kind().clone() {
+            TokenKind::Str(s) => {
+                self.advance();
+                s
+            }
+            _ => {
+                return Err(self.error(
+                    "se esperaba la ruta del archivo entre comillas (ej.: of \"main.tlang\" export main)",
+                ));
+            }
+        };
+        let kw = self.expect_identifier(
+            "se esperaba 'export' después de la ruta (ej.: of \"main.tlang\" export main)",
+        )?;
+        if kw != "export" {
+            return Err(self.error(&format!(
+                "se esperaba 'export' después de la ruta, pero se obtuvo '{}'",
+                kw
+            )));
+        }
+        let mut members = vec![self.parse_collect_from_member()?];
+        while self.consume_if(&TokenKind::Comma) {
+            members.push(self.parse_collect_from_member()?);
+        }
+        Ok(Stmt::ImportFromFile { path, members })
     }
 
     fn parse_let(&mut self) -> Result<Stmt, String> {

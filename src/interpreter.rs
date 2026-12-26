@@ -332,6 +332,13 @@ fn collect_defined(stmts: &[Stmt], defined: &mut HashSet<String>) -> Result<(), 
                     }
                 }
             }
+            Stmt::ImportFromFile { members, .. } => {
+                // Sin tocar disco: el chequeo es permisivo (la corrida
+                // resuelve contra __here__ y valida existencia ahí).
+                for (member, alias) in members {
+                    defined.insert(alias.clone().unwrap_or_else(|| member.clone()));
+                }
+            }
             Stmt::CompiledBlock { body } => collect_defined(body, defined)?,
             _ => {}
         }
@@ -569,6 +576,44 @@ impl<'a> Interpreter<'a> {
         }
     }
 
+    /// Ruta de un export/of-import: absoluta tal cual; relativa contra
+    /// la carpeta del archivo actual (`__here__`), o sea el hermano.
+    fn resolve_export_path(&self, path: &str) -> std::path::PathBuf {
+        if std::path::Path::new(path).is_absolute() {
+            return std::path::PathBuf::from(path);
+        }
+        match self.lookup("__here__") {
+            Some(Value::Str(here)) if !here.is_empty() => std::path::Path::new(&here).join(path),
+            _ => std::path::PathBuf::from(path),
+        }
+    }
+
+    /// Lee y parsea el archivo de un export/of-import. El AST se filtra
+    /// (`Box::leak`) porque la tabla de funciones guarda referencias a
+    /// params/cuerpos con la vida del intérprete (acotado por la guarda
+    /// de profundidad de `export`).
+    fn load_export_program(
+        &self,
+        path: &str,
+    ) -> Result<(std::path::PathBuf, &'static [Stmt]), String> {
+        let full = self.resolve_export_path(path);
+        let src = std::fs::read_to_string(&full).map_err(|e| {
+            format!(
+                "export: no se pudo leer '{}' (buscado en '{}'): {}",
+                path,
+                full.display(),
+                e
+            )
+        })?;
+        let src = src.strip_prefix('\u{feff}').unwrap_or(&src);
+        let tokens =
+            crate::lexer::tokenize(src).map_err(|e| format!("export '{}': {}", path, e))?;
+        let program = crate::parser::Parser::new(tokens)
+            .parse_program()
+            .map_err(|e| format!("export '{}': {}", path, e))?;
+        Ok((full, Box::leak(program.into_boxed_slice())))
+    }
+
     /// Fija (primera vez) o verifica el modo de una función del
     /// usuario: compilada adentro de `compiled`, interpretada fuera.
     /// Mezclar es error, con el mensaje acordado.
@@ -693,6 +738,7 @@ impl<'a> Interpreter<'a> {
             | Stmt::CollectFrom { .. }
             | Stmt::AssemblyBlock { .. }
             | Stmt::Export(_)
+            | Stmt::ImportFromFile { .. }
             | Stmt::Break
             | Stmt::Continue => Ok(()),
         }
@@ -2782,34 +2828,7 @@ impl<'a> Interpreter<'a> {
                         path
                     ));
                 }
-                let here = match self.lookup("__here__") {
-                    Some(Value::Str(s)) => s,
-                    _ => String::new(),
-                };
-                let full = if std::path::Path::new(path).is_absolute() || here.is_empty() {
-                    std::path::PathBuf::from(path)
-                } else {
-                    std::path::Path::new(&here).join(path)
-                };
-                let src = std::fs::read_to_string(&full).map_err(|e| {
-                    format!(
-                        "export: no se pudo leer '{}' (buscado en '{}'): {}",
-                        path,
-                        full.display(),
-                        e
-                    )
-                })?;
-                let src = src.strip_prefix('\u{feff}').unwrap_or(&src);
-                let tokens =
-                    crate::lexer::tokenize(src).map_err(|e| format!("export '{}': {}", path, e))?;
-                let program = crate::parser::Parser::new(tokens)
-                    .parse_program()
-                    .map_err(|e| format!("export '{}': {}", path, e))?;
-                // La tabla de funciones del intérprete guarda referencias
-                // al AST (params/cuerpos); el programa exportado tiene
-                // que vivir lo que viva el intérprete. Se filtra el
-                // slice (acotado por MAX_EXPORT_DEPTH).
-                let program: &[Stmt] = Box::leak(program.into_boxed_slice());
+                let (full, program) = self.load_export_program(path)?;
                 // __here__/__out__ pasan al hijo mientras corre y se
                 // restauran al salir (los exports anidados resuelven
                 // contra SU carpeta).
@@ -2863,6 +2882,81 @@ impl<'a> Interpreter<'a> {
                     }
                 }
                 result?;
+                Ok(Flow::Normal)
+            }
+            Stmt::ImportFromFile { path, members } => {
+                // `of "archivo.tlang" export fn1, fn2 alias x`: trae
+                // SOLO las funciones pedidas (let/tree), sin ejecutar
+                // las demás sentencias del archivo. Se registran igual
+                // que una declaración local (modo fijo reseteado).
+                let (_full, program) = self.load_export_program(path)?;
+                for (name, alias) in members {
+                    let local = alias.clone().unwrap_or_else(|| name.clone());
+                    let mut imported = false;
+                    for stmt in program {
+                        match stmt {
+                            Stmt::FnDecl {
+                                name: fname,
+                                params,
+                                body,
+                            } if fname == name => {
+                                self.functions
+                                    .insert(local.clone(), (params.as_slice(), body.as_slice()));
+                                self.tree_functions.remove(&local);
+                                self.contracts.remove(&local);
+                                self.fn_kinds.remove(&local);
+                                imported = true;
+                                break;
+                            }
+                            Stmt::TreeDecl {
+                                name: fname,
+                                params,
+                                ret,
+                                needs,
+                                gives,
+                                body,
+                            } if fname == name => {
+                                self.tree_functions
+                                    .insert(local.clone(), (params.as_slice(), body.as_slice()));
+                                self.functions.remove(&local);
+                                self.contracts.insert(
+                                    local.clone(),
+                                    Contract {
+                                        params: params.clone(),
+                                        ret: ret.clone(),
+                                        needs: needs.clone(),
+                                        gives: gives.clone(),
+                                    },
+                                );
+                                self.fn_kinds.remove(&local);
+                                imported = true;
+                                break;
+                            }
+                            _ => {}
+                        }
+                    }
+                    if !imported {
+                        let available: Vec<String> = program
+                            .iter()
+                            .filter_map(|stmt| match stmt {
+                                Stmt::FnDecl { name, .. } | Stmt::TreeDecl { name, .. } => {
+                                    Some(name.clone())
+                                }
+                                _ => None,
+                            })
+                            .collect();
+                        return Err(format!(
+                            "export: el archivo '{}' no define la función '{}' (definidas: {})",
+                            path,
+                            name,
+                            if available.is_empty() {
+                                "ninguna".to_string()
+                            } else {
+                                available.join(", ")
+                            }
+                        ));
+                    }
+                }
                 Ok(Flow::Normal)
             }
             Stmt::Collect { name, alias } => {

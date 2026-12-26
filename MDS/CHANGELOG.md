@@ -23,6 +23,9 @@
   carpeta, resuelto contra `__here__`) compartiendo estado con el
   programa actual; guarda anti-ciclos. En el REPL además:
   `/export <archivo>`.
+- **Importar funciones de un hermano:** `of "archivo.tlang" export fn1, fn2 alias x`
+  trae solo las funciones pedidas (`let`/`tree`) sin ejecutar el resto
+  del archivo; una función inexistente da error listando las definidas.
 
 ## 1.6.0 — 2026-12-24
 

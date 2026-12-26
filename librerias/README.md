@@ -94,6 +94,11 @@ carpeta—; absoluta también vale. Un ciclo de exports se corta con
 error a los 16 niveles. En el REPL: `/export <archivo>` (y la
 sentencia, tipeada en el buffer, también funciona).
 
+Y para importar **solo funciones** (sin ejecutar el resto del
+archivo): `of "archivo.tlang" export fn1, fn2 alias x` —acepta
+`let` y `tree`, resuelve igual que `export` (misma carpeta) y una
+función inexistente da error listando las definidas.
+
 ## `computer`
 
 Información del equipo donde corre AFT:

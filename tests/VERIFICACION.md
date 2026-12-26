@@ -3,7 +3,7 @@
 > Estado: **verificada** (CPU; el backend CUDA espera prueba en GPU
 > real, ver la última ronda). Las rondas al final registran resultados
 > reales; la suite completa y `scripts/check.ps1` se ejecutaron por
-> última vez el 2026-12-24: **572 tests pasados, 0 fallidos,
+> última vez el 2026-12-24: **577 tests pasados, 0 fallidos,
 > 3 ignorados** en ambos modos de compilación (con y sin `--features
 > cuda`) y GUI **9/9 PASS** (`RESULTADO: OK`).
 
@@ -2400,6 +2400,12 @@ prueba; no se publicó un estable 1.5.14 propio).
   REPL también va como comando shell `/export <archivo>` (con
   comillas envolventes toleradas). +5 tests en `tests/export.rs`.
   Suite: **572 tests pasados, 0 fallidos, 3 ignorados**.
+- **`of "archivo" export fn`:** import selectivo de funciones
+  (`let`/`tree`, con alias por miembro) desde un `.tlang` hermano sin
+  ejecutar sus demás sentencias; función inexistente = error que
+  lista las definidas. El `check` estático admite los nombres
+  importados sin tocar disco. +5 tests en `tests/export.rs`. Suite:
+  **577 tests pasados, 0 fallidos, 3 ignorados**.
 
 
 

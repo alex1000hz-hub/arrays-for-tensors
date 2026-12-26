@@ -42,6 +42,10 @@ pub enum Stmt {
         instrs: Vec<AssemblyInstr>,
     },
     Export(String),
+    ImportFromFile {
+        path: String,
+        members: Vec<(String, Option<String>)>,
+    },
     Collect {
         name: String,
         alias: Option<String>,

@@ -379,6 +379,9 @@ commit de referencia.
   `.tlang` hermano (misma carpeta, resuelto contra `__here__`)
   compartiendo estado, con guarda anti-ciclos (16 niveles). También
   comando shell `/export <archivo>` en el REPL. **Hecho.**
+- [x] **Importar funciones con `of "archivo" export fn`** (pedido del
+  usuario): trae solo las funciones pedidas (let/tree, con alias) sin
+  ejecutar el resto del archivo hermano. **Hecho.**
 
 ### Medianas, muy de lenguaje
 
