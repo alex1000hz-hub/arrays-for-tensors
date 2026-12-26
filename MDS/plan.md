@@ -414,3 +414,16 @@ commit de referencia.
 Orden sugerido: diccionarios + `lista()` (un PR) → `check` →
 interpolación. Al cerrar cada ítem: test + doc (README de librerías o
 `MDS/BASE.md` si es sintaxis core) + tildar acá con el commit.
+
+### Rápidas II (2026-12-26, segunda tanda)
+
+- [x] **Merge de diccionarios con `+`**: `base + {lr := 0.5}` fusiona
+  Models como expresión (la derecha gana en claves repetidas).
+- [x] **`keys()` / `values()` / `len` en Model**: propiedades y métodos;
+  un campo con ese nombre manda primero (retrocompatible).
+- [x] **Comprehensions con varios `for`**: `[f(x, y) for x in xs for y
+  in ys if ...]` anida generadores compartiendo scope.
+- [x] **Literales `0x`/`0b`/`0o` y shebang** `#!/usr/bin/env tensorlang`
+  como primera línea del archivo.
+- [x] **`const NOMBRE = valor`**: reasignar o redeclarar con `let` es
+  error de runtime con el nombre en el mensaje.

@@ -5,7 +5,8 @@ use std::io::{self, BufRead, Write};
 use std::rc::Rc;
 
 use crate::ast::{
-    AssemblyInstr, AssemblyOperand, BinOp, Expr, IndexArg, InterpPart, ModelItem, Stmt, UnOp,
+    AssemblyInstr, AssemblyOperand, BinOp, CompGen, Expr, IndexArg, InterpPart, ModelItem, Stmt,
+    UnOp,
 };
 use crate::tensor::{
     check_shape_limit, format_shape, DType, Device, ElemOp, ReduceKind, Selection, Tensor,
@@ -334,7 +335,7 @@ fn collect_defined(stmts: &[Stmt], defined: &mut HashSet<String>) -> Result<(), 
                 }
                 collect_defined(body, defined)?;
             }
-            Stmt::Let { name, .. } | Stmt::Assign(name, _) => {
+            Stmt::Let { name, .. } | Stmt::Assign(name, _) | Stmt::ConstDecl { name, .. } => {
                 defined.insert(name.clone());
             }
             Stmt::For { var, body, .. } | Stmt::ForEach { var, body, .. } => {
@@ -397,6 +398,7 @@ fn collect_defined(stmts: &[Stmt], defined: &mut HashSet<String>) -> Result<(), 
 fn check_calls_stmt(stmt: &Stmt, defined: &HashSet<String>) -> Result<(), String> {
     match stmt {
         Stmt::Let { value, .. }
+        | Stmt::ConstDecl { value, .. }
         | Stmt::Assign(_, value)
         | Stmt::Return(value)
         | Stmt::Expr(value) => check_calls_expr(value, defined),
@@ -550,16 +552,13 @@ fn check_calls_expr(expr: &Expr, defined: &HashSet<String>) -> Result<(), String
             }
             Ok(())
         }
-        Expr::Comprehension {
-            value,
-            iterable,
-            cond,
-            ..
-        } => {
+        Expr::Comprehension { value, gens } => {
             check_calls_expr(value, defined)?;
-            check_calls_expr(iterable, defined)?;
-            if let Some(cond) = cond {
-                check_calls_expr(cond, defined)?;
+            for gen in gens {
+                match gen {
+                    CompGen::For(_, iterable) => check_calls_expr(iterable, defined)?,
+                    CompGen::If(cond) => check_calls_expr(cond, defined)?,
+                }
             }
             Ok(())
         }
@@ -674,6 +673,9 @@ struct Interpreter<'a> {
     /// Bloques `test "..."` registrados al correr (solo corren con
     /// `tensorlang test`, nunca en la corrida normal).
     test_blocks: Vec<(String, &'a [Stmt])>,
+    /// Nombres declarados con `const`: no se pueden reasignar ni
+    /// redeclarar con `let`.
+    consts: HashSet<String>,
 }
 
 impl<'a> Interpreter<'a> {
@@ -694,6 +696,7 @@ impl<'a> Interpreter<'a> {
             compiled_depth: 0,
             export_depth: 0,
             test_blocks: Vec::new(),
+            consts: HashSet::new(),
         }
     }
 
@@ -735,6 +738,146 @@ impl<'a> Interpreter<'a> {
         Ok((full, Box::leak(program.into_boxed_slice())))
     }
 
+    /// Ítems iterables de una comprehension (mismo criterio que el
+    /// bucle `for ... in`): lista, tensor 1D o stringt por caracteres.
+    fn comp_items(&self, iter_value: Value) -> Result<Vec<Value>, String> {
+        match iter_value {
+            Value::List(items) => Ok(items),
+            Value::Tensor(tensor) => {
+                if tensor.ndim() != 1 {
+                    return Err(format!(
+                        "la comprehension sobre un tensor espera un tensor 1D, pero se obtuvo la forma {}",
+                        format_shape(tensor.shape())
+                    ));
+                }
+                Ok(tensor.data().iter().map(|v| Value::Decimal(*v)).collect())
+            }
+            Value::Var(handle) => {
+                let data = handle.borrow().data.clone();
+                if data.ndim() != 1 {
+                    return Err(format!(
+                        "la comprehension sobre un tensor espera un tensor 1D, pero se obtuvo la forma {}",
+                        format_shape(data.shape())
+                    ));
+                }
+                Ok(data.data().iter().map(|v| Value::Decimal(*v)).collect())
+            }
+            Value::Str(text) => Ok(text.chars().map(|c| Value::Str(c.to_string())).collect()),
+            other => Err(format!(
+                "la comprehension espera una lista, un tensor 1D o un stringt iterable, pero se obtuvo {}",
+                other.type_name()
+            )),
+        }
+    }
+
+    /// Recorre los generadores de una comprehension en orden: cada
+    /// `for` anida sobre los anteriores (comparten el scope que ya
+    /// pusheó el brazo caller) y cada `if` filtra en su nivel.
+    fn eval_comp_gens(
+        &mut self,
+        value: &Expr,
+        gens: &[CompGen],
+        out: &mut Vec<Value>,
+    ) -> Result<(), String> {
+        if gens.is_empty() {
+            out.push(self.eval_expr(value)?);
+            return Ok(());
+        }
+        match &gens[0] {
+            CompGen::If(cond) => {
+                let keep = match self.eval_expr(cond)? {
+                    Value::Bool(b) => b,
+                    Value::Number(n) => n != 0,
+                    Value::Decimal(d) => d != 0.0,
+                    other => {
+                        return Err(format!(
+                            "el 'if' de la comprehension espera una condición bool, pero se obtuvo {}",
+                            other.type_name()
+                        ));
+                    }
+                };
+                if keep {
+                    self.eval_comp_gens(value, &gens[1..], out)
+                } else {
+                    Ok(())
+                }
+            }
+            CompGen::For(var, iterable) => {
+                let iter_value = self.eval_expr(iterable)?;
+                let items = self.comp_items(iter_value)?;
+                if items.len() > MAX_LOOP_STEPS {
+                    return Err(format!(
+                        "la comprehension tiene demasiados elementos (máximo {})",
+                        MAX_LOOP_STEPS
+                    ));
+                }
+                for item in items {
+                    self.steps += 1;
+                    if self.steps > MAX_LOOP_STEPS {
+                        return Err(format!(
+                            "Límite de pasos del bucle alcanzado (máximo {})",
+                            MAX_LOOP_STEPS
+                        ));
+                    }
+                    self.define(var.clone(), item);
+                    self.eval_comp_gens(value, &gens[1..], out)?;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Métodos de un `model` (diccionario): `keys()`, `values()`, `len`.
+    /// Un campo con ese nombre manda primero (puede ser una función
+    /// guardada como campo); si no, van las utilidades builtin.
+    fn model_method(
+        &mut self,
+        fields: &[(String, Value)],
+        name: &str,
+        args: &[Value],
+    ) -> Result<Value, String> {
+        if let Some((_, value)) = fields.iter().find(|(k, _)| k == name) {
+            let callee = value.clone();
+            return self.call_value(callee, args);
+        }
+        let expect_zero = |label: &str| -> Result<(), String> {
+            if args.is_empty() {
+                Ok(())
+            } else {
+                Err(format!(
+                    "'{}' no espera argumentos, pero recibió {}",
+                    label,
+                    args.len()
+                ))
+            }
+        };
+        match name {
+            "keys" => {
+                expect_zero(name)?;
+                Ok(Value::List(
+                    fields
+                        .iter()
+                        .map(|(k, _)| Value::Str(k.clone()))
+                        .collect(),
+                ))
+            }
+            "values" => {
+                expect_zero(name)?;
+                Ok(Value::List(
+                    fields.iter().map(|(_, v)| v.clone()).collect(),
+                ))
+            }
+            "len" | "length" | "size" => {
+                expect_zero(name)?;
+                Ok(Value::Number(fields.len() as i64))
+            }
+            _ => Err(format!(
+                "'model' no tiene el método '{}'. Métodos: keys, values, len (y acceso por campo .nombre)",
+                name
+            )),
+        }
+    }
+
     /// Fija (primera vez) o verifica el modo de una función del
     /// usuario: compilada adentro de `compiled`, interpretada fuera.
     /// Mezclar es error, con el mensaje acordado.
@@ -766,6 +909,7 @@ impl<'a> Interpreter<'a> {
     fn compile_check_stmt(&self, stmt: &Stmt) -> Result<(), String> {
         match stmt {
             Stmt::Let { value, .. }
+            | Stmt::ConstDecl { value, .. }
             | Stmt::Assign(_, value)
             | Stmt::Return(value)
             | Stmt::Expr(value) => self.compile_check_expr(value),
@@ -909,16 +1053,13 @@ impl<'a> Interpreter<'a> {
                 }
                 Ok(())
             }
-            Expr::Comprehension {
-                value,
-                iterable,
-                cond,
-                ..
-            } => {
+            Expr::Comprehension { value, gens } => {
                 self.compile_check_expr(value)?;
-                self.compile_check_expr(iterable)?;
-                if let Some(cond) = cond {
-                    self.compile_check_expr(cond)?;
+                for gen in gens {
+                    match gen {
+                        CompGen::For(_, iterable) => self.compile_check_expr(iterable)?,
+                        CompGen::If(cond) => self.compile_check_expr(cond)?,
+                    }
                 }
                 Ok(())
             }
@@ -2800,11 +2941,29 @@ impl<'a> Interpreter<'a> {
 
     fn exec_stmt(&mut self, stmt: &'a Stmt) -> Result<Flow, String> {
         match stmt {
+            Stmt::ConstDecl { name, value } => {
+                if self.consts.contains(name) {
+                    return Err(format!(
+                        "'{}' ya está declarada como const (no se puede redeclarar)",
+                        name
+                    ));
+                }
+                let evaluated = self.eval_expr(value)?;
+                self.define(name.clone(), evaluated);
+                self.consts.insert(name.clone());
+                Ok(Flow::Normal)
+            }
             Stmt::Let {
                 name,
                 declared_type,
                 value,
             } => {
+                if self.consts.contains(name) {
+                    return Err(format!(
+                        "'{}' está declarada como const (no se puede redeclarar con let)",
+                        name
+                    ));
+                }
                 let evaluated = self.eval_expr(value)?;
                 let validated = validate_type(name, declared_type.as_deref(), evaluated)?;
                 self.define(name.clone(), validated);
@@ -3152,6 +3311,12 @@ impl<'a> Interpreter<'a> {
             }
             Stmt::Return(expr) => Ok(Flow::Return(self.eval_expr(expr)?)),
             Stmt::Assign(name, expr) => {
+                if self.consts.contains(name) {
+                    return Err(format!(
+                        "'{}' está declarada como const (no se puede reasignar)",
+                        name
+                    ));
+                }
                 let value = self.eval_expr(expr)?;
                 self.assign(name, value)?;
                 Ok(Flow::Normal)
@@ -3441,91 +3606,10 @@ impl<'a> Interpreter<'a> {
                 }
                 Ok(Value::Model(evaluated))
             }
-            Expr::Comprehension {
-                value,
-                var,
-                iterable,
-                cond,
-            } => {
-                let iter_value = self.eval_expr(iterable)?;
-                let items: Vec<Value> = match iter_value {
-                    Value::List(items) => items,
-                    Value::Tensor(tensor) => {
-                        if tensor.ndim() != 1 {
-                            return Err(format!(
-                                "la comprehension sobre un tensor espera un tensor 1D, pero se obtuvo la forma {}",
-                                format_shape(tensor.shape())
-                            ));
-                        }
-                        tensor.data().iter().map(|v| Value::Decimal(*v)).collect()
-                    }
-                    Value::Var(handle) => {
-                        let data = handle.borrow().data.clone();
-                        if data.ndim() != 1 {
-                            return Err(format!(
-                                "la comprehension sobre un tensor espera un tensor 1D, pero se obtuvo la forma {}",
-                                format_shape(data.shape())
-                            ));
-                        }
-                        data.data().iter().map(|v| Value::Decimal(*v)).collect()
-                    }
-                    Value::Str(text) => text.chars().map(|c| Value::Str(c.to_string())).collect(),
-                    other => {
-                        return Err(format!(
-                            "la comprehension espera una lista, un tensor 1D o un stringt iterable, pero se obtuvo {}",
-                            other.type_name()
-                        ));
-                    }
-                };
-                if items.len() > MAX_LOOP_STEPS {
-                    return Err(format!(
-                        "la comprehension tiene demasiados elementos (máximo {})",
-                        MAX_LOOP_STEPS
-                    ));
-                }
+            Expr::Comprehension { value, gens } => {
                 self.scopes.push(HashMap::new());
                 let mut out: Vec<Value> = Vec::new();
-                let mut result: Result<(), String> = Ok(());
-                for item in items {
-                    self.steps += 1;
-                    if self.steps > MAX_LOOP_STEPS {
-                        result = Err(format!(
-                            "Límite de pasos del bucle alcanzado (máximo {})",
-                            MAX_LOOP_STEPS
-                        ));
-                        break;
-                    }
-                    self.define(var.clone(), item);
-                    let keep = match cond {
-                        None => true,
-                        Some(cond_expr) => match self.eval_expr(cond_expr) {
-                            Ok(Value::Bool(b)) => b,
-                            Ok(Value::Number(n)) => n != 0,
-                            Ok(Value::Decimal(d)) => d != 0.0,
-                            Ok(other) => {
-                                result = Err(format!(
-                                    "el 'if' de la comprehension espera una condición bool, pero se obtuvo {}",
-                                    other.type_name()
-                                ));
-                                break;
-                            }
-                            Err(e) => {
-                                result = Err(e);
-                                break;
-                            }
-                        },
-                    };
-                    if !keep {
-                        continue;
-                    }
-                    match self.eval_expr(value) {
-                        Ok(v) => out.push(v),
-                        Err(e) => {
-                            result = Err(e);
-                            break;
-                        }
-                    }
-                }
+                let result = self.eval_comp_gens(value, gens, &mut out);
                 self.scopes.pop();
                 result?;
                 Ok(Value::List(out))
@@ -3578,6 +3662,9 @@ impl<'a> Interpreter<'a> {
                 if let Value::Format(id) = &receiver_value {
                     let id = *id;
                     return crate::libraries::format_method(id, name, &evaluated_args);
+                }
+                if let Value::Model(fields) = &receiver_value {
+                    return self.model_method(fields, name, &evaluated_args);
                 }
                 if let Value::File(id) = &receiver_value {
                     let id = *id;
@@ -3714,6 +3801,18 @@ impl<'a> Interpreter<'a> {
 
         match op {
             BinOp::Add => match (&left, &right) {
+                (Value::Model(a), Value::Model(b)) => {
+                    // Merge de diccionarios: la derecha pisa a la izquierda.
+                    let mut merged: Vec<(String, Value)> = a.clone();
+                    for (k2, v2) in b {
+                        if let Some(existing) = merged.iter_mut().find(|(k, _)| k == k2) {
+                            existing.1 = v2.clone();
+                        } else {
+                            merged.push((k2.clone(), v2.clone()));
+                        }
+                    }
+                    Ok(Value::Model(merged))
+                }
                 (Value::Str(_), _) | (_, Value::Str(_)) => {
                     let combined = format!("{}{}", left, right);
                     check_text_limit("El operador '+'", &combined)?;
@@ -5069,15 +5168,28 @@ impl<'a> Interpreter<'a> {
                 Ok(value)
             }
             Value::Model(fields) => {
-                for (field_name, field_value) in fields {
+                for (field_name, field_value) in &fields {
                     if field_name == member {
-                        return Ok(field_value);
+                        return Ok(field_value.clone());
                     }
                 }
-                Err(format!(
-                    "El modelo no tiene el campo '{}' (se esperaba un campo del modelo)",
-                    member
-                ))
+                // Sin campo con ese nombre: propiedades builtin del Model.
+                match member {
+                    "keys" => Ok(Value::List(
+                        fields
+                            .iter()
+                            .map(|(k, _)| Value::Str(k.clone()))
+                            .collect(),
+                    )),
+                    "values" => Ok(Value::List(
+                        fields.iter().map(|(_, v)| v.clone()).collect(),
+                    )),
+                    "len" | "length" | "size" => Ok(Value::Number(fields.len() as i64)),
+                    _ => Err(format!(
+                        "El modelo no tiene el campo '{}' (se esperaba un campo del modelo)",
+                        member
+                    )),
+                }
             }
             Value::Str(text) => match member {
                 "len" | "length" | "size" => Ok(Value::Number(text.chars().count() as i64)),

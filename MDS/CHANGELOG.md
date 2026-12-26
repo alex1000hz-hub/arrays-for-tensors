@@ -19,6 +19,9 @@
   `lista(a, b, ...)` heterogénea garantizada.
 - **`tensorlang check <archivo>`:** chequeo estático sin ejecutar
   (sintaxis + división por cero literal + funciones no definidas).
+- **Rápidas II:** merge de diccionarios con `+`, `keys()`/`values()`/`len`
+  en Models, comprehensions con varios `for`, literales `0x`/`0b`/`0o`,
+  shebang `#!/usr/bin/env tensorlang` y declaraciones `const`.
 - **`export "archivo.tlang"`:** ejecuta un `.tlang` hermano (misma
   carpeta, resuelto contra `__here__`) compartiendo estado con el
   programa actual; guarda anti-ciclos. En el REPL además:

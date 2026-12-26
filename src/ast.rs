@@ -46,6 +46,10 @@ pub enum Stmt {
         path: String,
         members: Vec<(String, Option<String>)>,
     },
+    ConstDecl {
+        name: String,
+        value: Expr,
+    },
     TestBlock {
         name: String,
         body: Vec<Stmt>,
@@ -106,6 +110,14 @@ pub enum AssemblyOperand {
     Reg(String),
 }
 
+/// Generador de una comprehension: `for x in iterable` o un filtro
+/// `if cond`. Varios `for` anidan como bucles anidados.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CompGen {
+    For(String, Box<Expr>),
+    If(Box<Expr>),
+}
+
 /// Parte de un string interpolado `i"..."`: texto literal o una
 /// expresión entre `[]` (con formato opcional `:.Nf`).
 #[derive(Debug, Clone, PartialEq)]
@@ -123,9 +135,7 @@ pub enum Expr {
     ModelLit(Vec<(String, Expr)>),
     Comprehension {
         value: Box<Expr>,
-        var: String,
-        iterable: Box<Expr>,
-        cond: Option<Box<Expr>>,
+        gens: Vec<CompGen>,
     },
     Bool(bool),
     Var(String),

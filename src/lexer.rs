@@ -67,6 +67,14 @@ pub fn tokenize(src: &str) -> Result<Vec<Token>, String> {
     let mut i: usize = 0;
     let mut line: usize = 1;
 
+    // Shebang al inicio del archivo (`#!/usr/bin/env tensorlang`):
+    // se salta hasta el fin de la primera línea.
+    if chars.len() >= 2 && chars[0] == '#' && chars[1] == '!' {
+        while i < chars.len() && chars[i] != '\n' {
+            i += 1;
+        }
+    }
+
     while i < chars.len() {
         let c = chars[i];
 
@@ -144,40 +152,80 @@ pub fn tokenize(src: &str) -> Result<Vec<Token>, String> {
             }
             _ if c.is_ascii_digit() => {
                 let start = i;
-                while i < chars.len() && chars[i].is_ascii_digit() {
-                    i += 1;
-                }
-                let is_decimal = i < chars.len()
-                    && chars[i] == '.'
-                    && chars.get(i + 1).is_some_and(|next| next.is_ascii_digit());
-                if is_decimal {
-                    i += 1;
-                    while i < chars.len() && chars[i].is_ascii_digit() {
+                if c == '0'
+                    && i + 1 < chars.len()
+                    && matches!(chars[i + 1], 'x' | 'X' | 'b' | 'B' | 'o' | 'O')
+                {
+                    // Literal con radix: 0xFF, 0b1010, 0o17.
+                    let (radix, prefix) = match chars[i + 1] {
+                        'x' | 'X' => (16, 'x'),
+                        'b' | 'B' => (2, 'b'),
+                        _ => (8, 'o'),
+                    };
+                    i += 2;
+                    let dstart = i;
+                    while i < chars.len() && chars[i].is_ascii_alphanumeric() {
                         i += 1;
                     }
-                    let text: String = chars[start..i].iter().collect();
-                    let value: f64 = text.parse().map_err(|_| {
+                    let text: String = chars[dstart..i].iter().collect();
+                    if text.is_empty() || !text.chars().all(|ch| ch.is_digit(radix)) {
+                        return Err(format!(
+                            "Error en línea {}: literal inválido '0{}{}'",
+                            line, prefix, text
+                        ));
+                    }
+                    if i < chars.len() && chars[i] == '.' {
+                        return Err(format!(
+                            "Error en línea {}: notación con punto no soportada en literales 0x/0b/0o",
+                            line
+                        ));
+                    }
+                    let value = i64::from_str_radix(&text, radix).map_err(|_| {
                         format!(
-                            "Error en línea {}: número decimal inválido '{}'",
-                            line, text
-                        )
-                    })?;
-                    tokens.push(Token {
-                        kind: TokenKind::Decimal(value),
-                        line,
-                    });
-                } else {
-                    let text: String = chars[start..i].iter().collect();
-                    let value: i64 = text.parse().map_err(|_| {
-                        format!(
-                            "Error en línea {}: número entero fuera de rango '{}'",
-                            line, text
+                            "Error en línea {}: número entero fuera de rango '0{}{}'",
+                            line, prefix, text
                         )
                     })?;
                     tokens.push(Token {
                         kind: TokenKind::Number(value),
                         line,
                     });
+                } else {
+                    while i < chars.len() && chars[i].is_ascii_digit() {
+                        i += 1;
+                    }
+                    let is_decimal = i < chars.len()
+                        && chars[i] == '.'
+                        && chars.get(i + 1).is_some_and(|next| next.is_ascii_digit());
+                    if is_decimal {
+                        i += 1;
+                        while i < chars.len() && chars[i].is_ascii_digit() {
+                            i += 1;
+                        }
+                        let text: String = chars[start..i].iter().collect();
+                        let value: f64 = text.parse().map_err(|_| {
+                            format!(
+                                "Error en línea {}: número decimal inválido '{}'",
+                                line, text
+                            )
+                        })?;
+                        tokens.push(Token {
+                            kind: TokenKind::Decimal(value),
+                            line,
+                        });
+                    } else {
+                        let text: String = chars[start..i].iter().collect();
+                        let value: i64 = text.parse().map_err(|_| {
+                            format!(
+                                "Error en línea {}: número entero fuera de rango '{}'",
+                                line, text
+                            )
+                        })?;
+                        tokens.push(Token {
+                            kind: TokenKind::Number(value),
+                            line,
+                        });
+                    }
                 }
             }
             _ if c.is_alphabetic() || c == '_' => {

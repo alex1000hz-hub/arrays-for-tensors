@@ -88,7 +88,14 @@ let dobles = [x * 2 for x in lista(1, 2, 3)]       // [2, 4, 6]
 let grandes = [x for x in dobles if x > 2]          // [4, 6]
 ```
 
-La variable del `for` no fuga fuera de la comprehension.
+La variable del `for` no fuga fuera de la comprehension. Varios `for`
+anidan como bucles (`[f(x, y) for x in xs for y in ys if ...]`).
+
+Se puede fusionar con `+` (`base + {lr := 0.5}`; la derecha gana) e
+iterar un diccionario con `cfg.keys()` / `cfg.values()` / `cfg.len`
+(si hay un campo con ese nombre, el campo manda). Extras de sintaxis:
+literales `0xFF`/`0b1010`/`0o17`, shebang `#!/usr/bin/env tensorlang`
+como primera línea, y `const NOMBRE = valor` (no reasignable).
 
 Y `tensorlang check <archivo.tlang>` chequea sin ejecutar: sintaxis,
 división/módulo por cero literal (etapa de compilación) y llamadas a

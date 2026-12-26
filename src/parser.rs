@@ -1,6 +1,6 @@
 use crate::ast::{
-    AssemblyInstr, AssemblyOperand, BinOp, Expr, IndexArg, InterpPart, ModelItem, Program, Stmt,
-    UnOp,
+    AssemblyInstr, AssemblyOperand, BinOp, CompGen, Expr, IndexArg, InterpPart, ModelItem, Program,
+    Stmt, UnOp,
 };
 use crate::lexer::{Token, TokenKind};
 
@@ -287,6 +287,13 @@ impl Parser {
                     _ => unreachable!("el guard ya verificó el stringt"),
                 }
             }
+            TokenKind::Identifier(word)
+                if word == "const"
+                    && matches!(self.peek_kind_at(1), TokenKind::Identifier(_))
+                    && matches!(self.peek_kind_at(2), TokenKind::Assign) =>
+            {
+                self.parse_const_decl()
+            }
             TokenKind::Identifier(_) if matches!(self.peek_kind_at(1), TokenKind::Assign) => {
                 self.parse_assign()
             }
@@ -511,6 +518,21 @@ impl Parser {
         };
         let body = self.parse_block()?;
         Ok(Stmt::TestBlock { name, body })
+    }
+
+    /// `const NOMBRE = valor`: como `let`, pero el nombre queda fijo
+    /// (reasignar o redeclarar con `let` es error en runtime).
+    /// Contextual: `const` solo abre esto si sigue `<nombre> =`.
+    fn parse_const_decl(&mut self) -> Result<Stmt, String> {
+        self.advance(); // const
+        let name =
+            self.expect_identifier("se esperaba el nombre de la constante después de 'const'")?;
+        self.expect(
+            &TokenKind::Assign,
+            "se esperaba '=' después del nombre de la constante",
+        )?;
+        let value = self.parse_expr()?;
+        Ok(Stmt::ConstDecl { name, value })
     }
 
     fn parse_let(&mut self) -> Result<Stmt, String> {
@@ -1193,27 +1215,23 @@ impl Parser {
                 }
                 let first = self.parse_expr()?;
                 if matches!(self.peek_kind(), TokenKind::For) {
-                    // Comprehension: [valor for x in iterable (if cond)]
-                    self.advance(); // for
-                    let var = self.expect_identifier(
-                        "se esperaba el nombre de la variable del 'for' en la comprehension",
-                    )?;
-                    self.expect(
-                        &TokenKind::In,
-                        "se esperaba 'in' después de la variable (ej.: [x * 2 for x in xs])",
-                    )?;
-                    let iterable = self.parse_expr()?;
-                    let cond = if matches!(self.peek_kind(), TokenKind::Identifier(w) if w == "if")
-                    {
-                        self.advance();
-                        Some(Box::new(self.parse_expr()?))
-                    } else {
-                        None
-                    };
-                    if matches!(self.peek_kind(), TokenKind::For) {
-                        return Err(
-                            self.error("comprehensions con varios 'for' todavía no (uno solo)")
-                        );
+                    // Comprehension: [valor for x in it (if c) (for y in it2 ...)]
+                    let mut gens: Vec<CompGen> = Vec::new();
+                    while matches!(self.peek_kind(), TokenKind::For) {
+                        self.advance(); // for
+                        let var = self.expect_identifier(
+                            "se esperaba el nombre de la variable del 'for' en la comprehension",
+                        )?;
+                        self.expect(
+                            &TokenKind::In,
+                            "se esperaba 'in' después de la variable (ej.: [x * 2 for x in xs])",
+                        )?;
+                        let iterable = self.parse_expr()?;
+                        gens.push(CompGen::For(var, Box::new(iterable)));
+                        while matches!(self.peek_kind(), TokenKind::Identifier(w) if w == "if") {
+                            self.advance();
+                            gens.push(CompGen::If(Box::new(self.parse_expr()?)));
+                        }
                     }
                     self.expect(
                         &TokenKind::RBracket,
@@ -1221,9 +1239,7 @@ impl Parser {
                     )?;
                     return Ok(Expr::Comprehension {
                         value: Box::new(first),
-                        var,
-                        iterable: Box::new(iterable),
-                        cond,
+                        gens,
                     });
                 }
                 let mut elements: Vec<Expr> = vec![first];

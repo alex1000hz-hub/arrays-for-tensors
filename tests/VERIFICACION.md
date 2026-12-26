@@ -3,7 +3,7 @@
 > Estado: **verificada** (CPU; el backend CUDA espera prueba en GPU
 > real, ver la última ronda). Las rondas al final registran resultados
 > reales; la suite completa y `scripts/check.ps1` se ejecutaron por
-> última vez el 2026-12-24: **592 tests pasados, 0 fallidos,
+> última vez el 2026-12-24: **602 tests pasados, 0 fallidos,
 > 3 ignorados** en ambos modos de compilación (con y sin `--features
 > cuda`) y GUI **9/9 PASS** (`RESULTADO: OK`).
 
@@ -2425,6 +2425,16 @@ prueba; no se publicó un estable 1.5.14 propio).
   archivo). +3 tests en `tests/repl.rs` (persistencia, error que no
   corta, export dentro del REPL). Suite: **592 tests pasados,
   0 fallidos, 3 ignorados**.
+- **Rápidas II (segunda tanda):** merge de Models con `+` (la derecha
+  gana), `keys()`/`values()`/`len` como propiedad y método en Model
+  (un campo homónimo manda primero), comprehensions con varios `for`
+  anidados (`CompGen::For`/`If` recursivos compartiendo scope;
+  `MAX_LOOP_STEPS` también acá), literales `0x`/`0b`/`0o` en el lexer
+  (dígito inválido y punto decimal = errores claros), shebang salteado
+  solo en la posición 0 y `const` (contextual) con guarda en
+  `Assign`/`Let` vía registro `consts`. +10 tests en
+  `tests/rapidas.rs`. Suite: **602 tests pasados, 0 fallidos,
+  3 ignorados**; fmt/clippy limpios.
 - **Documentación de librerías auditada:** chequeo automático contra
   la tabla `member_names` (cada miembro tiene que aparecer en la
   sección de su librería del README). Gaps cerrados: aliases
