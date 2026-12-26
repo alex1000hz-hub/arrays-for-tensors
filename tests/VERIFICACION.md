@@ -2425,6 +2425,13 @@ prueba; no se publicó un estable 1.5.14 propio).
   archivo). +3 tests en `tests/repl.rs` (persistencia, error que no
   corta, export dentro del REPL). Suite: **592 tests pasados,
   0 fallidos, 3 ignorados**.
+- **Documentación de librerías auditada:** chequeo automático contra
+  la tabla `member_names` (cada miembro tiene que aparecer en la
+  sección de su librería del README). Gaps cerrados: aliases
+  `nuevo`/`new` en `formats`, predicados `dentro_*` completos en
+  `geometry`, `isometria_disco_inversa` con nombre exacto,
+  hiperbólicas delegadas en `metrics`, aliases en español de
+  `optimizers` y el proxy `notebooks.run`/`run_math` en `notebooks`.
 
 
 

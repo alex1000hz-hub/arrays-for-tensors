@@ -940,7 +940,7 @@ grados, salvo `grados_a_radianes`/`radianes_a_grados`.
 | `rectangulo(x, y, ancho, alto)` | `Model` | `esquina`, tamaños, `centro`, `area`, `perimetro` |
 | `triangulo(p1, p2, p3)` | `Model` | `p1..p3`, `centro`, `area`, `perimetro` |
 | `segmento(p1, p2)` | `Model` | `desde`, `hasta`, `longitud` |
-| `dentro_circulo(p, c)` y pares | `bool` | Punto dentro (el borde cuenta): circulo, rectangulo, triangulo, esfera, caja |
+| `dentro_circulo(p, c)`, `dentro_rectangulo(p, r)`, `dentro_triangulo(p, t)`, `dentro_esfera(p, e)`, `dentro_caja(p, c)` | `bool` | Punto dentro (el borde cuenta) |
 | `se_cruzan(a, b)` | `bool` | Solape entre rectángulos o entre cajas 3D |
 | `esfera(x, y, z, radio)` | `Model` | `centro`, `radio`, `diametro`, `area`, `volumen` |
 | `caja(x, y, z, ancho, alto, profundidad)` | `Model` | `esquina`, tamaños, `centro`, `area`, `volumen` |
@@ -1013,7 +1013,7 @@ la distancia hiperbólica.
 | `disco_a_klein(p)` / `klein_a_disco(p)` | lista | Cambio de coordenadas |
 | `disco_a_hiperboloide(p)` / `hiperboloide_a_disco(p)` | lista | Proyección estereográfica y su inversa |
 | `distancia_hiperboloide(p, q)` | `decimal` | Distancia de Lorentz: `acosh(z₁z₂ − x₁x₂ − y₁y₂)` |
-| `isometria_disco(a, grados, z)` / `..._inversa(...)` | lista | Automorfismo de Möbius e^{iθ}(z−a)/(1−āz) y su inversa |
+| `isometria_disco(a, grados, z)` / `isometria_disco_inversa(a, grados, z)` | lista | Automorfismo de Möbius e^{iθ}(z−a)/(1−āz) y su inversa |
 | `trasladar_semiplano(p, dx)` / `escalar_semiplano(p, f)` / `invertir_semiplano(p)` | lista | Isometrías del semiplano |
 | `triangulo_lados(a, b, c)` | `Model` | Lados → `angulos`, `defecto`, `area` (ley de cosenos hiperbólica) |
 | `triangulo_angulos(A, B, C)` | `Model` | Ángulos en grados → `lados`, `defecto`, `area` (ley dual) |
@@ -1042,6 +1042,7 @@ calcula sobre esos valores. Las pérdidas van en nats (log natural).
 
 | Bloque | Funciones |
 |---|---|
+| Hiperbólicas | `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh` (las mismas que en `hiperbolic`) |
 | Pérdida y predicción | `media`, `promedio_ventana(valores, n)`, `perplejidad(loss)` = e^loss (alias `ppl`), `bits_por_caracter(loss)` (alias `bpc`), `bits_por_byte(loss, caracteres, bytes)` (alias `bpb`), `gap(val, train)`, `accuracy(preds, reales)`, `accuracy_topk(ranked, reales, k)`, `entropia(probs)`, `mejor_val(losses)` → `Model{valor, paso}`, `eval(logits, targets)` → `Model{loss, accuracy, perplejidad, n}` (evaluate un dataset de una pasada), `split(datos, fraccion[, semilla])` → `Model{train, val}` (reparto determinista para validación) |
 | Salud del entrenamiento | `grad_norm(params)`, `norma_pesos(params)`, `num_params(params)`, `memoria_params(params)` (8 bytes por parámetro), `norma_tras_clip(norm, clip)`, `porcentaje_clip(normas, clip)`, `ratio_actualizacion(deltas, pesos)`, `contar_explosiones(valores)` (NaN/inf), `varianza`, `desviacion`, `pendiente` (regresión lineal), `lr_cosine(lr0, paso, total)`, `lr_escalones(lr0, paso, cada, factor)`, `lr_exponencial(lr0, paso, factor)` (los schedulers devuelven la tasa del paso: se aplican con `opt.set_lr(...)`) |
 | Rendimiento | `pasos_por_segundo`, `tokens_por_segundo`, `eta(segundos, paso, total)`, `tamano_checkpoint(params)`, `flops(num_params, tokens)` = 6·N·T, `epocas(pasos, batch, ejemplos)`, `tokens_vistos(pasos, batch, largo)` |
@@ -1069,7 +1070,9 @@ write(metrics.metricas_clasificacion([1, 1, 0], [1, 0, 0], 1).accuracy)
 Optimizar pesos y que el modelo pese menos, con `collect optimizers`
 (aliases `optimizadores` y `optimizar`). Se apoya en lo que ya existe
 (`adam(...)`, `opt.step()`, `.to(f32)`, `save_params(...)`) y suma el
-promedio móvil, la poda y la cuantización int8.
+promedio móvil, la poda y la cuantización int8. Casi todo tiene alias
+en español: `podar`, `crear_ema`, `actualizar_ema`, `aplicar_ema`,
+`restaurar_ema`, `contar_parametros` (y `tamano` por `tamano_bytes`).
 
 | Bloque | Funciones |
 |---|---|
@@ -1148,7 +1151,7 @@ guarda/carga los pesos con ese layout binario. Simple y a medida.
 
 | Llamada | Devuelve | Qué hace |
 |---|---|---|
-| `formats.formats(nombre[, ext])` (atajo `formato(...)`) | formato | Crea el formato: magic = nombre (1–8 bytes); la extensión se deriva del nombre en minúsculas salvo que se pase explícita |
+| `formats.formats(nombre[, ext])` (atajo `formato(...)`; alias `nuevo`/`new`) | formato | Crea el formato: magic = nombre (1–8 bytes); la extensión se deriva del nombre en minúsculas salvo que se pase explícita |
 | `f.guardar(ruta, params)` | bool | Guarda los tensores exactos (f64) |
 | `f.guardar_f32(ruta, params)` | bool | Guarda en f32 (mitad de bytes por valor; pierde precisión) |
 | `f.guardar_int8(ruta, params)` | bool | Guarda cuantizando cada tensor a int8 con su escala |
@@ -1195,7 +1198,8 @@ celdas) y las ejecuta desde AFT, con `collect notebooks`:
 | Llamada | Devuelve |
 |---|---|
 | `notebooks.file(ruta, "read")` | Modelo con `title`, `formula`, `strokes`, `result`, `procedure`, `numeric`, `engine`, `result_tensor`, `created` y `celdas` (los campos de la primera celda en la raíz; `celdas` es la `List` de todas) |
-| `run.math(nota)` | Modelo con `result`, `procedure` (numerado), `numeric`, `engine`, `formula`, `result_tensor`, `result_number` |
+| `notebooks.run` | Proxy `notebooks.run` (con `collect notebooks` también queda como `run`); de ahí sale `run.math(...)` |
+| `run.math(nota)` (miembro `run_math`) | Modelo con `result`, `procedure` (numerado), `numeric`, `engine`, `formula`, `result_tensor`, `result_number` |
 | `notebooks.file(ruta, "write", nota)` | `true` al guardar la nota en disco (tiene una celda) |
 | `notebooks.file(ruta, "write_split", nota)` | `true` al guardar el formato plano dividido: el `.note` solo con la formula y el `.resh` hermano solo con el resultado plano (`1+1` → `.note` en `1+1`, `.resh` en `2`) |
 | `notebooks.file(ruta, "write_note", nota)` / `"write_resh"` | `true` al guardar solo el `.note` plano (formula) o solo el `.resh` hermano (resultado) |
