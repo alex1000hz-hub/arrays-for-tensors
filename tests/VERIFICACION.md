@@ -2442,6 +2442,11 @@ prueba; no se publicó un estable 1.5.14 propio).
   `geometry`, `isometria_disco_inversa` con nombre exacto,
   hiperbólicas delegadas en `metrics`, aliases en español de
   `optimizers` y el proxy `notebooks.run`/`run_math` en `notebooks`.
+- **Configuraciones → Environment en la GUI GTK:** ítem nuevo debajo
+  de Shell en el popover del hamburguesa; el diálogo lista los
+  entornos presentes junto al exe (CLI/Default/Nuklear/tkinter)
+  detectados en disco, solo lectura. Verificado en vivo por captura
+  (menú + diálogo con detección real) y con el smoke de la GUI en 9/9.
 - **Elección de interfaz en el Setup:** el instalador pregunta
   Default (GTK4) / Nuklear / tkinter (Python) / Solo CLI antes de
   copiar (ventana modal propia en `setup_stub.c`, construida con

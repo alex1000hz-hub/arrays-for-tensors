@@ -29,6 +29,7 @@ typedef struct {
     GtkWidget *status;
     GtkWidget *run_button;
     GtkWidget *shell_popover; /* menú hamburguesa (popover con "Shell") */
+    GtkWidget *config_dialog; /* diálogo de configuraciones (o NULL) */
     GtkWidget *shell_bar;     /* barra de comandos de la shell */
     GtkWidget *shell_prompt;  /* etiqueta con la carpeta actual */
     GtkWidget *shell_entry;   /* entrada de comandos /run, /list, /cd */
@@ -807,6 +808,105 @@ static gboolean on_shell_key(GtkEventControllerKey *controller, guint keyval,
     return FALSE;
 }
 
+static void on_config_dialog_destroy(GtkWidget *window, gpointer user_data)
+{
+    App *app = (App *)user_data;
+    (void)window;
+    app->config_dialog = NULL;
+}
+
+static void on_config_close_clicked(GtkButton *button, gpointer user_data)
+{
+    (void)button;
+    gtk_window_destroy(GTK_WINDOW(user_data));
+}
+
+/* Configuraciones: muestra los entornos instalados junto al exe de
+ * la GUI (los que el Setup puede dejar: Default GTK4, Nuklear,
+ * tkinter y el CLI). Solo lectura: para cambiar de interfaz se
+ * reinstala eligiendo otra en el Setup. */
+static void on_config_menu_clicked(GtkButton *button, gpointer user_data)
+{
+    App *app = (App *)user_data;
+    GtkWidget *win, *box, *grid, *title, *hint, *close_btn;
+    char *dir;
+    int row;
+    static const struct {
+        const char *name;
+        const char *rel;
+    } envs[] = {
+        {"CLI (tensorlang.exe)", "tensorlang.exe"},
+        {"Default (GTK4)", "tensorlang-gui.exe"},
+        {"Nuklear", "tensorlang-nuklear.exe"},
+        {"tkinter (Python)", "gui_tk/tensorlang_tk.py"},
+    };
+    (void)button;
+    if (app->shell_popover != NULL)
+        gtk_popover_popdown(GTK_POPOVER(app->shell_popover));
+    if (app->config_dialog != NULL)
+    {
+        gtk_window_present(GTK_WINDOW(app->config_dialog));
+        return;
+    }
+
+    win = gtk_window_new();
+    app->config_dialog = win;
+    gtk_window_set_title(GTK_WINDOW(win), "Configuraciones");
+    gtk_window_set_default_size(GTK_WINDOW(win), 460, 300);
+    gtk_window_set_modal(GTK_WINDOW(win), TRUE);
+    if (app->window != NULL)
+        gtk_window_set_transient_for(GTK_WINDOW(win), GTK_WINDOW(app->window));
+    g_signal_connect(win, "destroy", G_CALLBACK(on_config_dialog_destroy), app);
+
+    box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+    gtk_widget_set_margin_start(box, 16);
+    gtk_widget_set_margin_end(box, 16);
+    gtk_widget_set_margin_top(box, 16);
+    gtk_widget_set_margin_bottom(box, 16);
+    gtk_window_set_child(GTK_WINDOW(win), box);
+
+    title = gtk_label_new("Environment");
+    gtk_widget_add_css_class(title, "title-2");
+    gtk_label_set_xalign(GTK_LABEL(title), 0.0);
+    gtk_box_append(GTK_BOX(box), title);
+
+    hint = gtk_label_new("Entornos detectados junto a la GUI (los que haya instalado el Setup). Para instalar otro, reinstalá y elegilo ahí.");
+    gtk_label_set_xalign(GTK_LABEL(hint), 0.0);
+    gtk_label_set_wrap(GTK_LABEL(hint), TRUE);
+    gtk_box_append(GTK_BOX(box), hint);
+
+    grid = gtk_grid_new();
+    gtk_grid_set_row_spacing(GTK_GRID(grid), 8);
+    gtk_grid_set_column_spacing(GTK_GRID(grid), 16);
+    gtk_box_append(GTK_BOX(box), grid);
+
+    dir = gui_exe_dir();
+    for (row = 0; row < 4; row++)
+    {
+        char *full = g_build_filename(dir, envs[row].rel, NULL);
+        gboolean present = g_file_test(full, G_FILE_TEST_EXISTS);
+        GtkWidget *name_l = gtk_label_new(envs[row].name);
+        GtkWidget *state_l = gtk_label_new(present ? "Instalado" : "No instalado");
+        GtkWidget *path_l = gtk_label_new(present ? full : "");
+        gtk_label_set_xalign(GTK_LABEL(name_l), 0.0);
+        gtk_label_set_xalign(GTK_LABEL(path_l), 0.0);
+        gtk_label_set_ellipsize(GTK_LABEL(path_l), PANGO_ELLIPSIZE_MIDDLE);
+        gtk_grid_attach(GTK_GRID(grid), name_l, 0, row, 1, 1);
+        gtk_grid_attach(GTK_GRID(grid), state_l, 1, row, 1, 1);
+        gtk_grid_attach(GTK_GRID(grid), path_l, 2, row, 1, 1);
+        gtk_widget_set_hexpand(path_l, TRUE);
+        g_free(full);
+    }
+    g_free(dir);
+
+    close_btn = gtk_button_new_with_label("Cerrar");
+    gtk_widget_set_halign(close_btn, GTK_ALIGN_END);
+    g_signal_connect(close_btn, "clicked", G_CALLBACK(on_config_close_clicked), win);
+    gtk_box_append(GTK_BOX(box), close_btn);
+
+    gtk_window_present(GTK_WINDOW(win));
+}
+
 static void on_shell_menu_clicked(GtkButton *button, gpointer user_data)
 {
     (void)button;
@@ -1223,6 +1323,18 @@ static void activate(GtkApplication *application, gpointer user_data)
     gtk_widget_set_tooltip_text(shell_item, "Abrir la shell (/run, /list, /cd)");
     g_signal_connect(shell_item, "clicked", G_CALLBACK(on_shell_menu_clicked), app);
     gtk_box_append(GTK_BOX(menu_box), shell_item);
+
+    GtkWidget *config_item = gtk_button_new();
+    gtk_widget_set_name(config_item, "shell-item");
+    GtkWidget *config_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *config_icon = gtk_image_new_from_icon_name("preferences-system-symbolic");
+    GtkWidget *config_label = gtk_label_new("Configuraciones");
+    gtk_box_append(GTK_BOX(config_row), config_icon);
+    gtk_box_append(GTK_BOX(config_row), config_label);
+    gtk_button_set_child(GTK_BUTTON(config_item), config_row);
+    gtk_widget_set_tooltip_text(config_item, "Configuraciones: entornos instalados");
+    g_signal_connect(config_item, "clicked", G_CALLBACK(on_config_menu_clicked), app);
+    gtk_box_append(GTK_BOX(menu_box), config_item);
     gtk_popover_set_child(GTK_POPOVER(menu_pop), menu_box);
     gtk_menu_button_set_popover(GTK_MENU_BUTTON(menu_button), menu_pop);
     gtk_header_bar_pack_start(GTK_HEADER_BAR(header), menu_button);

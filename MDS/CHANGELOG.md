@@ -16,6 +16,10 @@
   (GTK4) / Nuklear / tkinter (Python) / Solo CLI; cada modo poda lo
   no elegido del disco (el runtime GTK solo va en Default). Nuevas
   GUIs: `gui_nuklear/` (backend GDI vendorizado) y `gui_tk/`.
+- **Configuraciones en la GUI:** el menú hamburguesa suma
+  «Configuraciones» debajo de Shell; su sección Environment lista
+  los entornos instalados junto a la GUI (CLI, Default GTK4, Nuklear,
+  tkinter) detectados en disco.
 - **Diccionarios literales:** `{ clave := valor, ... }` como expresión
   crea un `model` inline (anidable; clave repetida gana la última),
   utilizable directo como overrides de `constructors.*`.

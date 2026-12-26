@@ -18,6 +18,7 @@ editor de codigo arriba, salida del programa abajo.
   en el panel **Salida** (borra los logs mostrados de la última ejecución).
 - Boton de copiar (icono de copiar en negro, en la barra de titulo): copia todo el código del editor al portapapeles, listo para pegar en otro lado.
 - **Shell** (menu hamburguesa, esquina superior izquierda -> **Shell**): abre una barra de comandos sobre el estado donde se escriben `/run <archivo>`, `/list files` y `/cd <ruta>` (encadenables con `&&`); la salida va al panel **Salida**. `Esc` o `/exit` la oculta. Tras `/cd`, `/run archivo` alcanza con el nombre del archivo.
+- **Configuraciones** (mismo menú, debajo de Shell): abre el diálogo de configuraciones con la sección **Environment**, que lista los entornos instalados junto a la GUI (CLI, Default GTK4, Nuklear, tkinter) detectados en disco, con su ruta. Solo lectura: para cambiar de interfaz se reinstala eligiendo otra en el Setup.
 - **Entrada para `input()`**: mientras corre un programa aparece la barra **Entrada:** sobre el estado; escribís una línea y Enter se la envía al programa (su prompt se ve en **Salida**).
 - **Modelo mini en codigo**: al abrir sin archivo, el editor trae un
   modelo mini escrito en TensorLang: un bloque `model { ... }` con
