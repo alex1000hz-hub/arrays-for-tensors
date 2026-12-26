@@ -12,6 +12,10 @@
   (ej. `i"numero [a]"`), con escape `[[` para el corchete literal y
   formato `:.Nf` para decimales. La variable `i` no se confunde con
   el prefijo y los strings comunes no interpolan.
+- **Elección de interfaz en el Setup:** al instalar se elige Default
+  (GTK4) / Nuklear / tkinter (Python) / Solo CLI; cada modo poda lo
+  no elegido del disco (el runtime GTK solo va en Default). Nuevas
+  GUIs: `gui_nuklear/` (backend GDI vendorizado) y `gui_tk/`.
 - **Diccionarios literales:** `{ clave := valor, ... }` como expresión
   crea un `model` inline (anidable; clave repetida gana la última),
   utilizable directo como overrides de `constructors.*`.
