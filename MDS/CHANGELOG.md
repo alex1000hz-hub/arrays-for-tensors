@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.6.1 — en desarrollo
+
+- **`compiled`/`assembly` nativos:** `compiled {}`/`compiled(f())`
+  pasa por la etapa de compilación (división/módulo por cero literal =
+  error antes de ejecutar) y fija cada función como compilada o
+  interpretada (mezclar modos es error). `assembly {}` **ensambla**
+  instrucciones `mov`/`add`/`sub`/`print` (registros rax–rdx) en una
+  mini-VM. `let f {}` sin paréntesis también declara.
+- **Interpolación de strings:** `i"..."` mete expresiones entre `[]`
+  (ej. `i"numero [a]"`), con escape `[[` para el corchete literal y
+  formato `:.Nf` para decimales. La variable `i` no se confunde con
+  el prefijo y los strings comunes no interpolan.
+
 ## 1.6.0 — 2026-12-24
 
 - **Librería `formats`:** formatos de pesos definidos por el usuario.

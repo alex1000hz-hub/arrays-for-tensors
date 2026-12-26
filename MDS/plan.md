@@ -373,7 +373,9 @@ commit de referencia.
 
 ### Medianas, muy de lenguaje
 
-- [ ] **Interpolación de strings**: `"loss {x:.4f} en {pasos} pasos"`.
+- [x] **Interpolación de strings**: `"loss {x:.4f} en {pasos} pasos"`.
+  Hecho como `i"..."` con `[]` en vez de `{}` (las llaves ya son
+  bloques): `i"numero [a]"`, escape `[[`, formato `:.Nf`.
 - [ ] **Comprehensions**: `[x * 2 for x in xs]`,
   `[f(x) for x in xs if x > 0]`.
 - [ ] **`test {}` inline + `tensorlang test <archivo>`**: tests en el

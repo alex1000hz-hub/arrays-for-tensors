@@ -4,7 +4,9 @@ use std::collections::{HashMap, HashSet};
 use std::io::{self, BufRead, Write};
 use std::rc::Rc;
 
-use crate::ast::{AssemblyInstr, AssemblyOperand, BinOp, Expr, IndexArg, ModelItem, Stmt, UnOp};
+use crate::ast::{
+    AssemblyInstr, AssemblyOperand, BinOp, Expr, IndexArg, InterpPart, ModelItem, Stmt, UnOp,
+};
 use crate::tensor::{
     check_shape_limit, format_shape, DType, Device, ElemOp, ReduceKind, Selection, Tensor,
     UnaryKind,
@@ -429,6 +431,14 @@ impl<'a> Interpreter<'a> {
                 self.compile_check_expr(right)
             }
             Expr::Unary(_, inner) => self.compile_check_expr(inner),
+            Expr::InterpStr(parts) => {
+                for part in parts {
+                    if let InterpPart::Value(expr, _) = part {
+                        self.compile_check_expr(expr)?;
+                    }
+                }
+                Ok(())
+            }
             Expr::Call(_, args) => {
                 for arg in args {
                     self.compile_check_expr(arg)?;
@@ -2757,6 +2767,35 @@ impl<'a> Interpreter<'a> {
             Expr::Number(n) => Ok(Value::Number(*n)),
             Expr::Decimal(d) => Ok(Value::Decimal(*d)),
             Expr::Str(s) => Ok(Value::Str(s.clone())),
+            Expr::InterpStr(parts) => {
+                let mut out = String::new();
+                for part in parts {
+                    match part {
+                        InterpPart::Lit(s) => out.push_str(s),
+                        InterpPart::Value(expr, decimals) => {
+                            let v = self.eval_expr(expr)?;
+                            match decimals {
+                                None => out.push_str(&v.to_string()),
+                                Some(n) => {
+                                    let num = match &v {
+                                        Value::Decimal(d) => *d,
+                                        Value::Number(k) => *k as f64,
+                                        _ => {
+                                            return Err(format!(
+                                                "el formato :.{}f requiere un número, pero se obtuvo {}",
+                                                n,
+                                                v.type_name()
+                                            ));
+                                        }
+                                    };
+                                    out.push_str(&format!("{:.*}", n, num));
+                                }
+                            }
+                        }
+                    }
+                }
+                Ok(Value::Str(out))
+            }
             Expr::Bool(b) => Ok(Value::Bool(*b)),
             Expr::Var(name) => match self.lookup(name) {
                 Some(value) => Ok(value),

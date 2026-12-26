@@ -3,7 +3,7 @@
 > Estado: **verificada** (CPU; el backend CUDA espera prueba en GPU
 > real, ver la última ronda). Las rondas al final registran resultados
 > reales; la suite completa y `scripts/check.ps1` se ejecutaron por
-> última vez el 2026-12-24: **545 tests pasados, 0 fallidos,
+> última vez el 2026-12-24: **554 tests pasados, 0 fallidos,
 > 3 ignorados** en ambos modos de compilación (con y sin `--features
 > cuda`) y GUI **9/9 PASS** (`RESULTADO: OK`).
 
@@ -2374,6 +2374,14 @@ prueba; no se publicó un estable 1.5.14 propio).
   cambian con el tiempo) y salió de la matriz —la librería la cubren
   sus unitarios—. +9 tests en `tests/compiled.rs`. Suite:
   **545 tests pasados, 0 fallidos, 3 ignorados**; fmt/clippy limpios.
+- **Interpolación de strings `i"..."`:** prefijo `i` + expresiones
+  entre `[]` (elegido sobre `{}` porque las llaves ya son bloques en
+  el lenguaje), escape `[[` para corchete literal y formato `:.Nf`
+  para decimales; cada segmento se sub-parsea con el parser real y el
+  chequeo de `compiled` también los recorre. La variable `i` y los
+  strings comunes no cambian. Verificado por VMC (`numero 6`,
+  `pi~3.14 total 7`). +9 tests en `tests/interpolacion.rs`. Suite:
+  **554 tests pasados, 0 fallidos, 3 ignorados**.
 
 
 

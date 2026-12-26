@@ -97,11 +97,20 @@ pub enum AssemblyOperand {
     Reg(String),
 }
 
+/// Parte de un string interpolado `i"..."`: texto literal o una
+/// expresión entre `[]` (con formato opcional `:.Nf`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum InterpPart {
+    Lit(String),
+    Value(Expr, Option<usize>),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Expr {
     Number(i64),
     Decimal(f64),
     Str(String),
+    InterpStr(Vec<InterpPart>),
     Bool(bool),
     Var(String),
     Binary(Box<Expr>, BinOp, Box<Expr>),

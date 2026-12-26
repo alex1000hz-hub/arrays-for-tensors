@@ -1,5 +1,6 @@
 use crate::ast::{
-    AssemblyInstr, AssemblyOperand, BinOp, Expr, IndexArg, ModelItem, Program, Stmt, UnOp,
+    AssemblyInstr, AssemblyOperand, BinOp, Expr, IndexArg, InterpPart, ModelItem, Program, Stmt,
+    UnOp,
 };
 use crate::lexer::{Token, TokenKind};
 
@@ -11,6 +12,50 @@ pub struct Parser {
     pos: usize,
     depth: usize,
     chain_ops: usize,
+}
+
+/// Separa `[expr]` de `[expr:.Nf]`: busca el `:` de nivel superior
+/// (fuera de `[]`/`()`/strings anidados) y parsea el formato
+/// `:.Nf` si está. Devuelve (fuente de la expresión, decimales).
+fn split_interp_spec(inner: &str) -> Result<(&str, Option<usize>), String> {
+    let bytes = inner.as_bytes();
+    let mut depth_bracket = 0i32;
+    let mut depth_paren = 0i32;
+    let mut in_str = false;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let c = bytes[i];
+        if in_str {
+            if c == b'"' {
+                in_str = false;
+            }
+        } else {
+            match c {
+                b'"' => in_str = true,
+                b'[' => depth_bracket += 1,
+                b']' => depth_bracket -= 1,
+                b'(' => depth_paren += 1,
+                b')' => depth_paren -= 1,
+                b':' if depth_bracket == 0 && depth_paren == 0 => {
+                    let spec = inner[i + 1..].trim();
+                    let decimals = spec
+                        .strip_prefix('.')
+                        .and_then(|r| r.strip_suffix('f'))
+                        .and_then(|digits| digits.parse::<usize>().ok());
+                    return match decimals {
+                        Some(n) => Ok((&inner[..i], Some(n))),
+                        None => Err(format!(
+                            "formato no soportado en interpolación: ':{}' (soportado: :.Nf, ej.: :.2f)",
+                            spec
+                        )),
+                    };
+                }
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+    Ok((inner, None))
 }
 
 impl Parser {
@@ -778,6 +823,84 @@ impl Parser {
         }
     }
 
+    /// Parte un template `i"..."` en texto literal y expresiones
+    /// entre `[...]`. `[[` es un corchete literal. Cada expresión se
+    /// sub-parsea con el parser real (tokenize + parse_expr).
+    fn parse_interp_str(&self, template: &str) -> Result<Expr, String> {
+        let bytes = template.as_bytes();
+        let mut parts: Vec<InterpPart> = Vec::new();
+        let mut lit = String::new();
+        let mut i = 0usize;
+        while i < bytes.len() {
+            if bytes[i] == b'[' {
+                if bytes.get(i + 1) == Some(&b'[') {
+                    lit.push('[');
+                    i += 2;
+                    continue;
+                }
+                // Buscar el `]` que cierra (respetando anidados y strings).
+                let start = i + 1;
+                let mut depth = 1usize;
+                let mut j = start;
+                let mut in_str = false;
+                while j < bytes.len() {
+                    let c = bytes[j];
+                    if in_str {
+                        if c == b'"' {
+                            in_str = false;
+                        }
+                    } else if c == b'"' {
+                        in_str = true;
+                    } else if c == b'[' {
+                        depth += 1;
+                    } else if c == b']' {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    j += 1;
+                }
+                if depth != 0 {
+                    return Err(self.error(
+                        "corchete '[' sin cerrar en string interpolado i\"...\" (falta ']')",
+                    ));
+                }
+                if !lit.is_empty() {
+                    parts.push(InterpPart::Lit(std::mem::take(&mut lit)));
+                }
+                parts.push(self.parse_interp_part(&template[start..j])?);
+                i = j + 1;
+            } else {
+                let ch_len = template[i..].chars().next().unwrap().len_utf8();
+                lit.push_str(&template[i..i + ch_len]);
+                i += ch_len;
+            }
+        }
+        if !lit.is_empty() || parts.is_empty() {
+            parts.push(InterpPart::Lit(lit));
+        }
+        Ok(Expr::InterpStr(parts))
+    }
+
+    /// Una parte `[expr]` o `[expr:.Nf]` ya extraída del template.
+    fn parse_interp_part(&self, inner: &str) -> Result<InterpPart, String> {
+        let (expr_src, decimals) = split_interp_spec(inner).map_err(|e| self.error(&e))?;
+        let tokens = crate::lexer::tokenize(expr_src)
+            .map_err(|e| self.error(&format!("expresión inválida en interpolación: {}", e)))?;
+        let mut sub = Parser::new(tokens);
+        let expr = sub
+            .parse_expr()
+            .map_err(|e| self.error(&format!("expresión inválida en interpolación: {}", e)))?;
+        if !sub.at_eof() {
+            return Err(self.error(&format!(
+                "expresión inválida en interpolación: '{}' (sobra texto después de la expresión)",
+                expr_src.trim()
+            )));
+        }
+        Ok(InterpPart::Value(expr, decimals))
+    }
+
     fn parse_return(&mut self) -> Result<Stmt, String> {
         self.advance(); // return
         let value = self.parse_expr()?;
@@ -963,6 +1086,15 @@ impl Parser {
             }
             TokenKind::Identifier(name) => {
                 self.advance();
+                // Interpolación: `i"..."` (la `i` pegada al string).
+                // Solo aplica cuando sigue un stringt; una variable
+                // llamada `i` en cualquier otro contexto sigue igual.
+                if name == "i" {
+                    if let TokenKind::Str(template) = self.peek_kind().clone() {
+                        self.advance();
+                        return self.parse_interp_str(&template);
+                    }
+                }
                 if self.consume_if(&TokenKind::LParen) {
                     // `open(ruta, r)`, `open(ruta, rb+)`, etc.: el segundo
                     // argumento puede ser un modo sin comillas. Las formas

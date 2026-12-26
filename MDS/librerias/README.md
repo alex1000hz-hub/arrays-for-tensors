@@ -47,6 +47,22 @@ deja `dorminar` listo para usar. Con `*` en vez de miembros
 (`of formats collect *`) se importan todos los de la librería de una
 vez (sin alias).
 
+## Strings interpolados: `i"..."`
+
+Con el prefijo `i` ante un stringt, los `[...]` interpolan
+expresiones (con `[]` porque `{}` ya es bloque):
+
+```tlang
+let a = 6
+write(i"numero [a]")                 // numero 6
+write(i"pi~[3.14159:.2f]")           // pi~3.14 (formato :.Nf)
+```
+
+`[[` es un corchete literal. Adentro de `[]` va cualquier expresión
+(`[cfg.lr]`, `[doble(21)]`, `[1 + 2 * 3]`); el formato `:.Nf` redondea
+decimales y exige un número. Un stringt común (sin `i`) no interpola
+nada, y la variable `i` sigue siendo variable fuera de este uso.
+
 ## `computer`
 
 Información del equipo donde corre AFT:
