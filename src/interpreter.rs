@@ -631,10 +631,19 @@ pub fn environment_report() -> String {
         ("tkinter (Python)", "gui_tk/tensorlang_tk.py"),
     ] {
         let full = dir.join(rel);
-        if full.is_file() {
-            out.push_str(&format!("- {}: Instalado ({})\n", name, full.display()));
-        } else {
-            out.push_str(&format!("- {}: No instalado\n", name));
+        // En Linux el binario no lleva .exe: se acepta sin la extensión.
+        let alt = rel
+            .strip_suffix(".exe")
+            .map(|stem| dir.join(stem))
+            .filter(|p| p.is_file());
+        let found = if full.is_file() { Some(full) } else { alt };
+        match found {
+            Some(p) => {
+                out.push_str(&format!("- {}: Instalado ({})\n", name, p.display()));
+            }
+            None => {
+                out.push_str(&format!("- {}: No instalado\n", name));
+            }
         }
     }
     out.trim_end().to_string()
