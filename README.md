@@ -3,6 +3,12 @@
 TensorLang es un lenguaje simple orientado a IA/tensores, implementado en Rust.
 Su sintaxis es más corta y directa que la de Python/PyTorch.
 
+> **¿Sos una IA (Claude, ChatGPT, etc.) o querés darle todo el lenguaje
+> a una IA en un solo archivo?** [`TENSORLANG.md`](TENSORLANG.md) es el
+> documento único y autocontenido: sintaxis completa, las 19 librerías
+> con su API, ejemplos ejecutables y errores típicos. Subilo tal cual,
+> sin ningún otro archivo.
+
 ![La GUI de TensorLang](docs/gui.png)
 
 Plan de estabilidad (fases ordenadas: límites de recursión, límites de

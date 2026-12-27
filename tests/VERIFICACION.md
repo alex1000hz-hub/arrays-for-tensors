@@ -2506,6 +2506,15 @@ prueba; no se publicó un estable 1.5.14 propio).
   del bloque»; regresión con fixture real de ffmpeg + test de orden).
   +9 tests en `tests/vision_live.rs` y ejemplo `vision_live` en el
   golden. Suite: **619 tests pasados, 0 fallidos, 3 ignorados**.
+- **Documento único `TENSORLANG.md`:** todo el lenguaje en un solo
+  `.md` autocontenido para IAs (Claude/ChatGPT/etc.): reglas de oro,
+  CLI/REPL/GUI, lenguaje core y autograd, lenguaje avanzado con
+  `compiled`/`assembly`, las 19 librerías completas (extraídas de la
+  doc de librerías) y proyectos ejecutables (`base`, `vision_live`,
+  `entrena_mlp_aft`). Verificado: UTF-8 sin BOM, fences balanceados,
+  sin links internos, los tres proyectos embebidos corren exit 0 (el
+  MLP aprende y guarda params) y el snippet de `assembly` imprime 42.
+  Suite sin cambios: **619 tests pasados, 0 fallidos, 3 ignorados**.
 
 
 

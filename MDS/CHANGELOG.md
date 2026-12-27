@@ -52,6 +52,11 @@
 - **REPL con estado persistente:** el modo interactivo conserva
   variables, funciones, collects y exports entre bloques `<end>` en
   vez de arrancar de cero en cada uno.
+- **Documento único `TENSORLANG.md`:** todo el lenguaje en un solo
+  `.md` autocontenido (sintaxis, las 19 librerías con API, CLI/REPL,
+  proyectos completos y errores típicos), pensado para subir a una IA
+  (Claude, ChatGPT…) sin adjuntar el resto de la doc. Linkeado desde el
+  `README.md` raíz.
 - **`vision.live.on()` para videos:** `let entender = live.on(ruta)`
   abre un stream (`video`) frame a frame — `siguiente()` devuelve cada
   frame como `imagen` o `nil` al terminar, con `total()`/`posicion()`/
