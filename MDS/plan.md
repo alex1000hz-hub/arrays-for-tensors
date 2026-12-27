@@ -427,3 +427,7 @@ interpolación. Al cerrar cada ítem: test + doc (README de librerías o
   como primera línea del archivo.
 - [x] **`const NOMBRE = valor`**: reasignar o redeclarar con `let` es
   error de runtime con el nombre en el mensaje.
+- [x] **`<<configs>>` en CLI** (pedido del usuario): subcomando
+  `tensorlang <<configs>> [/environment]`, sentencia-bloque
+  `<<configs>> … /environment … <<end>>` y comandos shell
+  `/configs`/`/environment` en el REPL, con reporte compartido.

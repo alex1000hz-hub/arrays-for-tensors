@@ -116,6 +116,22 @@ archivo): `of "archivo.tlang" export fn1, fn2 alias x` —acepta
 `let` y `tree`, resuelve igual que `export` (misma carpeta) y una
 función inexistente da error listando las definidas.
 
+## Configs en CLI: `<<configs>>`
+
+Igual que el botón Configuraciones de las GUI, la CLI tiene su
+reporte: `tensorlang <<configs>>` muestra versión, ejecutable y la
+sección **Environment** (entornos instalados junto al binario);
+`tensorlang <<configs>> /environment` lista solo los entornos. En un
+programa, el REPL o un archivo va como sentencia-bloque:
+
+```tlang
+<<configs>>
+/environment
+<<end>>
+```
+
+Y en el shell del REPL: `/configs` y `/environment` a secas.
+
 ## Tests en el mismo archivo: `test {}`
 
 `test "nombre" { ... }` declara un test inline. En la corrida normal

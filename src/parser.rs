@@ -275,6 +275,13 @@ impl Parser {
             {
                 self.parse_assembly_block()
             }
+            TokenKind::Lt => {
+                if self.at_configs_start() {
+                    self.parse_configs_block()
+                } else {
+                    Ok(Stmt::Expr(self.parse_expr()?))
+                }
+            }
             TokenKind::Identifier(word)
                 if word == "export" && matches!(self.peek_kind_at(1), TokenKind::Str(_)) =>
             {
@@ -533,6 +540,61 @@ impl Parser {
         )?;
         let value = self.parse_expr()?;
         Ok(Stmt::ConstDecl { name, value })
+    }
+
+    /// `<<configs>>` … `<<end>>`: bloque de configuración para la CLI
+    /// (y el REPL): adentro van secciones como `/environment`.
+    /// Contextual: solo abre con la secuencia exacta `<<configs>>`.
+    fn at_configs_start(&self) -> bool {
+        matches!(self.peek_kind_at(0), TokenKind::Lt)
+            && matches!(self.peek_kind_at(1), TokenKind::Lt)
+            && matches!(self.peek_kind_at(2), TokenKind::Identifier(w) if w == "configs")
+            && matches!(self.peek_kind_at(3), TokenKind::Gt)
+            && matches!(self.peek_kind_at(4), TokenKind::Gt)
+    }
+
+    fn at_configs_end(&self) -> bool {
+        // `<end>` es un único token del lexer (TokenKind::End), así
+        // que `<<end>>` son 3 tokens: <, End, >.
+        matches!(self.peek_kind_at(0), TokenKind::Lt)
+            && matches!(self.peek_kind_at(1), TokenKind::End)
+            && matches!(self.peek_kind_at(2), TokenKind::Gt)
+    }
+
+    fn parse_configs_block(&mut self) -> Result<Stmt, String> {
+        for _ in 0..5 {
+            self.advance(); // << configs >>
+        }
+        let mut sections: Vec<String> = Vec::new();
+        loop {
+            self.skip_semicolons();
+            if self.at_configs_end() {
+                for _ in 0..3 {
+                    self.advance();
+                }
+                break;
+            }
+            if self.at_eof() {
+                return Err(self.error("se esperaba '<<end>>' para cerrar configs"));
+            }
+            self.expect(
+                &TokenKind::Slash,
+                "se esperaba una sección de configs como /environment",
+            )?;
+            let raw =
+                self.expect_identifier("se esperaba el nombre de la sección después de '/'")?;
+            let normalized = match raw.as_str() {
+                "environment" | "envoriment" | "entorno" => "environment".to_string(),
+                other => {
+                    return Err(self.error(&format!(
+                        "sección de configs desconocida '/{}' (soportada: /environment)",
+                        other
+                    )));
+                }
+            };
+            sections.push(normalized);
+        }
+        Ok(Stmt::ConfigsBlock { sections })
     }
 
     fn parse_let(&mut self) -> Result<Stmt, String> {

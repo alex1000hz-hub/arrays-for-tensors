@@ -45,6 +45,16 @@ fn run_cli() {
         2 if matches!(args[1].as_str(), "--version" | "-V") => {
             println!("TensorLang {}", env!("CARGO_PKG_VERSION"));
         }
+        2 if args[1] == "<<configs>>" => {
+            println!("{}", interpreter::configs_report());
+        }
+        3 if args[1] == "<<configs>>" && args[2] == "/environment" => {
+            println!("Environment:\n{}", interpreter::environment_report());
+        }
+        3 if args[1] == "<<configs>>" => {
+            eprintln!("uso: tensorlang <<configs>> [/environment]");
+            std::process::exit(2);
+        }
         2 => {
             if let Err(e) = run_file(&args[1]) {
                 eprintln!("{}", e);
@@ -94,6 +104,8 @@ Uso:\n\
                                    (en el REPL el comando es /run)\n\
   tensorlang check <archivo.tlang> Chequeo estatico sin ejecutar (sintaxis, compilacion y nombres)\n\
   tensorlang test <archivo.tlang>  Corre los bloques test del archivo y reporta PASS/FAIL\n\
+  tensorlang <<configs>>          Muestra la configuracion y los entornos instalados\n\
+  tensorlang <<configs>> /environment  Lista los entornos instalados\n\
   tensorlang --version            Muestra la version\n\
   tensorlang --help               Muestra esta ayuda\n"
 }
@@ -254,7 +266,7 @@ fn print_banner() {
     println!("  Escribi tu programa linea por linea y terminalo con <end> para ejecutarlo.");
     println!("  Salir: Ctrl+D (en Windows, Ctrl+Z y Enter)");
     println!(
-        "  Comandos shell: /run <archivo>  /export <archivo>  /list files  /cd <ruta>  /help  /exit  (&& encadena)"
+        "  Comandos shell: /run <archivo>  /export <archivo>  /configs  /list files  /cd <ruta>  /help  /exit  (&& encadena)"
     );
     println!();
 }
@@ -346,10 +358,20 @@ fn shell_exec(segment: &str) -> Result<ShellOutcome, String> {
             }
             Ok(ShellOutcome::Continue)
         }
+        "/configs" => {
+            println!("{}", interpreter::configs_report());
+            Ok(ShellOutcome::Continue)
+        }
+        "/environment" => {
+            println!("Environment:\n{}", interpreter::environment_report());
+            Ok(ShellOutcome::Continue)
+        }
         "/help" => {
             println!("Comandos shell:");
             println!("  /run <archivo>      Ejecuta un archivo .tlang");
             println!("  /export <archivo>   Igual que /run: abre y ejecuta el archivo (en la carpeta actual o con ruta)");
+            println!("  /configs            Muestra configuración y entornos instalados");
+            println!("  /environment        Lista los entornos instalados");
             println!("  /list files [ruta]  Lista los archivos de la carpeta actual (o de <ruta>)");
             println!("  /cd <ruta>          Cambia la carpeta actual");
             println!("  /help               Esta ayuda");

@@ -616,6 +616,41 @@ pub fn run_tests_with_source_path(
     Ok((passed, tests.len()))
 }
 
+/// Entornos instalados junto al ejecutable actual (los que el Setup
+/// puede dejar: CLI, Default GTK4, Nuklear, tkinter), detectados en
+/// disco. Lo usan el comando `tensorlang <<configs>>`, la sentencia
+/// `<<configs>>` del lenguaje y el shell del REPL (`/configs`).
+pub fn environment_report() -> String {
+    let exe = std::env::current_exe().unwrap_or_default();
+    let dir = exe.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+    let mut out = String::new();
+    for (name, rel) in [
+        ("CLI (tensorlang.exe)", "tensorlang.exe"),
+        ("Default (GTK4)", "tensorlang-gui.exe"),
+        ("Nuklear", "tensorlang-nuklear.exe"),
+        ("tkinter (Python)", "gui_tk/tensorlang_tk.py"),
+    ] {
+        let full = dir.join(rel);
+        if full.is_file() {
+            out.push_str(&format!("- {}: Instalado ({})\n", name, full.display()));
+        } else {
+            out.push_str(&format!("- {}: No instalado\n", name));
+        }
+    }
+    out.trim_end().to_string()
+}
+
+/// Reporte completo de `<<configs>>`: versión, ejecutable y entornos.
+pub fn configs_report() -> String {
+    let exe = std::env::current_exe().unwrap_or_default();
+    format!(
+        "TensorLang {}\nEjecutable: {}\n\nEnvironment:\n{}",
+        env!("CARGO_PKG_VERSION"),
+        exe.display(),
+        environment_report()
+    )
+}
+
 /// Etapa de ensamblado: traduce las instrucciones a su forma
 /// ejecutable y las corre en una mini-VM de registros. Esto NO es
 /// compilar: es ensamblar (instrucción legible → instrucción de la VM).
@@ -1009,6 +1044,7 @@ impl<'a> Interpreter<'a> {
             | Stmt::CollectFrom { .. }
             | Stmt::AssemblyBlock { .. }
             | Stmt::Export(_)
+            | Stmt::ConfigsBlock { .. }
             | Stmt::ImportFromFile { .. }
             | Stmt::Break
             | Stmt::Continue => Ok(()),
@@ -3260,6 +3296,28 @@ impl<'a> Interpreter<'a> {
                                 available.join(", ")
                             }
                         ));
+                    }
+                }
+                Ok(Flow::Normal)
+            }
+            Stmt::ConfigsBlock { sections } => {
+                // `<<configs>>` [/environment] `<<end>>`: imprime el
+                // reporte de configuración/entornos (CLI y lenguaje).
+                if sections.is_empty() {
+                    println!("{}", configs_report());
+                } else {
+                    for section in sections {
+                        match section.as_str() {
+                            "environment" => {
+                                println!("Environment:\n{}", environment_report())
+                            }
+                            other => {
+                                return Err(format!(
+                                    "configs: sección desconocida '/{}' (soportada: /environment)",
+                                    other
+                                ));
+                            }
+                        }
                     }
                 }
                 Ok(Flow::Normal)

@@ -33,6 +33,10 @@
 - **Rápidas II:** merge de diccionarios con `+`, `keys()`/`values()`/`len`
   en Models, comprehensions con varios `for`, literales `0x`/`0b`/`0o`,
   shebang `#!/usr/bin/env tensorlang` y declaraciones `const`.
+- **`<<configs>>` en CLI:** `tensorlang <<configs>> [/environment]`,
+  sentencia `<<configs>> … /environment … <<end>>` en programas/REPL y
+  comandos shell `/configs`/`/environment`: reportan versión,
+  ejecutable y entornos instalados junto al binario.
 - **`export "archivo.tlang"`:** ejecuta un `.tlang` hermano (misma
   carpeta, resuelto contra `__here__`) compartiendo estado con el
   programa actual; guarda anti-ciclos. En el REPL además:

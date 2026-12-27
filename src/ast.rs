@@ -46,6 +46,9 @@ pub enum Stmt {
         path: String,
         members: Vec<(String, Option<String>)>,
     },
+    ConfigsBlock {
+        sections: Vec<String>,
+    },
     ConstDecl {
         name: String,
         value: Expr,
