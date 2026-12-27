@@ -2530,6 +2530,14 @@ prueba; no se publicó un estable 1.5.14 propio).
   `tests/vision_live.rs` (liberar/memoria, quemado manual y por ruta,
   quemado automático al guardar). Suite: **624 tests pasados,
   0 fallidos, 3 ignorados**.
+- **`TENSORLANG.md` para IAs primero:** nueva sección 0 al frente del
+  documento único — spec compacta en YAML (validada con un parser
+  YAML real: 22 claves de primer nivel, índice de las 19 librerías),
+  gramática mínima y contrato de respuesta («código completo
+  ejecutable, nada de sintaxis Python») — seguida por la referencia
+  completa de siempre. El puntero del `README.md` raíz lo dice
+  explícito. Suite sin cambios: **624 tests pasados, 0 fallidos,
+  3 ignorados**.
 
 
 

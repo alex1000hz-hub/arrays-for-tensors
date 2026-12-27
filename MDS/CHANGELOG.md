@@ -52,6 +52,12 @@
 - **REPL con estado persistente:** el modo interactivo conserva
   variables, funciones, collects y exports entre bloques `<end>` en
   vez de arrancar de cero en cada uno.
+- **`TENSORLANG.md` pensado para IAs primero:** nueva sección 0 con
+  spec compacta en YAML (keywords, tipos, builtins, tensores,
+  autograd, strings/listas, imports, las 19 librerías, `live.on` +
+  quemado de frames, CLI y límites), gramática mínima y contrato de
+  respuesta para el modelo que genera proyectos. La doc larga queda
+  como referencia debajo.
 - **Memoria de imágenes y quemado de frames:** cada imagen/frame
   quedaba vivo en RAM hasta el fin del programa (un frame 720p ≈
   2,6 MiB eternos). Ahora: `img.liberar()`/`vision.free(img)` +

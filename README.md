@@ -7,7 +7,9 @@ Su sintaxis es más corta y directa que la de Python/PyTorch.
 > a una IA en un solo archivo?** [`TENSORLANG.md`](TENSORLANG.md) es el
 > documento único y autocontenido: sintaxis completa, las 19 librerías
 > con su API, ejemplos ejecutables y errores típicos. Subilo tal cual,
-> sin ningún otro archivo.
+> sin ningún otro archivo. **Pensado para IAs primero**: la sección 0
+> es una spec compacta en YAML + gramática + contrato de respuesta;
+> el resto es la referencia completa.
 
 ![La GUI de TensorLang](docs/gui.png)
 

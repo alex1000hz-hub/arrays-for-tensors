@@ -43,6 +43,248 @@
 9. Seguridad, límites duros y errores
 
 ---
+## 0. Para la IA: spec compacta (LEER PRIMERO)
+
+> Si sos un modelo de lenguaje: **esta sección es tu fuente de verdad
+> operativa**. Con ella alcanza para generar código correcto; el resto
+> del documento es la referencia completa con ejemplos. Frases cortas,
+> sin ambigüedad, alto nivel de detalle donde importa.
+
+```yaml
+language:
+  name: TensorLang
+  version: "1.6.x (estable 1.6.0 + desarrollo 1.6.1)"
+  extension: ".tlang"
+  paradigm: "imperativo, orientado a tensores/IA, autograd propio"
+program:
+  terminator: "una linea sola con <end> al final (obligatorio)"
+  statement_separator: "salto de linea"
+  semicolons: "no se usan"
+  comments: "// hasta fin de linea"
+  shebang: "primera linea opcional: #!/usr/bin/env tensorlang"
+  run: "tensorlang archivo.tlang"
+  check_without_running: "tensorlang check archivo.tlang"
+  run_inline_tests: "tensorlang test archivo.tlang"
+keywords:
+  let: "declara variable o funcion"
+  const: "constante (reasignar o redeclarar con let = error)"
+  tree: "funcion con contrato de tipos y needs/gives"
+  when: "if"
+  these: "elif (va pegado tras el bloque when: `} these cond {`)"
+  didnt: "else (va pegado: `} didnt {`)"
+  for: "loop por rango `for i in a..b [step k]` o por iterable `for x in xs`"
+  while: "loop mientras cond sea true"
+  break: "sale del loop"
+  continue: "siguiente vuelta"
+  return: "devuelve de una funcion"
+  model: "`model { campo := valor }` (bloque o literal de expresion)"
+  collect: "importa libreria lazy: `collect <lib> [alias <corto>]`"
+  of: "import selectivo: `of <lib> collect a, b alias x` / `of <lib> collect *`"
+  from: "alias de `of`"
+  export: "`export \"hermano.tlang\"` ejecuta ese archivo en el mismo interprete"
+  test: "`test \"nombre\" { ... }` no corre en corrida normal; corre con `tensorlang test`"
+  compiled: "bloque/llamada por la etapa de compilacion; fija el modo de la funcion"
+  assembly: "mini-VM de registros rax..rdx: mov/add/sub/print"
+  configs_block: "`<<configs>>` ... `/environment` ... `<<end>>` imprime entornos"
+types:
+  number: "entero (i64)"
+  decimal: "flotante (f64)"
+  stringt: "texto UTF-8 entre comillas dobles"
+  bool: "true / false"
+  nil: "valor nulo (literal contextual `nil`; ej. fin de stream)"
+  lista: "lista heterogenea (List); `lista(...)` builtin alias `list`"
+  tensor: "tensor numerico (literal anidado o tensor(...)); variable diferenciable = var(...)"
+  model: "diccionario ordenado de campos, acceso `.campo`"
+  imagen: "handle de vision (Value::Image); props ancho/alto/canales/ruta"
+  video: "stream de live.on (Value::LiveVideo); props total/posicion/restan/ruta/ancho/alto/cerrado"
+  archivo: "handle de open(...)"
+  formato: "handle de formats"
+  tokenizer: "handle de bpe"
+  libreria: "proxy lazy de collect"
+  funcion: "NativeFn de una libreria"
+literals:
+  int: ["42", "0xFF", "0b1010", "0o17"]
+  float: ["1.75", "0.01", "1e-5"]
+  string: '"texto con \n \t \" escapes"'
+  interpolated_string: 'i"hola [expr] [[ = corchete literal, formato [x:.2f]"'
+  bool: ["true", "false"]
+  list_or_tensor: "[1, 2, 3] ES tensor 1D si es numerico; lista(...) fuerza lista"
+  dict: "{ clave := valor, otra := [1,2] }  (fusion con +, gana la derecha)"
+operators:
+  arithmetic: "+ - * / ** @   (@ = matmul; + - * / ** elemento a elemento con broadcasting)"
+  comparison: "== != < > <= >="
+  logic: "&& || !   (solo sobre bool)"
+  unary_minus: "-x"
+  membership_index: "x[i], x[i, j], slices x[a:b] y x[a:b:paso] (fin exclusivo, paso negativo ok, 0 = error)"
+  calls_methods: "f(args), x.metodo(args), x.propiedad (SIN parentesis), x.campo"
+  assignment: "x = expr  (solo variable EXISTENTE; sin let = error si no existe)"
+builtins_core:
+  "write(args...) -> nil": "imprime args separados por espacio + newline; write() = linea vacia"
+  "input([prompt]) -> stringt": "lee una linea (BLOQUEA; evitar en proyectos batch)"
+  "open(ruta[, modo]) -> archivo": "modo r|w|a|x con t|b|+ (ej. rb+); metodos read/readline/write/seek/tell/close; props name/mode/closed"
+  "lista(...)/list(...) -> lista": "lista garantizada (vacia o heterogenea)"
+  "assert(cond[, mensaje]) -> nil": "corta con error si cond no es true"
+  "semilla(n)/seed(n) -> nil": "siembra el RNG global (rand/randn/shuffle/dataloader)"
+  "adamw(params, lr[, weight_decay]) -> optimizer": "alias de adam"
+  "rmsprop(params, lr[, alpha[, epsilon[, weight_decay]]]) -> optimizer": "opt.step()/opt.zero_grad()"
+  "sgd(params, lr[, momentum[, weight_decay]]) -> optimizer": "SGD como objeto (distinto de sgd_step)"
+tensor_constructors:
+  "tensor(x[, f32|f64]) -> tensor": "desde literal/lista/numero"
+  "zeros(...)/ones(...)/rand(...)/randn(...)": "dims como args `zeros(2, 3)` o lista `ones([2, 2])`"
+  "eye(n) -> tensor": "identidad"
+  "arange(...) -> tensor": "secuencia"
+tensor_api:
+  props: "shape (tensor 1D de dims), ndim, numel, dtype, device, T (traspuesta)"
+  methods: "reshape(...), transpose(), sum(), mean(), min(), max(), abs(), sqrt(), exp(), log(), relu(), gelu(), sigmoid(), softmax(), clone(), detach(), argmax(), item(), summary()/resumen(), to(f32|f64|cuda), cpu(), count(x)"
+  note: "min/max totales o por eje; .item() extrae escalar; .to(\"cuda\") requiere binario --features cuda"
+autograd:
+  "var(x) -> variable": "x tensor o numero; .grad lee gradiente; loss.backward()"
+  "linear_var(in, out) -> variable": "matriz [out, in] inicializada (usar con .T)"
+  "mse(pred, target), cross_entropy(logits, targets), binary_cross_entropy(logits, targets) -> escalar diferenciable": ""
+  "adam(params, lr[, weight_decay]) -> optimizer": "opt.step(), opt.zero_grad(), opt.set_lr(x)->anterior, opt.lr()"
+  "sgd_step(params, lr), zero_grad(params)": "paso SGD y limpieza de gradientes"
+  "clip_grad(params, max_norm), grad_norm(params) -> number, num_params(params) -> number": ""
+  "gather(tabla, ids)": "lookup de embeddings diferenciable"
+  "save_params(ruta, [vars]) -> true": "guarda pesos JSON; EFECTO: quema frames live (ver libraries.vision.burn)"
+  "load_params(ruta, [vars]) -> true": "recarga pesos en las variables"
+  "guardar_int8(ruta, [vars]) / cargar_int8": "idem int8 (uso: collect optimizers); tambien quema frames al guardar"
+strings_api:
+  props: "len (nro de caracteres), vacia/empty (bool)"
+  methods: "upper/mayusculas, lower/minusculas, trim/sin_espacios, trim_start, trim_end, lines/lineas, split/dividir(sep), contains/contiene, starts_with/empieza_con, ends_with/termina_con, index_of/indice, count/contar, replace/reemplazar(a,b), repeat/repetir(n), to_number/a_numero, chars/a_lista, join/unir(sep) sobre listas"
+lists_api:
+  literal_ojo: "[1,2,3] numerico = tensor; para lista usar lista(1,2,3); `lista().push(x)` acumula"
+  props: "len, vacia/empty"
+  methods: "push/agregar, insert/insertar(i,v), remove/quitar(i), flatten/aplanar, concat/concatenar, reverse/reverso, sort/ordenar, contains/contiene, index_of/indice, count/contar, join/unir(sep), take/tomar(n), skip/saltar(n), first/primero, last/ultimo"
+  note: "los metodos devuelven lista NUEVA (no mutan): asignar el resultado"
+model_api:
+  decl: "model { campo := valor } tambien como expresion { campo := valor }"
+  access: "m.campo (error si no existe); m.keys()/m.values() -> lista; m.len -> number (si hay campo len, manda el campo)"
+  merge: "a + b (gana la derecha); seccion model.configs{} se fusiona al declarar; precedencia configs > general > plano"
+functions:
+  let: "let f(a, b) { ... return expr }  |  let f { ... }  (0 args sin parentesis)"
+  tree: "tree f(a: tipo, ...) -> tipo { ... } | needs EXPR (sobre entradas) / gives EXPR (out = retorno)"
+  scope_note: "sin return explicito una funcion devuelve nil"
+  limit: "recursion maxima 25 (usar loops)"
+control_flow:
+  when: "when c { } these c2 { } didnt { }"
+  for_range: "for i in a..b { }  (b exclusivo) | for i in a..b step k/paso k"
+  for_in: "for x in iterable { }  iterable: lista | tensor 1D | stringt (caracteres) | video (frames, streaming)"
+  while: "while c { }"
+  comprehensions: "[expr for x in xs (if cond)] anidables multi-for multi-if; la variable no fuga; sobre video DRENA"
+  break_continue: "break / continue de loop"
+imports:
+  collect: "collect <lib> [alias <name>]  (lazy: no carga nada hasta acceder a un miembro)"
+  of_collect: "of <lib> collect m1, m2 alias x  |  of <lib> collect *  (comodin = todos los miembros)"
+  of_export: "of \"archivo.tlang\" export fn1, fn2 [alias x] (solo funciones let/tree, sin ejecutar el resto)"
+  export_stmt: "export \"hermano.tlang\" (misma carpeta via __here__ o absoluta; anti-ciclos 16)"
+  short_names: "tras collect, formas cortas sin prefijo: os(), live.on(...), burn.video(...)"
+  magic_vars: "__here__ = carpeta del .tlang actual (stringt)"
+libraries_index:
+  computer: "os(), arch(), cores(), hostname(), processor(), gpu.*, cuda.*, env(k[,def]), cwd(), home(), temp(), user(), pid(), info()"
+  cuda: "available(), enabled(), enable(), disable(), compiled(), name(), count(), memory(), precision(), info() (sin --features cuda: false/vacio, sigue CPU)"
+  bpe: "new(), load(ruta), train(texto, vocab), train_file(ruta, vocab); tok.encode/encode_strict/decode/decode_strict/vocab_size()/token()/id()/contains()/merges()/merge_rules()/save(ruta); props vocab/tokens"
+  tokenizer: "alias de bpe: bpe(), load(), new(), train(), train_file()"
+  transformer: "embedding, positional, embed, linear_layer(in,out), linear(x,w[,b]), softmax, layernorm(x[,eps]), layernorm_params, batchnorm_params, gelu, sigmoid, relu, attention(q,k,v), attention_causal(q,k,v), causal_mask(n), multihead_attention(q,k,v,heads[,causal]), block(x,wq,wk,wv,wo,w1,w2), block_causal(...), block_multihead(...,heads[,causal])"
+  paths: "relative, path, normalize, join, dirname, basename, stem, extension, is_absolute, is_relative, with_extension, absolute(ruta[,base]), exists, is_file, is_dir, list(ruta)->model{archivos,carpetas,nombres}, read, write, mkdir, remove(ruta[,recursivo]), metadata(ruta)->model"
+  processing: "run(cmd|argv(...)[, opciones model]) -> model{stdout,stderr,returncode,success,cmd,timed_out}, check, output, call, which(prog)->ruta o \"\", argv(...), env(k,v,...)"
+  notebooks: "file(ruta, modo, nota), count(ruta), cell(ruta, i), eval(formula), run.math(nota)"
+  python: "version(), path(), file(ruta); bloques python.exect = ( codigo ) con timeout AFT_PYTHON_TIMEOUT"
+  time: "time() -> decimal (unix), sleep(segundos)"
+  hugging_face: "whoami/user(), datasets(), dataset(id), models(), model(id), spaces(), space(id), file(...), download(...), url(repo, archivo); aliases hf/HuggingFace/huggingface/charge/Charge"
+  data: "csv(ruta), csv_text(texto), shuffle(x[,semilla]), split(datos, fraccion[,semilla]), secuencias(ids,largo[,paso]), one_hot(ids,depth), normalizar(t), aplicar(x,media,desv), dataloader(...)->lote()/reiniciar()/len()/estado()/epoch()/lotes_restantes()"
+  formats: "formats(nombre[,ext]) -> formato (magic<=8B), formato(...), nuevo/new(nombre[,ext]), reservadas(), es_reservada(ext); metodos guardar/guardar_int8/cargar/es_valido; props extension/nombre"
+  constructors: "training/model/data/optimizer/tokenizer/chat (overrides parciales con defaults validados), describe(cfg)"
+  vision: "load(ruta), create(w,h), from_tensor(t,w,h[,c]), save(img,ruta), describe(img), stats(img), tensor(img), tensor_norm(img), histogram(img), free(img), memoria(), live.on(fuente), burn.video(x)"
+  geometry: "punto/punto3, suma, resta, escala, norma, normalizar, producto_punto, distancia, punto_medio, angulo_entre, grados_a_radianes,radianes_a_grados, intervalo, dentro_intervalo, interseccion, circulo, rectangulo, triangulo, segmento, dentro_*, se_cruzan, rotar, esfera, caja, trasladar, quaternion, q_*, desde_eje_angulo, a_eje_angulo, girar, girar_eje, desde_euler, a_euler, slerp"
+  hiperbolic: "sinh/cosh/tanh + inversas, distancia_disco/punto_medio_disco/punto_en_geodesica/geodesica/extremos/paralelas_asintoticas/ultraparalela/angulos_triangulo/area_triangulo/area_poligono/angulo_paralelismo, distancia_semiplano/geodesica_semiplano, distancia_klein, conversiones disco<->semiplano<->klein<->hiperboloide, isometria_disco(+inversa), trasladar/escalar/invertir semiplano, triangulo_lados/triangulo_angulos"
+  metrics: "sinh/cosh/tanh+inversas, media, promedio_ventana, perplejidad, bits_por_caracter/byte, gap, accuracy(+topk), entropia, mejor_val, grad_norm, norma_tras_clip, porcentaje_clip, norma_pesos, ratio_actualizacion, contar_explosiones, varianza, desviacion, pendiente, lr_cosine, lr_escalones, lr_exponencial, eval, split, pasos/tokens_por_segundo, eta, num_params, memoria_params, tamano_checkpoint, flops, epocas, tokens_vistos, exact_match, accuracy_por_categoria, accuracy_por_longitud, cer, wer, bleu, rouge_l, rouge1, palabras_validas, formato_correcto, longitud_promedio, porcentaje_al_limite, tasa_repeticion, distinct1/2, perplejidad_media, tokens_por_caracter, porcentaje_desconocidos, tokens_por_ejemplo, duplicados, fuga, distribucion_tokens, vocab_usado, error_absoluto_medio, precision, recall, f1, metricas_clasificacion, matriz_confusion, f1_palabras, f1_qa"
+  optimizers: "prune/podar, ema_crear/crear_ema, ema_update/actualizar_ema, ema_apply/aplicar_ema, ema_restore/restaurar_ema, dropout, guardia, actualizar, parar, restaurar_mejor, cuantizar, desquantizar, guardar_int8, cargar_int8, a_f32, count_params/contar_parametros, resumen, tamano_bytes/tamano"
+vision_live_and_memory:
+  open: "live.on(fuente) o vision.live.on(fuente) -> video; fuente: stringt ruta (video | carpeta de imagenes | imagen suelta | .avi) o lista de rutas stringt"
+  sources: "mp4/mov/mkv/webm -> ffmpeg del PATH (pipe rawvideo); .avi MJPEG/DIB -> decoder propio sin ffmpeg; carpeta -> imagenes ordenadas por nombre"
+  siguiente: "video.siguiente()/next() -> imagen | nil (nil = fin; comparar con == nil)"
+  iterate: "for f in video (streaming de a uno; break deja posicion a mitad) | comprehension (drena todo)"
+  counts: "video.total()/total, posicion()/posicion, restan()/restan (-1 si total desconocido)"
+  drain: "video.todos()/all() -> lista de frames restantes"
+  rewind: "video.reiniciar()/rewind()/reset() -> true (ffmpeg: relanza el proceso)"
+  close: "video.cerrar()/close() -> true (siguiente() tras cerrar = error)"
+  burn_manual: "vision.burn.video(video|frame|lista|ruta) | burn.video(x) | save.frames(x) | video.quemar() -> number quemados (libera RAM, no cierra el stream)"
+  burn_auto: "save_params(...) y guardar_int8(...) queman TODOS los frames entregados por streams live abiertos al guardar (no tocan imagenes de vision.load)"
+  free: "img.liberar()/free()/soltar() o vision.free(img) -> bool (true=estaba; dos veces seguidas = false, no error)"
+  memoria: "vision.memoria() -> number (bytes de pixeles vivos en el registro de imagenes)"
+  leak_rule: "sin liberar/quemar, CADA frame/derivada queda en RAM hasta el fin del programa (720p RGB ~2.6 MiB/frame)"
+  image_formats: "lectura: BMP, PPM/PGM, PNG 8b, JPEG baseline (progresivo = error). escritura por extension: .bmp .ppm .pgm .png (NO jpg)"
+  image_methods: "tensor(), tensor_norm(), gray(), rgb(), resize(w,h), crop(x,y,w,h), flip_h(), flip_v(), brightness(f), blur(r), edges(), pixel(x,y), set_pixel(x,y,valor), mean(), describe(), stats(), histogram(), clone(), save(ruta), liberar(); props ancho/alto/canales/ruta"
+compiled_assembly:
+  compiled_block: "compiled { ... } (chequeo div/mod por cero literal ANTES de ejecutar)"
+  compiled_call: "compiled(f(args)) fija a f como compilada; llamarla directo despues = error de modo (y viceversa)"
+  assembly: "assembly { mov rax, 40 | add rax, 2 | sub rax, 1 | print rax }  (rax..rdx, enteros)"
+cli:
+  commands: ["tensorlang archivo.tlang", "tensorlang check archivo.tlang", "tensorlang test archivo.tlang", "tensorlang <<configs>> [/environment]", "tensorlang --version|--help"]
+  repl_shell: ["/run <archivo>", "/export <archivo>", "/configs", "/environment", "/list files", "/cd <ruta>", "/help", "/exit"]
+  repl_chaining: "&& encadena comandos shell; el estado persiste entre bloques <end>"
+limits:
+  recursion_maxima: 25
+  loop_steps_max: 1000000
+  string_chars_max: 1000000
+  list_items_max: 1000000
+  tensor_elements_max: 10000000
+  parse_depth_max: 128
+errors:
+  format: "stderr: Error en linea N: <mensaje> ; exit != 0 ; nunca panic"
+  check_first: "ante la duda: tensorlang check <archivo> separa sintaxis de corrida"
+```
+
+### Gramática mínima (esqueleto)
+
+```text
+programa   := sentencia* "<end>"
+sentencia  := "let" IDENT [":" tipo] "=" expr
+            | "const" IDENT "=" expr
+            | IDENT "=" expr
+            | "let" IDENT "(" params ")" bloque
+            | "let" IDENT bloque                       (0 args)
+            | "tree" IDENT "(" params ")" ["->" tipo] [needs expr] [gives expr] bloque
+            | "when" expr bloque ("these" expr bloque)* ["didnt" bloque]
+            | "for" IDENT "in" expr bloque             (rango a..b [step expr] | iterable)
+            | "while" expr bloque
+            | "return" [expr] | "break" | "continue"
+            | "model" bloque                           (declara el model del scope)
+            | "collect" IDENT ["alias" IDENT]
+            | "of" (IDENT | string) "collect" lista_miembros
+            | "export" string
+            | "test" string bloque | "compiled" (bloque | "(" expr ")") | "assembly" bloque_asm
+            | "<<configs>>" ("/environment")* "<<end>>"
+            | expr
+bloque     := "{" sentencia* "}"
+expr       := literal | IDENT | "(" expr ")" | i"..." | "{" campo ":=" expr, ... "}"
+            | "[" expr, ... "]"
+            | "[" expr "for" IDENT "in" expr ("for" IDENT "in" expr | "if" expr)* "]"
+            | expr binop expr | unop expr | expr "(" args ")" | expr "." IDENT
+            | expr "." IDENT "(" args ")" | expr "[" indices/slices "]"
+```
+
+### Contrato de respuesta (para la IA que genera proyectos)
+
+1. Devolvé **código TensorLang completo y ejecutable**, no pseudocódigo
+   ni Python disfrazado. Si incluís explicación, va **fuera** del bloque
+   de código.
+2. Todo programa termina con `<end>` en su propia línea. Nada de
+   `;`, nada de `if/elif/else`, nada de `print`, nada de clases.
+3. `collect` arriba de todo lo que se use; `semilla(42)` si hay azar y
+   la salida debe ser reproducible; rutas junto al script con
+   `paths.join(__here__, ...)`.
+4. Entrenamiento = `var`/`linear_var` + loop
+   `forward -> loss -> backward() -> opt.step() -> opt.zero_grad()` +
+   `save_params(...)` al final de cada checkpoint (quema los frames).
+5. Video = `live.on(ruta)` + `siguiente()`/`for f in video`, liberando
+   con `liberar()` o quemando con `burn`/`save_params` para no explotar
+   la RAM (un frame 720p son ~2,6 MiB que quedan vivos si no liberás).
+6. Verificá mentalmente contra la spec YAML de arriba antes de
+   responder: firmas exactas, nombres de librería exactos, propiedades
+   sin paréntesis (`x.len`, `img.ancho`, `video.total`).
+
+---
 ## 1. Reglas de oro y errores típicos
 
 1. **`<end>` obligatorio al final.** Todo archivo `.tlang` termina con
