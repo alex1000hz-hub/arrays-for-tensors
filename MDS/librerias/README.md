@@ -909,6 +909,9 @@ decide el formato (`.bmp`, `.ppm`, `.pgm`, `.png`; guardar JPG no).
 | `vision.tensor(img)` | tensor | Píxeles 0..255, forma `[alto, ancho, canales]` |
 | `vision.tensor_norm(img)` | tensor | Ídem normalizado 0..1, listo para un modelo |
 | `vision.histogram(img)` | tensor | Histograma de grises en 16 bins |
+| `vision.free(img)` / `img.liberar()` | `bool` | Libera la imagen del registro (RAM); `false` si ya no estaba (liberar dos veces no es error) |
+| `vision.memoria()` | `number` | Bytes de píxeles vivos ahora mismo en el registro de imágenes |
+| `vision.burn.video(x)` / `burn.video(x)` / `save.frames(x)` | `number` (quemados) | Quema (libera de RAM) los frames de un stream (`live.on`), un frame suelto, una lista, o los de una ruta (video/carpeta). El método `stream.quemar()` hace lo mismo sobre su stream |
 | `vision.live.on(ruta)` / `live.on(ruta)` | `video` | Abre un video como stream de frames: carpeta de imágenes, lista de rutas, una imagen, AVI MJPEG/DIB (decoder propio) o cualquier contenedor (mp4, mov, mkv…) vía `ffmpeg` si está en el PATH |
 
 Métodos sobre una imagen: `tensor()`/`tensor_norm()`, `gray()` (grises),
@@ -925,7 +928,8 @@ español (`cargar`, `analizar`, `gris`, `recortar`, `espejo`, `brillo`,
 Métodos sobre un `video` (de `live.on(...)`): `siguiente()`/`next()`
 (el próximo frame como `imagen`, o `nil` al terminar; `frame == nil`
 chequea el fin), `total()`, `posicion()`, `restan()`, `todos()`
-(lista de los frames restantes), `reiniciar()` y `cerrar()`.
+(lista de los frames restantes), `reiniciar()`, `quemar()` (libera en
+RAM los frames que el stream ya entregó; sigue abierto) y `cerrar()`.
 Propiedades: `total`, `posicion`, `restan`, `ruta`, `ancho`, `alto`
 (-1 si todavía no se conoce), `cerrado`. El video también se recorre
 con `for frame in video { ... }` (streaming, sin cargar todo) y en una
@@ -947,6 +951,65 @@ for f in entender {
 
 <end>
 ```
+
+**Memoria (importante en video/entrenamiento):** cada imagen creada,
+cargada, derivada (`gray()`, `resize()`, ...) y cada frame de
+`siguiente()` queda **viva en RAM hasta que la liberás** con
+`img.liberar()` (o `vision.free(img)`); el programa no la suelta solo
+porque dejes de usar la variable. Un frame 720p RGB son ~2,6 MiB: sin
+liberar, 1.000 frames ≈ 2,6 GB y la RAM explota a mitad del
+entrenamiento. El patrón correcto en un loop es procesar y liberar en
+la misma vuelta (las derivadas también), y `vision.memoria()` deja
+verificarlo en vivo:
+
+```tlang
+collect vision
+
+let entender = live.on("c:/users/alexander/videos/mi_video.mp4")
+for step in 0..500 {
+    let frame = entender.siguiente()
+    when frame != nil {
+        let t = frame.tensor_norm()   // tu entrenamiento usa el tensor...
+        frame.liberar()               // ...y el frame se va en la misma vuelta
+        write(step, vision.memoria()) // memoria estable, no creciente
+    }
+}
+
+<end>
+```
+
+Usar una imagen ya liberada da error claro (`No existe una imagen con
+id ...`). Lo mismo vale fuera de video: toda derivada que no necesites
+más, `liberar()`.
+
+**Quemar al guardar los pesos:** `save_params(...)` y
+`guardar_int8(...)` queman **automáticamente** todos los frames que
+los streams `live.on` abiertos ya entregaron (las imágenes cargadas
+con `vision.load` no se tocan). Así, el checkpoint periódico de un
+entrenamiento deja la memoria de frames en cero sin código extra:
+
+```tlang
+collect vision
+
+let entender = live.on("video.mp4")
+for bloque in 0..100 {
+    for paso in 0..50 {
+        let frame = entender.siguiente()
+        when frame != nil {
+            let t = frame.tensor_norm()     // un paso de entrenamiento
+        }
+    }
+    save_params("checkpoint.json", [w])     // <- quema lo entregado
+    write(vision.memoria())                 // de vuelta en 0 (salvo lo demás)
+}
+```
+
+A mano, en cualquier momento: `vision.burn.video(entender)` (o
+`burn.video(...)` tras `collect vision`, o el método
+`entender.quemar()`), `save.frames(entender)`, `save.frames("frames")`
+por ruta/carpeta, o `vision.burn.video(frame)` para un frame suelto.
+Todas devuelven cuántas imágenes quemaron y **no cierran el stream**:
+el próximo `siguiente()` sigue desde donde venía.
 
 ```tlang
 collect vision

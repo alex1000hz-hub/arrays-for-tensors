@@ -96,7 +96,8 @@ pub fn resolve_member(path: &str, member: &str) -> Result<Value, String> {
         || path.starts_with("constructores.")
     {
         constructors::resolve_member(path, member)
-    } else if path == "vision" || path.starts_with("vision.") {
+    } else if path == "vision" || path.starts_with("vision.") || path == "save" {
+        // `save.frames(x)` es el alias global de `vision.burn.video(x)`.
         vision::resolve_member(path, member)
     } else if path == "geometry" || path.starts_with("geometry.") {
         geometry::resolve_member(path, member)
@@ -297,6 +298,11 @@ pub fn member_names(name: &str) -> Result<Vec<String>, String> {
             "tensor_norm",
             "histogram",
             "live",
+            "free",
+            "liberar",
+            "memoria",
+            "memory",
+            "burn",
         ],
         "geometry" => &[
             "punto",

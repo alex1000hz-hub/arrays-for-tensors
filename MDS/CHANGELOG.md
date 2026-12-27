@@ -52,6 +52,15 @@
 - **REPL con estado persistente:** el modo interactivo conserva
   variables, funciones, collects y exports entre bloques `<end>` en
   vez de arrancar de cero en cada uno.
+- **Memoria de imágenes y quemado de frames:** cada imagen/frame
+  quedaba vivo en RAM hasta el fin del programa (un frame 720p ≈
+  2,6 MiB eternos). Ahora: `img.liberar()`/`vision.free(img)` +
+  `vision.memoria()` para soltar en el loop, y **quemado**:
+  `vision.burn.video(stream)` / `burn.video(x)` / `save.frames(x)` /
+  `stream.quemar()` liberan los frames ya entregados (stream, frame,
+  lista o ruta/carpeta), y **`save_params`/`guardar_int8` queman
+  solos** los frames de los streams `live.on` abiertos al guardar
+  los pesos. Usar una imagen quemada/liberada da error que lo explica.
 - **Documento único `TENSORLANG.md`:** todo el lenguaje en un solo
   `.md` autocontenido (sintaxis, las 19 librerías con API, CLI/REPL,
   proyectos completos y errores típicos), pensado para subir a una IA

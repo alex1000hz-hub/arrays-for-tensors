@@ -3739,6 +3739,10 @@ impl<'a> Interpreter<'a> {
                 // Literal `nil` (ej. fin de un stream `live.on`): una
                 // variable llamada `nil` definida antes sigue mandando.
                 None if name == "nil" => Ok(Value::Nil),
+                // Namespace global de quemado: `save.frames(x)` (alias de
+                // `vision.burn.video(x)`). Una variable `save` del usuario
+                // definida antes sigue mandando.
+                None if name == "save" => Ok(Value::Library("save".to_string())),
                 None => Err(format!(
                     "Variable no definida: '{}' (se esperaba que existiera)",
                     name
@@ -4753,6 +4757,10 @@ impl<'a> Interpreter<'a> {
                 std::fs::write(&path, content).map_err(|e| {
                     format!("No se pudieron guardar los parámetros en '{}': {}", path, e)
                 })?;
+                // Pesos guardados: se queman en RAM los frames ya
+                // entregados por los streams `live.on` abiertos (no
+                // van a disco: eran el volquete transitorio del loop).
+                let _ = crate::libraries::vision::burn_all_live_frames();
             } else {
                 let text = std::fs::read_to_string(&path).map_err(|e| {
                     format!("No se pudieron leer los parámetros de '{}': {}", path, e)
@@ -5800,6 +5808,9 @@ fn save_params_int8_values(
             .map_err(|e| format!("{}: {}", name, e))?;
         std::fs::write(path, bytes)
             .map_err(|e| format!("No se pudieron guardar los parámetros en '{}': {}", path, e))?;
+        // Igual que `save_params`: al guardar los pesos se queman los
+        // frames entregados por los streams `live.on` abiertos.
+        let _ = crate::libraries::vision::burn_all_live_frames();
     } else {
         let bytes = std::fs::read(path)
             .map_err(|e| format!("No se pudieron leer los parámetros de '{}': {}", path, e))?;

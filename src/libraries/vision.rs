@@ -24,6 +24,9 @@
 //! | `vision.tensor(img)` | tensor | Píxeles 0..255 con forma `[alto, ancho, canales]` |
 //! | `vision.tensor_norm(img)` | tensor | Ídem, valores 0..1 (directo para un modelo) |
 //! | `vision.histogram(img)` | tensor | Histograma de grises en 16 bins (forma `[16]`) |
+//! | `vision.free(img)` / `img.liberar()` | `bool` | Libera la imagen del registro (RAM). Sin liberar, cada imagen/frame queda vivo hasta el fin del programa: en loops de video/entrenamiento, liberar cada frame y cada derivada tras usarla |
+//! | `vision.memoria()` | number | Bytes de píxeles vivos en el registro de imágenes ahora |
+//! | `vision.burn.video(stream)` / `burn.video(x)` / `save.frames(x)` | number quemados | Quema (libera de RAM) los frames ya entregados por un stream, un frame suelto, una lista, o por ruta (video/carpeta). Al guardar pesos con `save_params`/`guardar_int8` se queman solos todos los frames de streams `live` abiertos |
 //!
 //! Métodos sobre una imagen (propiedades: `ancho`, `alto`, `canales`, `ruta`):
 //!
@@ -55,6 +58,7 @@
 //! | `restan()` | Frames restantes (`-1` si se desconoce el total) |
 //! | `todos()` | Lista con los frames restantes (drena el video) |
 //! | `reiniciar()` | Vuelve al primer frame |
+//! | `quemar()` / `burn()` | Libera en RAM todos los frames que este stream ya entregó (el stream sigue abierto) |
 //! | `cerrar()` | Cierra el stream (mata el proceso `ffmpeg` si lo tenía) |
 //!
 //! Propiedades del video: `total`, `posicion`, `restan`, `ruta`, `ancho`,
@@ -78,10 +82,10 @@ static NEXT_ID: AtomicUsize = AtomicUsize::new(1);
 /// Tope de píxeles al cargar/crear (un RGB son ~3 bytes por píxel).
 const MAX_PIXELS: usize = 50_000_000;
 const MEMBERS: &str =
-    "load, create, from_tensor, save, describe, stats, tensor, tensor_norm, histogram, live";
-const METHOD_NAMES: &str = "tensor, tensor_norm, gray, rgb, resize, crop, flip_h, flip_v, brightness, blur, edges, pixel, set_pixel, mean, describe, stats, histogram, clone, save";
+    "load, create, from_tensor, save, describe, stats, tensor, tensor_norm, histogram, live, free, memoria, burn";
+const METHOD_NAMES: &str = "tensor, tensor_norm, gray, rgb, resize, crop, flip_h, flip_v, brightness, blur, edges, pixel, set_pixel, mean, describe, stats, histogram, clone, save, liberar";
 const LIVE_METHOD_NAMES: &str =
-    "siguiente, next, total, posicion, restan, todos, reiniciar, cerrar";
+    "siguiente, next, total, posicion, restan, todos, reiniciar, quemar, cerrar";
 const IMAGE_EXTS: &[&str] = &["bmp", "png", "jpg", "jpeg", "ppm", "pgm", "pnm"];
 
 #[derive(Clone, Debug)]
@@ -134,12 +138,17 @@ fn register(img: Img) -> Value {
     }
 }
 
+fn no_image_error(id: usize) -> String {
+    format!(
+        "No existe una imagen con id {} (pudo ser liberada con liberar()/vision.free, \
+         quemada con vision.burn.video/save.frames, o quemada al guardar los pesos)",
+        id
+    )
+}
+
 fn snapshot(id: usize) -> Result<Img, String> {
     let registry = lock_registry()?;
-    registry
-        .get(&id)
-        .cloned()
-        .ok_or_else(|| format!("No existe una imagen con id {}", id))
+    registry.get(&id).cloned().ok_or_else(|| no_image_error(id))
 }
 
 fn update<F: FnOnce(&mut Img)>(id: usize, f: F) -> Result<(), String> {
@@ -149,7 +158,29 @@ fn update<F: FnOnce(&mut Img)>(id: usize, f: F) -> Result<(), String> {
             f(img);
             Ok(())
         }
-        None => Err(format!("No existe una imagen con id {}", id)),
+        None => Err(no_image_error(id)),
+    }
+}
+
+/// Libera una imagen del registro (devuelve si estaba). Sin esto, cada
+/// imagen creada/cargada/derivada y cada frame de `live.on` queda en
+/// RAM hasta que termina el programa: en un loop de video/entrenamiento
+/// hay que liberar cada frame (y cada derivada) después de usarlo.
+fn free_image(id: usize) -> bool {
+    match lock_registry() {
+        Ok(mut registry) => registry.remove(&id).is_some(),
+        Err(_) => false,
+    }
+}
+
+/// Bytes de píxeles que el registro de imágenes tiene vivos ahora.
+fn registry_bytes() -> usize {
+    match lock_registry() {
+        Ok(registry) => registry
+            .values()
+            .map(|img| img.width * img.height * img.channels)
+            .sum(),
+        Err(_) => 0,
     }
 }
 
@@ -190,6 +221,11 @@ pub fn bindings() -> Vec<(String, Value)> {
             "live".to_string(),
             Value::Library("vision.live".to_string()),
         ),
+        // Atajo gemelo para quemar frames: `burn.video(stream)`.
+        (
+            "burn".to_string(),
+            Value::Library("vision.burn".to_string()),
+        ),
     ]
 }
 
@@ -208,6 +244,31 @@ pub fn resolve_member(path: &str, member: &str) -> Result<Value, String> {
     if path == "vision" && member == "live" {
         return Ok(Value::Library("vision.live".to_string()));
     }
+    // Quemado de frames: `vision.burn.video(x)` y el alias global
+    // `save.frames(x)` resuelven a la misma función.
+    if path == "vision.burn" {
+        return match member {
+            "video" | "frames" | "frame" | "stream" => {
+                Ok(Value::NativeFn("vision.burn.video".to_string()))
+            }
+            other => Err(format!(
+                "La librería 'vision.burn' no tiene '{}'. Disponible en 'vision.burn': video",
+                other
+            )),
+        };
+    }
+    if path == "vision" && member == "burn" {
+        return Ok(Value::Library("vision.burn".to_string()));
+    }
+    if path == "save" {
+        return match member {
+            "frames" | "frame" | "video" => Ok(Value::NativeFn("vision.burn.video".to_string())),
+            other => Err(format!(
+                "'save' no tiene '{}'. Disponible: save.frames(video_o_carpeta)",
+                other
+            )),
+        };
+    }
     let id = match (path, member) {
         ("vision", "load") | ("vision", "cargar") => "vision.load",
         ("vision", "create") | ("vision", "new") | ("vision", "nueva") | ("vision", "crear") => {
@@ -224,6 +285,8 @@ pub fn resolve_member(path: &str, member: &str) -> Result<Value, String> {
         }
         ("vision", "histogram") | ("vision", "histograma") => "vision.histogram",
         ("vision", "from_tensor") | ("vision", "desde_tensor") => "vision.from_tensor",
+        ("vision", "free") | ("vision", "liberar") | ("vision", "soltar") => "vision.free",
+        ("vision", "memoria") | ("vision", "memory") => "vision.memoria",
         _ => {
             return Err(format!(
                 "La librería '{}' no tiene '{}'. Disponibles en 'vision': {}",
@@ -2614,6 +2677,10 @@ struct LiveVideo {
     closed: bool,
     width: Option<usize>,
     height: Option<usize>,
+    /// Ids de imágenes entregados por `siguiente()` y todavía no
+    /// quemados (ver `burn_stream_frames`): lo que `save_params`
+    /// quema automáticamente al guardar los pesos.
+    delivered: Vec<usize>,
 }
 
 fn lock_live_registry() -> Result<MutexGuard<'static, HashMap<usize, LiveVideo>>, String> {
@@ -2699,10 +2766,17 @@ pub fn live_next_frame(id: usize) -> Result<Value, String> {
     }
     match live.source.next_img()? {
         None => Ok(Value::Nil),
-        Some(img) => {
+        Some(mut img) => {
+            if img.path.is_none() {
+                img.path = Some(live.label.clone());
+            }
             live.width = Some(img.width);
             live.height = Some(img.height);
-            Ok(register(img))
+            let value = register(img);
+            if let Value::Image(image_id) = value {
+                live.delivered.push(image_id);
+            }
+            Ok(value)
         }
     }
 }
@@ -2716,6 +2790,106 @@ pub fn live_drain(id: usize) -> Result<Vec<Value>, String> {
             frame => out.push(frame),
         }
     }
+}
+
+fn free_ids(ids: Vec<usize>) -> usize {
+    let mut burned = 0;
+    for id in ids {
+        if free_image(id) {
+            burned += 1;
+        }
+    }
+    burned
+}
+
+/// Quema (libera de RAM) todos los frames que un stream ya entregó y
+/// todavía no fueron quemados/liberados. El stream sigue abierto y
+/// usable: el próximo `siguiente()` entrega el frame que sigue.
+pub fn burn_stream_frames(id: usize) -> Result<usize, String> {
+    let ids = {
+        let mut registry = lock_live_registry()?;
+        let live = registry
+            .get_mut(&id)
+            .ok_or_else(|| format!("No existe un video con id {}", id))?;
+        std::mem::take(&mut live.delivered)
+    };
+    Ok(free_ids(ids))
+}
+
+/// Quema los frames entregados por **todos** los streams `live`
+/// abiertos. Lo llama el guardado de pesos (`save_params`,
+/// `guardar_int8`): checkpoint guardado, frames a la hoguera.
+pub fn burn_all_live_frames() -> usize {
+    let mut ids: Vec<usize> = Vec::new();
+    if let Ok(mut registry) = lock_live_registry() {
+        for live in registry.values_mut() {
+            ids.append(&mut live.delivered);
+        }
+    }
+    free_ids(ids)
+}
+
+fn normalize_path_key(text: &str) -> String {
+    let replaced = text.replace('\\', "/");
+    let trimmed = replaced.trim_end_matches('/');
+    if cfg!(windows) {
+        trimmed.to_lowercase()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+/// Quema por ruta: los frames entregados por streams abiertos con esa
+/// etiqueta (el video o la carpeta tal como se pasaron a `live.on`) y
+/// las imágenes registradas cuya ruta es esa o vive bajo esa carpeta.
+fn burn_by_path(text: &str) -> usize {
+    let key = normalize_path_key(text);
+    let under = format!("{}/", key);
+    let mut ids: Vec<usize> = Vec::new();
+    if let Ok(mut registry) = lock_live_registry() {
+        for live in registry.values_mut() {
+            if normalize_path_key(&live.label) == key {
+                ids.extend(std::mem::take(&mut live.delivered));
+            }
+        }
+    }
+    if let Ok(registry) = lock_registry() {
+        for (id, img) in registry.iter() {
+            if let Some(path) = &img.path {
+                let p = normalize_path_key(path);
+                if p == key || (!key.is_empty() && p.starts_with(&under)) {
+                    ids.push(*id);
+                }
+            }
+        }
+    }
+    free_ids(ids)
+}
+
+fn burn_count(arg: &Value) -> Result<usize, String> {
+    match arg {
+        Value::LiveVideo(id) => burn_stream_frames(*id),
+        Value::Image(id) => Ok(if free_image(*id) { 1 } else { 0 }),
+        Value::List(items) => {
+            let mut burned = 0;
+            for item in items {
+                burned += burn_count(item)?;
+            }
+            Ok(burned)
+        }
+        Value::Str(text) => Ok(burn_by_path(text)),
+        other => Err(format!(
+            "vision.burn.video / save.frames espera un video, un frame, una lista \
+             o una ruta (video o carpeta), pero se obtuvo {}",
+            other.type_name()
+        )),
+    }
+}
+
+/// Implementación de `vision.burn.video(x)` = `save.frames(x)`:
+/// quema en RAM lo pedido y devuelve cuántas imágenes quemó.
+pub fn burn_value(arg: &Value) -> Result<Value, String> {
+    Ok(Value::Number(burn_count(arg)? as i64))
 }
 
 fn is_image_path(path: &Path) -> bool {
@@ -2945,6 +3119,7 @@ fn open_ffmpeg(path: PathBuf, label: String) -> Result<LiveVideo, String> {
             eof: false,
         },
         closed: false,
+        delivered: Vec::new(),
         width: Some(width),
         height: Some(height),
     })
@@ -3222,6 +3397,7 @@ fn open_live_path(text: &str) -> Result<LiveVideo, String> {
             label: text.to_string(),
             source: LiveSource::Frames { paths, pos: 0 },
             closed: false,
+            delivered: Vec::new(),
             width: None,
             height: None,
         });
@@ -3252,6 +3428,7 @@ fn open_live_path(text: &str) -> Result<LiveVideo, String> {
                         pos: 0,
                     },
                     closed: false,
+                    delivered: Vec::new(),
                     width,
                     height,
                 })
@@ -3278,6 +3455,7 @@ fn open_live_path(text: &str) -> Result<LiveVideo, String> {
                 pos: 0,
             },
             closed: false,
+            delivered: Vec::new(),
             width: Some(img.width),
             height: Some(img.height),
         });
@@ -3309,6 +3487,7 @@ fn open_live(arg: &Value) -> Result<Value, String> {
                 label,
                 source: LiveSource::Frames { paths, pos: 0 },
                 closed: false,
+                delivered: Vec::new(),
                 width: None,
                 height: None,
             }))
@@ -3360,6 +3539,10 @@ pub fn live_method(id: usize, name: &str, args: &[Value]) -> Result<Value, Strin
             live.source.rewind()?;
             live.closed = false;
             Ok(Value::Bool(true))
+        }
+        "quemar" | "burn" => {
+            expect_arity(name, args, 0)?;
+            Ok(Value::Number(burn_stream_frames(id)? as i64))
         }
         "cerrar" | "close" => {
             expect_arity(name, args, 0)?;
@@ -3541,6 +3724,20 @@ pub fn call(id: &str, args: &[Value]) -> Result<Value, String> {
             expect_arity("vision.live.on", args, 1)?;
             open_live(&args[0])
         }
+        "vision.free" => {
+            expect_arity("vision.free", args, 1)?;
+            let id = expect_image(&args[0], "vision.free")?;
+            Ok(Value::Bool(free_image(id)))
+        }
+        "vision.memoria" => {
+            expect_arity("vision.memoria", args, 0)?;
+            let bytes = registry_bytes();
+            Ok(Value::Number(i64::try_from(bytes).unwrap_or(i64::MAX)))
+        }
+        "vision.burn.video" => {
+            expect_arity("vision.burn.video", args, 1)?;
+            burn_value(&args[0])
+        }
         _ => Err(format!("Función de librería no encontrada: '{}'", id)),
     }
 }
@@ -3560,6 +3757,12 @@ fn check_pixel(img: &Img, x: usize, y: usize, what: &str) -> Result<(), String> 
 }
 
 pub fn method(id: usize, name: &str, args: &[Value]) -> Result<Value, String> {
+    // Liberar va antes del snapshot: tiene que funcionar (y devolver
+    // false) hasta dos veces seguidas sobre la misma imagen.
+    if matches!(name, "liberar" | "free" | "soltar") {
+        expect_arity(name, args, 0)?;
+        return Ok(Value::Bool(free_image(id)));
+    }
     let img = snapshot(id)?;
     let derived = |next: Img| Ok(register(next));
     match name {

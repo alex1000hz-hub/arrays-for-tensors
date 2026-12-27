@@ -410,6 +410,125 @@ fn errores_ruta_carpeta_cerrado_metodo_y_tipo() {
 }
 
 #[test]
+fn liberar_frames_y_memoria_viva() {
+    // Cada frame/derivada queda en el registro hasta liberar(): en un
+    // loop de video hay que soltarlo tras procesarlo o la RAM crece
+    // frame a frame hasta explotar (720p RGB ≈ 2,6 MiB por frame).
+    let dir = unique_dir("liberar");
+    escribir_frames(&dir);
+    let stdout = assert_success(&run_program(
+        &dir,
+        r#"collect vision
+write(vision.memoria())
+let v = live.on("frames")
+let f = v.siguiente()
+write(vision.memoria())
+let g = f.gray()
+write(vision.memoria())
+write(g.liberar(), vision.memoria())
+write(f.liberar(), vision.memoria())
+write(f.liberar())
+let f2 = v.siguiente()
+write(vision.free(f2), vision.memoria())
+"#,
+    ));
+    // Frames PPM 4x2: RGB = 24 bytes, grises = 8 bytes.
+    assert!(
+        stdout.contains("0\n24\n32\ntrue 24\ntrue 0\nfalse\ntrue 0"),
+        "stdout: {:?}",
+        stdout
+    );
+}
+
+#[test]
+fn usar_imagen_liberada_da_error_claro() {
+    let dir = unique_dir("liberada");
+    escribir_frames(&dir);
+    let output = run_program(
+        &dir,
+        "collect vision\nlet v = live.on(\"frames\")\nlet f = v.siguiente()\nf.liberar()\nwrite(f.pixel(0, 0))\n",
+    );
+    assert_error_contains(&output, "No existe una imagen");
+}
+
+#[test]
+fn burn_video_quema_los_frames_del_stream() {
+    let dir = unique_dir("burn");
+    escribir_frames(&dir);
+    let stdout = assert_success(&run_program(
+        &dir,
+        r#"collect vision
+let v = live.on("frames")
+let a = v.siguiente()
+let b = v.siguiente()
+write(vision.memoria())
+write(vision.burn.video(v), vision.memoria())
+write(a.liberar(), b.liberar())
+let c = v.siguiente()
+write(vision.memoria(), v.quemar(), vision.memoria())
+write(v.siguiente() == nil)
+"#,
+    ));
+    // 2 frames PPM 4x2 RGB = 48 bytes; quemar el stream los baja a 0 y
+    // el stream sigue abierto (el tercer frame llega y se quema solo).
+    assert!(
+        stdout.contains("48\n2 0\nfalse false\n24 1 0\ntrue"),
+        "stdout: {:?}",
+        stdout
+    );
+}
+
+#[test]
+fn save_frames_quema_por_stream_por_frame_y_por_ruta() {
+    let dir = unique_dir("save_frames");
+    escribir_frames(&dir);
+    let stdout = assert_success(&run_program(
+        &dir,
+        r#"collect vision
+let v = live.on("frames")
+let a = v.siguiente()
+let b = v.siguiente()
+write(save.frames(v), vision.memoria())
+let c = v.siguiente()
+write(save.frames("frames"), vision.memoria())
+let d = live.on("frames").siguiente()
+write(burn.video(d), vision.memoria())
+"#,
+    ));
+    assert!(stdout.contains("2 0\n1 0\n1 0"), "stdout: {:?}", stdout);
+}
+
+#[test]
+fn guardar_los_pesos_quema_los_frames_en_automatico() {
+    let dir = unique_dir("burn_save");
+    escribir_frames(&dir);
+    let stdout = assert_success(&run_program(
+        &dir,
+        r#"collect vision
+collect optimizers
+let v = live.on("frames")
+let w = var([[1.0]])
+let a = v.siguiente()
+let b = v.siguiente()
+write(vision.memoria())
+save_params("pesos.json", [w])
+write(vision.memoria())
+write(a.liberar())
+let c = v.siguiente()
+write(vision.memoria())
+guardar_int8("pesos.tli", [w])
+write(c.liberar(), vision.memoria())
+"#,
+    ));
+    // save_params quema a+b; guardar_int8 quema al frame siguiente.
+    assert!(
+        stdout.contains("48\n0\nfalse\n24\nfalse 0"),
+        "stdout: {:?}",
+        stdout
+    );
+}
+
+#[test]
 fn mp4_sin_ffmpeg_en_el_path_es_error_claro() {
     let dir = unique_dir("sin_ffmpeg");
     fs::create_dir_all(&dir).expect("crear dir");
