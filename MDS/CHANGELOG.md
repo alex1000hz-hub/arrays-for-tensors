@@ -20,6 +20,9 @@
   «Configuraciones» debajo de Shell; su sección Environment lista
   los entornos instalados junto a la GUI (CLI, Default GTK4, Nuklear,
   tkinter) detectados en disco.
+- **Configuraciones en las tres GUI:** el mismo botón/sección
+  Environment en Nuklear (ventana propia) y tkinter (Toplevel); el
+  modo Solo CLI no tiene ventana. `check_install` en 18/18.
 - **Diccionarios literales:** `{ clave := valor, ... }` como expresión
   crea un `model` inline (anidable; clave repetida gana la última),
   utilizable directo como overrides de `constructors.*`.

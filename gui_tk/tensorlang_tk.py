@@ -125,6 +125,43 @@ def main():
         if path:
             save_to(path)
 
+    def open_config():
+        # Configuraciones: entornos instalados junto a la GUI (los que
+        # haya dejado el Setup), detectados en disco. Solo lectura.
+        win = tk.Toplevel(root)
+        win.title("Configuraciones")
+        win.geometry("560x280")
+        win.transient(root)
+        win.grab_set()
+        tk.Label(win, text="Environment", font=("", 12, "bold")).pack(
+            anchor="w", padx=12, pady=(12, 4))
+        tk.Label(
+            win,
+            text="Detectados junto a la GUI (los del Setup). Para instalar otro, reinstalá y elegilo ahí.",
+            wraplength=520,
+            justify="left",
+        ).pack(anchor="w", padx=12, pady=(0, 10))
+        install_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        envs = [
+            ("CLI (tensorlang.exe)", "tensorlang.exe"),
+            ("Default (GTK4)", "tensorlang-gui.exe"),
+            ("Nuklear", "tensorlang-nuklear.exe"),
+            ("tkinter (Python)", os.path.join("gui_tk", "tensorlang_tk.py")),
+        ]
+        grid = tk.Frame(win)
+        grid.pack(fill="x", padx=12)
+        for i, (name, rel) in enumerate(envs):
+            full = os.path.join(install_root, rel)
+            present = os.path.isfile(full)
+            tk.Label(grid, text=name, anchor="w").grid(
+                row=i, column=0, sticky="w", pady=2)
+            tk.Label(grid, text="Instalado" if present else "No instalado",
+                     anchor="w").grid(row=i, column=1, sticky="w", padx=(12, 0), pady=2)
+            tk.Label(grid, text=full if present else "", anchor="w").grid(
+                row=i, column=2, sticky="w", padx=(12, 0), pady=2)
+        tk.Button(win, text="Cerrar", command=win.destroy).pack(
+            anchor="e", padx=12, pady=12)
+
     def run_program():
         if state["running"]:
             return
@@ -187,6 +224,8 @@ def main():
     tk.Button(
         toolbar, text="Limpiar salida", command=lambda: set_output("")
     ).pack(side="left", padx=2, pady=2)
+    tk.Button(toolbar, text="Configuraciones", command=open_config).pack(
+        side="left", padx=2, pady=2)
 
     if len(sys.argv) > 1:
         try:

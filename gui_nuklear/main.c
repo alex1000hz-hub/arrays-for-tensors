@@ -41,6 +41,7 @@ static char g_current_path[MAX_PATH];
 static char g_cli[MAX_PATH];
 static char g_tmp_file[MAX_PATH];
 static volatile LONG g_running = 0;
+static int g_show_config = 0;
 static CRITICAL_SECTION g_lock;
 
 /* Igual que en la GUI GTK: sin esto, --version no se ve desde una
@@ -368,7 +369,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
         {
             char chosen[MAX_PATH];
 
-            nk_layout_row_dynamic(ctx, 28, 5);
+            nk_layout_row_dynamic(ctx, 28, 6);
             if (nk_button_label(ctx, "Abrir"))
             {
                 if (ask_open_path(chosen, MAX_PATH))
@@ -402,6 +403,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
                 g_output[0] = '\0';
                 LeaveCriticalSection(&g_lock);
             }
+            if (nk_button_label(ctx, "Configuraciones"))
+                g_show_config = !g_show_config;
 
             nk_layout_row_dynamic(ctx, (float)(WINDOW_HEIGHT * 0.52), 1);
             nk_edit_string_zero_terminated(ctx, NK_EDIT_EDITOR, g_editor,
@@ -419,6 +422,54 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
                                            OUTPUT_CAP, nk_filter_default);
         }
         nk_end(ctx);
+
+        /* Configuraciones: entornos instalados junto al exe, detectados
+         * en disco (los que el Setup puede dejar). */
+        if (g_show_config)
+        {
+            static const struct { const char *name; const char *rel; } envs[] = {
+                {"CLI (tensorlang.exe)", "tensorlang.exe"},
+                {"Default (GTK4)", "tensorlang-gui.exe"},
+                {"Nuklear", "tensorlang-nuklear.exe"},
+                {"tkinter (Python)", "gui_tk/tensorlang_tk.py"},
+            };
+            static char exe_dir[MAX_PATH];
+            static int exe_dir_done = 0;
+            int r;
+            if (!exe_dir_done)
+            {
+                char *slash;
+                GetModuleFileNameA(NULL, exe_dir, MAX_PATH);
+                slash = strrchr(exe_dir, '\\');
+                if (slash != NULL)
+                    *slash = '\0';
+                exe_dir_done = 1;
+            }
+            if (nk_begin(ctx, "Configuraciones", nk_rect(150, 100, 520, 280),
+                         NK_WINDOW_BORDER | NK_WINDOW_MOVABLE | NK_WINDOW_TITLE))
+            {
+                nk_layout_row_dynamic(ctx, 24, 1);
+                nk_label(ctx, "Environment", NK_TEXT_LEFT);
+                nk_layout_row_dynamic(ctx, 20, 1);
+                nk_label(ctx, "Detectados junto a la GUI (los del Setup). Para otro, reinstalá.",
+                         NK_TEXT_LEFT);
+                for (r = 0; r < 4; r++)
+                {
+                    char full[MAX_PATH];
+                    int present;
+                    _snprintf(full, sizeof(full) - 1, "%s\\%s", exe_dir, envs[r].rel);
+                    present = GetFileAttributesA(full) != INVALID_FILE_ATTRIBUTES;
+                    nk_layout_row_dynamic(ctx, 20, 3);
+                    nk_label(ctx, envs[r].name, NK_TEXT_LEFT);
+                    nk_label(ctx, present ? "Instalado" : "No instalado", NK_TEXT_LEFT);
+                    nk_label(ctx, present ? full : "", NK_TEXT_LEFT);
+                }
+                nk_layout_row_dynamic(ctx, 26, 1);
+                if (nk_button_label(ctx, "Cerrar"))
+                    g_show_config = 0;
+            }
+            nk_end(ctx);
+        }
 
         nk_gdi_render(nk_rgb(30, 30, 30));
     }

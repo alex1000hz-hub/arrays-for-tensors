@@ -315,6 +315,9 @@ try {
     if ((Test-Path $nkExe) -and -not (Test-Path (Join-Path $nkDir 'tensorlang-gui.exe')) -and $nkVer -like "TensorLang GUI $version*") {
         Ok 'Modo Nuklear: exe presente y --version' $nkVer
     } else { Bad 'Modo Nuklear: exe presente y --version' "'$nkVer'" }
+    if (Select-String -LiteralPath $nkExe -Pattern 'Configuraciones' -List -ErrorAction SilentlyContinue) {
+        Ok 'Modo Nuklear: Configuraciones en el exe'
+    } else { Bad 'Modo Nuklear: Configuraciones en el exe' }
 
     $pyw = Get-Command pythonw.exe -ErrorAction SilentlyContinue
     if (-not $pyw) { $pyw = Get-Command python.exe -ErrorAction SilentlyContinue }
@@ -324,6 +327,9 @@ try {
         if ((Test-Path (Join-Path $tkDir 'gui_tk\tensorlang_tk.py')) -and -not (Test-Path (Join-Path $tkDir 'tensorlang-gui.exe'))) {
             Ok 'Modo tkinter: script presente, sin GUI GTK' $tkDir
         } else { Bad 'Modo tkinter: script presente, sin GUI GTK' $tkDir }
+        if (Select-String -LiteralPath (Join-Path $tkDir 'gui_tk\tensorlang_tk.py') -Pattern 'Configuraciones' -List -ErrorAction SilentlyContinue) {
+            Ok 'Modo tkinter: Configuraciones en el script'
+        } else { Bad 'Modo tkinter: Configuraciones en el script' }
     } else {
         Ok 'Modo tkinter' 'salteado: sin Python en esta maquina'
     }

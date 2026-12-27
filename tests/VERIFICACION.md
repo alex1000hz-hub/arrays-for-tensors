@@ -2464,6 +2464,12 @@ prueba; no se publicó un estable 1.5.14 propio).
   Nuklear + tkinter + CLI con accesos extra en el Escritorio para
   Nuklear/tkinter; exige Python igual que tkinter.
   `check_install.ps1` en **16/16**.
+- **Configuraciones en las tres GUI:** botón Configuraciones en
+  Nuklear (ventana propia) y tkinter (Toplevel) además de la GTK,
+  todas con Environment detectando en disco CLI/Default/Nuklear/
+  tkinter. Verificado en vivo por captura + clic en las tres;
+  `check_install` suma chequeos de presencia del rótulo en el exe
+  Nuklear y el script tk (**18/18**).
 - **Auditoría pura vía VMC:** barrido de los 22 ejemplos del golden
   por `/select`+`/run -timeout 60` con el binario del PATH actualizado
   (todos exit 0), 6 probes de error deliberado por `/error` —contrato

@@ -51,6 +51,10 @@ La variable `TENSORLANG_SETUP_GUI=default|nuklear|tkinter|cli|all` saltea
 el diálogo (instalaciones silenciosas y `scripts/check_install.ps1`,
 que verifica los cuatro modos podando lo no elegido).
 
+Las tres interfaces gráficas traen el botón **Configuraciones** con
+su sección **Environment** (entornos detectados junto al exe); el
+modo Solo CLI no tiene ventana, así que no aplica.
+
 ## Qué instala
 
 En `%LOCALAPPDATA%\TensorLang` (sin pedir administrador):
