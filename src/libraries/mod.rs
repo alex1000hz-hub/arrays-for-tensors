@@ -296,6 +296,7 @@ pub fn member_names(name: &str) -> Result<Vec<String>, String> {
             "tensor",
             "tensor_norm",
             "histogram",
+            "live",
         ],
         "geometry" => &[
             "punto",

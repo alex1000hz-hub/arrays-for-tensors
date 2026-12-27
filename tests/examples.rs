@@ -69,6 +69,7 @@ const EXAMPLES: &[&str] = &[
     "transformer",
     "tree",
     "vision",
+    "vision_live",
 ];
 
 const TIMEOUT: Duration = Duration::from_secs(60);

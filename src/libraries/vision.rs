@@ -15,6 +15,7 @@
 //! | Llamada | Devuelve | Qué hace |
 //! |---|---|---|
 //! | `vision.load(ruta)` | imagen | Carga un BMP, PPM/PGM, PNG o JPEG baseline |
+//! | `vision.live.on(ruta)` / `live.on(ruta)` | video | Abre un video frame a frame: carpeta de imágenes, AVI MJPEG/DIB (decoder propio) o cualquier formato vía `ffmpeg` (mp4, mov, mkv…) si está instalado |
 //! | `vision.create(ancho, alto)` | imagen | Imagen negra RGB nueva |
 //! | `vision.from_tensor(t, ancho, alto[, canales])` | imagen | Bytes 0..255 desde un tensor |
 //! | `vision.save(img, ruta)` | `bool` | Guarda según la extensión (`.bmp`, `.ppm`, `.pgm`, `.png`) |
@@ -43,8 +44,28 @@
 //! | `describe()` / `stats()` / `histogram()` | Igual que las funciones de módulo |
 //! | `clone()` | Copia independiente |
 //! | `save(ruta)` | Guarda según la extensión; devuelve `true` |
+//!
+//! Métodos sobre un video (`live.on(...)`, tipo `video`):
+//!
+//! | Método | Qué hace |
+//! |---|---|
+//! | `siguiente()` / `next()` | Siguiente frame como `imagen`, o `nil` al terminar |
+//! | `total()` | Cantidad de frames (`-1` si se desconoce, streaming ffmpeg sin metadata) |
+//! | `posicion()` | Frames ya entregados |
+//! | `restan()` | Frames restantes (`-1` si se desconoce el total) |
+//! | `todos()` | Lista con los frames restantes (drena el video) |
+//! | `reiniciar()` | Vuelve al primer frame |
+//! | `cerrar()` | Cierra el stream (mata el proceso `ffmpeg` si lo tenía) |
+//!
+//! Propiedades del video: `total`, `posicion`, `restan`, `ruta`, `ancho`,
+//! `alto`, `cerrado`. El video también se puede recorrer con
+//! `for frame in video { ... }` (streaming, frame a frame) y en una
+//! comprehension (que lo drena hasta el final).
 
 use std::collections::HashMap;
+use std::io::{BufReader, Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
@@ -57,8 +78,11 @@ static NEXT_ID: AtomicUsize = AtomicUsize::new(1);
 /// Tope de píxeles al cargar/crear (un RGB son ~3 bytes por píxel).
 const MAX_PIXELS: usize = 50_000_000;
 const MEMBERS: &str =
-    "load, create, from_tensor, save, describe, stats, tensor, tensor_norm, histogram";
+    "load, create, from_tensor, save, describe, stats, tensor, tensor_norm, histogram, live";
 const METHOD_NAMES: &str = "tensor, tensor_norm, gray, rgb, resize, crop, flip_h, flip_v, brightness, blur, edges, pixel, set_pixel, mean, describe, stats, histogram, clone, save";
+const LIVE_METHOD_NAMES: &str =
+    "siguiente, next, total, posicion, restan, todos, reiniciar, cerrar";
+const IMAGE_EXTS: &[&str] = &["bmp", "png", "jpg", "jpeg", "ppm", "pgm", "pnm"];
 
 #[derive(Clone, Debug)]
 struct Img {
@@ -158,10 +182,32 @@ fn format_image(img: &Img) -> String {
 // ---------------------------------------------------------------------------
 
 pub fn bindings() -> Vec<(String, Value)> {
-    vec![("vision".to_string(), Value::Library("vision".to_string()))]
+    vec![
+        ("vision".to_string(), Value::Library("vision".to_string())),
+        // Atajo: tras `collect vision`, `live.on(ruta)` vale igual que
+        // `vision.live.on(ruta)` (el ejemplo canónico de video).
+        (
+            "live".to_string(),
+            Value::Library("vision.live".to_string()),
+        ),
+    ]
 }
 
 pub fn resolve_member(path: &str, member: &str) -> Result<Value, String> {
+    // Sub-namespace de video: `vision.live.on(...)` y el atajo
+    // `live.on(...)` (binding que deja `collect vision`).
+    if path == "vision.live" {
+        return match member {
+            "on" | "abrir" | "open" => Ok(Value::NativeFn("vision.live.on".to_string())),
+            other => Err(format!(
+                "La librería 'vision.live' no tiene '{}'. Disponible en 'vision.live': on",
+                other
+            )),
+        };
+    }
+    if path == "vision" && member == "live" {
+        return Ok(Value::Library("vision.live".to_string()));
+    }
     let id = match (path, member) {
         ("vision", "load") | ("vision", "cargar") => "vision.load",
         ("vision", "create") | ("vision", "new") | ("vision", "nueva") | ("vision", "crear") => {
@@ -596,14 +642,8 @@ impl Huffman {
             counts[len as usize] += 1;
         }
         counts[0] = 0;
-        let mut left: i32 = 1;
-        for &count in counts.iter().skip(1) {
-            left <<= 1;
-            left -= count as i32;
-            if left < 0 {
-                return Err("Huffman: tabla sobre-suscrita".to_string());
-            }
-        }
+        // Canónico por símbolo ascendente dentro de cada longitud
+        // (así se asignan los códigos en DEFLATE).
         let mut offsets = [0u16; 18];
         for len in 1..=16 {
             offsets[len + 1] = offsets[len] + counts[len];
@@ -615,7 +655,37 @@ impl Huffman {
                 offsets[len as usize] += 1;
             }
         }
-        Ok(Huffman { counts, symbols })
+        Self::from_counts_symbols(&counts, &symbols)
+    }
+
+    /// Tabla desde conteos por longitud (1..=16) y símbolos **en el
+    /// orden del DHT**: en JPEG los códigos se asignan en ese orden
+    /// dentro de cada longitud, que no siempre es símbolo ascendente
+    /// (las tablas optimizadas de ffmpeg, por ejemplo). Reconstruir
+    /// desde longitudes por símbolo reordena y desincroniza el scan.
+    fn from_counts_symbols(counts: &[u16], symbols: &[u16]) -> Result<Huffman, String> {
+        if counts.len() != 17 {
+            return Err("Huffman: se esperaban 16 conteos".to_string());
+        }
+        let mut counts17 = [0u16; 17];
+        counts17.copy_from_slice(counts);
+        counts17[0] = 0;
+        let total: usize = counts17.iter().map(|&c| c as usize).sum();
+        if total != symbols.len() {
+            return Err("Huffman: los símbolos no coinciden con los conteos".to_string());
+        }
+        let mut left: i32 = 1;
+        for &count in counts17.iter().skip(1) {
+            left <<= 1;
+            left -= count as i32;
+            if left < 0 {
+                return Err("Huffman: tabla sobre-suscrita".to_string());
+            }
+        }
+        Ok(Huffman {
+            counts: counts17,
+            symbols: symbols.to_vec(),
+        })
     }
 
     fn decode(&self, reader: &mut BitReader) -> Result<u16, String> {
@@ -1473,15 +1543,15 @@ fn parse_jpeg(bytes: &[u8]) -> Result<Img, String> {
                     }
                     let symbols = &seg[at..at + total];
                     at += total;
-                    let mut lengths = [0u8; 256];
-                    let mut sym_at = 0usize;
-                    for len in 1..=16u8 {
-                        for _ in 0..counts[(len - 1) as usize] {
-                            lengths[symbols[sym_at] as usize] = len;
-                            sym_at += 1;
-                        }
+                    // El orden de los símbolos dentro de cada longitud
+                    // es el del DHT y manda en la asignación de códigos
+                    // (no reconstruir desde longitudes por símbolo).
+                    let mut counts17 = [0u16; 17];
+                    for len in 1..=16usize {
+                        counts17[len] = counts[len - 1] as u16;
                     }
-                    let table = Huffman::new(&lengths)
+                    let symbols16: Vec<u16> = symbols.iter().map(|&s| s as u16).collect();
+                    let table = Huffman::from_counts_symbols(&counts17, &symbols16)
                         .map_err(|e| format!("JPEG: tabla Huffman inválida ({})", e))?;
                     match class {
                         0 => dc_tables[th] = Some(table),
@@ -2297,6 +2367,1062 @@ fn histogram_tensor(img: &Img) -> Result<Value, String> {
 }
 
 // ---------------------------------------------------------------------------
+// Video en vivo (`live.on`): frames como Value::Image
+// ---------------------------------------------------------------------------
+//
+// Tres fuentes, un mismo handle (`Value::LiveVideo(id)`):
+// - carpeta de imágenes (o lista de rutas, o una imagen suelta): se
+//   decodifica cada archivo al pedir el frame;
+// - AVI MJPEG o DIB sin comprimir: parseo RIFF propio, reutilizando el
+//   decoder JPEG de esta librería;
+// - cualquier otro contenedor (mp4, mov, mkv…): streaming con el
+//   `ffmpeg` del PATH (`-f rawvideo -pix_fmt rgb24`), frame a frame
+//   sin volcar todo a disco. Si no hay ffmpeg, error claro al abrir.
+
+static LIVE_REGISTRY: OnceLock<Mutex<HashMap<usize, LiveVideo>>> = OnceLock::new();
+static NEXT_LIVE_ID: AtomicUsize = AtomicUsize::new(1);
+
+#[derive(Clone, Debug)]
+struct AviFrame {
+    offset: u64,
+    len: u32,
+    stream: u32,
+    kind: AviFrameKind,
+}
+
+#[derive(Clone, Debug)]
+enum AviFrameKind {
+    Jpeg,
+    Dib,
+}
+
+#[derive(Clone, Debug)]
+struct DibInfo {
+    width: i32,
+    height: i32, // con signo: negativo = de arriba hacia abajo
+    bpp: u16,
+}
+
+enum LiveSource {
+    Frames {
+        paths: Vec<PathBuf>,
+        pos: usize,
+    },
+    Avi {
+        file: std::fs::File,
+        frames: Vec<AviFrame>,
+        dib: Option<DibInfo>,
+        pos: usize,
+    },
+    Ffmpeg {
+        path: PathBuf,
+        child: Option<Child>,
+        reader: Option<Box<dyn Read + Send>>,
+        width: usize,
+        height: usize,
+        total: Option<usize>,
+        pos: usize,
+        eof: bool,
+    },
+}
+
+impl LiveSource {
+    fn total(&self) -> Option<usize> {
+        match self {
+            LiveSource::Frames { paths, .. } => Some(paths.len()),
+            LiveSource::Avi { frames, .. } => Some(frames.len()),
+            LiveSource::Ffmpeg { total, .. } => *total,
+        }
+    }
+
+    fn position(&self) -> usize {
+        match self {
+            LiveSource::Frames { pos, .. } => *pos,
+            LiveSource::Avi { pos, .. } => *pos,
+            LiveSource::Ffmpeg { pos, .. } => *pos,
+        }
+    }
+
+    fn next_img(&mut self) -> Result<Option<Img>, String> {
+        match self {
+            LiveSource::Frames { paths, pos } => {
+                if *pos >= paths.len() {
+                    return Ok(None);
+                }
+                let path = &paths[*pos];
+                let bytes = std::fs::read(path).map_err(|e| {
+                    format!(
+                        "live.on: no se pudo leer el frame {} ('{}'): {}",
+                        *pos + 1,
+                        path.display(),
+                        e
+                    )
+                })?;
+                let mut img = decode(&bytes).map_err(|e| {
+                    format!("live.on: frame {} de '{}': {}", *pos + 1, path.display(), e)
+                })?;
+                img.path = Some(path.display().to_string());
+                *pos += 1;
+                Ok(Some(img))
+            }
+            LiveSource::Avi {
+                file,
+                frames,
+                dib,
+                pos,
+            } => {
+                if *pos >= frames.len() {
+                    return Ok(None);
+                }
+                let frame = frames[*pos].clone();
+                let mut bytes = vec![0u8; frame.len as usize];
+                file.seek(SeekFrom::Start(frame.offset)).map_err(|e| {
+                    format!(
+                        "live.on: error buscando el frame {} del AVI: {}",
+                        *pos + 1,
+                        e
+                    )
+                })?;
+                file.read_exact(&mut bytes)
+                    .map_err(|e| format!("live.on: frame {} del AVI truncado: {}", *pos + 1, e))?;
+                let img = match frame.kind {
+                    AviFrameKind::Jpeg => parse_jpeg(&bytes).map_err(|e| {
+                        format!("live.on: frame {} del AVI (JPEG): {}", *pos + 1, e)
+                    })?,
+                    AviFrameKind::Dib => {
+                        let info = dib.clone().ok_or_else(|| {
+                            "live.on: frame DIB sin información de formato del AVI".to_string()
+                        })?;
+                        decode_dib_frame(&bytes, &info).map_err(|e| {
+                            format!("live.on: frame {} del AVI (DIB): {}", *pos + 1, e)
+                        })?
+                    }
+                };
+                *pos += 1;
+                Ok(Some(img))
+            }
+            LiveSource::Ffmpeg {
+                path,
+                reader,
+                width,
+                height,
+                pos,
+                eof,
+                ..
+            } => {
+                if *eof {
+                    return Ok(None);
+                }
+                let frame_size = (*width) * (*height) * 3;
+                let mut buf = vec![0u8; frame_size];
+                let mut filled = 0usize;
+                let reader = match reader.as_mut() {
+                    Some(reader) => reader,
+                    None => {
+                        *eof = true;
+                        return Ok(None);
+                    }
+                };
+                while filled < frame_size {
+                    match reader.read(&mut buf[filled..]) {
+                        Ok(0) => break,
+                        Ok(n) => filled += n,
+                        Err(ref e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                        Err(e) => {
+                            return Err(format!(
+                                "live.on: error leyendo el frame {} de '{}': {}",
+                                *pos + 1,
+                                path.display(),
+                                e
+                            ))
+                        }
+                    }
+                }
+                if filled == 0 {
+                    *eof = true;
+                    return Ok(None);
+                }
+                if filled < frame_size {
+                    *eof = true;
+                    return Err(format!(
+                        "live.on: frame {} de '{}' truncado ({} de {} bytes)",
+                        *pos + 1,
+                        path.display(),
+                        filled,
+                        frame_size
+                    ));
+                }
+                *pos += 1;
+                Ok(Some(Img {
+                    width: *width,
+                    height: *height,
+                    channels: 3,
+                    data: buf,
+                    path: Some(path.display().to_string()),
+                }))
+            }
+        }
+    }
+
+    fn rewind(&mut self) -> Result<(), String> {
+        match self {
+            LiveSource::Frames { pos, .. } | LiveSource::Avi { pos, .. } => {
+                *pos = 0;
+                Ok(())
+            }
+            LiveSource::Ffmpeg {
+                path,
+                child,
+                reader,
+                pos,
+                eof,
+                ..
+            } => {
+                if let Some(mut old) = child.take() {
+                    let _ = old.kill();
+                    let _ = old.wait();
+                }
+                *reader = None;
+                let (new_child, new_reader) = spawn_ffmpeg(path)?;
+                *child = Some(new_child);
+                *reader = Some(new_reader);
+                *pos = 0;
+                *eof = false;
+                Ok(())
+            }
+        }
+    }
+
+    fn close_child(&mut self) {
+        if let LiveSource::Ffmpeg {
+            child, reader, eof, ..
+        } = self
+        {
+            if let Some(mut proc) = child.take() {
+                let _ = proc.kill();
+                let _ = proc.wait();
+            }
+            *reader = None;
+            *eof = true;
+        }
+    }
+}
+
+struct LiveVideo {
+    label: String,
+    source: LiveSource,
+    closed: bool,
+    width: Option<usize>,
+    height: Option<usize>,
+}
+
+fn lock_live_registry() -> Result<MutexGuard<'static, HashMap<usize, LiveVideo>>, String> {
+    LIVE_REGISTRY
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .map_err(|_| "El registro de videos está bloqueado por un error previo".to_string())
+}
+
+fn register_live(live: LiveVideo) -> Value {
+    let id = NEXT_LIVE_ID.fetch_add(1, Ordering::SeqCst);
+    match lock_live_registry() {
+        Ok(mut registry) => {
+            registry.insert(id, live);
+            Value::LiveVideo(id)
+        }
+        Err(_) => Value::LiveVideo(id),
+    }
+}
+
+struct LiveMeta {
+    label: String,
+    total: Option<usize>,
+    pos: usize,
+    closed: bool,
+    width: Option<usize>,
+    height: Option<usize>,
+}
+
+fn live_meta(id: usize) -> Result<LiveMeta, String> {
+    let registry = lock_live_registry()?;
+    let live = registry
+        .get(&id)
+        .ok_or_else(|| format!("No existe un video con id {}", id))?;
+    Ok(LiveMeta {
+        label: live.label.clone(),
+        total: live.source.total(),
+        pos: live.source.position(),
+        closed: live.closed,
+        width: live.width,
+        height: live.height,
+    })
+}
+
+/// Texto para `Display` de `Value::LiveVideo(id)`.
+pub fn describe_live_handle(id: usize) -> String {
+    match live_meta(id) {
+        Ok(meta) => {
+            let mut text = match meta.total {
+                Some(total) => format!(
+                    "video({}, {} frames, posición {})",
+                    meta.label, total, meta.pos
+                ),
+                None => match (meta.width, meta.height) {
+                    (Some(w), Some(h)) => {
+                        format!("video({}, {}x{}, posición {})", meta.label, w, h, meta.pos)
+                    }
+                    _ => format!("video({}, posición {})", meta.label, meta.pos),
+                },
+            };
+            if meta.closed {
+                text = format!("{}, cerrado)", text.trim_end_matches(')'));
+            }
+            text
+        }
+        Err(_) => format!("video({})", id),
+    }
+}
+
+/// Siguiente frame del video: una imagen nueva, o `nil` al terminar.
+/// Lo usan `siguiente()` y el streaming de `for frame in video`.
+pub fn live_next_frame(id: usize) -> Result<Value, String> {
+    let mut registry = lock_live_registry()?;
+    let live = registry
+        .get_mut(&id)
+        .ok_or_else(|| format!("No existe un video con id {}", id))?;
+    if live.closed {
+        return Err(format!(
+            "live.on: el video '{}' está cerrado (se llamó a cerrar()); \
+             usá reiniciar() para volver a abrirlo",
+            live.label
+        ));
+    }
+    match live.source.next_img()? {
+        None => Ok(Value::Nil),
+        Some(img) => {
+            live.width = Some(img.width);
+            live.height = Some(img.height);
+            Ok(register(img))
+        }
+    }
+}
+
+/// Drena los frames restantes como lista de imágenes (comprehension).
+pub fn live_drain(id: usize) -> Result<Vec<Value>, String> {
+    let mut out = Vec::new();
+    loop {
+        match live_next_frame(id)? {
+            Value::Nil => return Ok(out),
+            frame => out.push(frame),
+        }
+    }
+}
+
+fn is_image_path(path: &Path) -> bool {
+    match path.extension().and_then(|e| e.to_str()) {
+        Some(ext) => {
+            let ext = ext.to_ascii_lowercase();
+            IMAGE_EXTS.contains(&ext.as_str())
+        }
+        None => false,
+    }
+}
+
+fn ffmpeg_missing_message(what: &str) -> String {
+    format!(
+        "live.on: para leer {} se necesita ffmpeg (mp4, mov, mkv…), pero no se \
+         encontró en el PATH. Instalá ffmpeg o usá un AVI MJPEG, una carpeta \
+         de imágenes o una imagen suelta",
+        what
+    )
+}
+
+fn spawn_ffmpeg(path: &Path) -> Result<(Child, Box<dyn Read + Send>), String> {
+    let mut child = Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-i"])
+        .arg(path)
+        .args(["-an", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| {
+            format!(
+                "live.on: no se pudo lanzar ffmpeg para '{}': {} ({})",
+                path.display(),
+                e,
+                ffmpeg_missing_message(&format!("'{}'", path.display()))
+            )
+        })?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "live.on: ffmpeg no abrió su salida estándar".to_string())?;
+    Ok((child, Box::new(BufReader::new(stdout))))
+}
+
+/// Busca `<ancho>x<alto>` en la salida de `ffmpeg -i` (línea Video:).
+fn scan_resolution(text: &str) -> Option<(usize, usize)> {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_digit() {
+            let start = i;
+            while i < bytes.len() && bytes[i].is_ascii_digit() {
+                i += 1;
+            }
+            if i < bytes.len() && bytes[i] == b'x' {
+                let width: usize = text[start..i].parse().ok()?;
+                let hstart = i + 1;
+                let mut j = hstart;
+                while j < bytes.len() && bytes[j].is_ascii_digit() {
+                    j += 1;
+                }
+                if j > hstart {
+                    if let Ok(height) = text[hstart..j].parse::<usize>() {
+                        if width > 0 && height > 0 && width <= 100_000 && height <= 100_000 {
+                            return Some((width, height));
+                        }
+                    }
+                }
+                i = j.max(i + 1);
+                continue;
+            }
+        } else {
+            i += 1;
+        }
+    }
+    None
+}
+
+fn parse_rate(text: &str) -> Option<f64> {
+    let mut parts = text.trim().split('/');
+    let num: f64 = parts.next()?.trim().parse().ok()?;
+    match parts.next() {
+        Some(den) => {
+            let den: f64 = den.trim().parse().ok()?;
+            if den == 0.0 {
+                None
+            } else {
+                Some(num / den)
+            }
+        }
+        None => Some(num),
+    }
+}
+
+/// Sonda del video para el streaming ffmpeg: (ancho, alto, total aprox).
+fn probe_video(path: &Path) -> Result<(usize, usize, Option<usize>), String> {
+    // ffprobe primero: metadata exacta sin lanzar la decodificación.
+    if let Ok(output) = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=width,height,nb_frames,r_frame_rate,avg_frame_rate,duration",
+            "-of",
+            "default=noprint_wrappers=1",
+        ])
+        .arg(path)
+        .stdin(Stdio::null())
+        .output()
+    {
+        if output.status.success() {
+            let text = String::from_utf8_lossy(&output.stdout);
+            let mut width: Option<usize> = None;
+            let mut height: Option<usize> = None;
+            let mut frames: Option<usize> = None;
+            let mut rate: Option<f64> = None;
+            let mut duration: Option<f64> = None;
+            for line in text.lines() {
+                if let Some((key, value)) = line.split_once('=') {
+                    match key.trim() {
+                        "width" => width = value.trim().parse().ok(),
+                        "height" => height = value.trim().parse().ok(),
+                        "nb_frames" => frames = value.trim().parse().ok(),
+                        "r_frame_rate" | "avg_frame_rate" => {
+                            if rate.is_none() {
+                                rate = parse_rate(value);
+                            }
+                        }
+                        "duration" => duration = value.trim().parse().ok(),
+                        _ => {}
+                    }
+                }
+            }
+            if let (Some(w), Some(h)) = (width, height) {
+                if w > 0 && h > 0 {
+                    let total = frames.or_else(|| match (duration, rate) {
+                        (Some(d), Some(r)) if d > 0.0 && r > 0.0 => Some((d * r).ceil() as usize),
+                        _ => None,
+                    });
+                    return Ok((w, h, total));
+                }
+            }
+        }
+    }
+    // Sin ffprobe (o sin datos útiles): `ffmpeg -i` deja el Video: en stderr.
+    let output = Command::new("ffmpeg")
+        .args(["-hide_banner", "-i"])
+        .arg(path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|e| {
+            format!(
+                "live.on: no se pudo lanzar ffmpeg para '{}': {} ({})",
+                path.display(),
+                e,
+                ffmpeg_missing_message(&format!("'{}'", path.display()))
+            )
+        })?;
+    let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+    text.push_str(&String::from_utf8_lossy(&output.stderr));
+    let video_line = text
+        .lines()
+        .find(|line| line.contains("Video:"))
+        .ok_or_else(|| {
+            format!(
+                "live.on: no se encontró un stream de video en '{}' (¿archivo corrupto o sin video?)",
+                path.display()
+            )
+        })?;
+    let (width, height) = scan_resolution(video_line).ok_or_else(|| {
+        format!(
+            "live.on: no se pudo determinar el tamaño del video '{}'",
+            path.display()
+        )
+    })?;
+    let fps: Option<f64> = video_line
+        .split_whitespace()
+        .find_map(|tok| tok.parse::<f64>().ok().filter(|v| *v > 0.0))
+        .filter(|_| video_line.contains(" fps"));
+    let duration_secs: Option<f64> = text.lines().find_map(|line| {
+        let at = line.find("Duration:")?;
+        let rest = &line[at + "Duration:".len()..];
+        let mut parts = rest.trim().split(':');
+        let h: f64 = parts.next()?.trim().parse().ok()?;
+        let m: f64 = parts.next()?.trim().parse().ok()?;
+        let s: f64 = parts.next()?.split_whitespace().next()?.parse().ok()?;
+        Some(h * 3600.0 + m * 60.0 + s)
+    });
+    let total = match (duration_secs, fps) {
+        (Some(d), Some(f)) if d > 0.0 && f > 0.0 => Some((d * f).ceil() as usize),
+        _ => None,
+    };
+    Ok((width, height, total))
+}
+
+fn open_ffmpeg(path: PathBuf, label: String) -> Result<LiveVideo, String> {
+    let which = Command::new("ffmpeg")
+        .arg("-version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    match which {
+        Ok(status) if status.success() => {}
+        _ => {
+            return Err(ffmpeg_missing_message(&format!("'{}'", label)));
+        }
+    }
+    let (width, height, total) = probe_video(&path)?;
+    check_dimensions(width, height, "live.on")?;
+    let (child, reader) = spawn_ffmpeg(&path)?;
+    Ok(LiveVideo {
+        label,
+        source: LiveSource::Ffmpeg {
+            path,
+            child: Some(child),
+            reader: Some(reader),
+            width,
+            height,
+            total,
+            pos: 0,
+            eof: false,
+        },
+        closed: false,
+        width: Some(width),
+        height: Some(height),
+    })
+}
+
+// --- AVI (RIFF): parseo propio ---------------------------------------------
+
+enum AviErr {
+    Format(String),
+    Codec(String), // códec/contenedor legible pero no MJPEG ni DIB
+}
+
+struct AviParsed {
+    frames: Vec<AviFrame>,
+    dib: Option<DibInfo>,
+}
+
+struct AviCtx {
+    frames: Vec<AviFrame>,
+    dib: Option<DibInfo>,
+    compression: Option<[u8; 4]>,
+    handler: Option<[u8; 4]>,
+    video_stream: Option<u32>,
+    streams_seen: u32,
+}
+
+fn read_exact_at(file: &mut std::fs::File, offset: u64, buf: &mut [u8]) -> Result<(), AviErr> {
+    file.seek(SeekFrom::Start(offset))
+        .and_then(|_| file.read_exact(buf))
+        .map_err(|e| AviErr::Format(format!("error leyendo el AVI en {}: {}", offset, e)))
+}
+
+fn fourcc_text(bytes: &[u8]) -> String {
+    bytes
+        .iter()
+        .map(|b| {
+            if (0x20..0x7f).contains(b) {
+                *b as char
+            } else {
+                '?'
+            }
+        })
+        .collect()
+}
+
+fn scan_avi_range(
+    file: &mut std::fs::File,
+    start: u64,
+    end: u64,
+    stream_ctx: Option<u32>,
+    ctx: &mut AviCtx,
+) -> Result<(), AviErr> {
+    let mut pos = start;
+    while pos + 8 <= end {
+        let mut header = [0u8; 8];
+        read_exact_at(file, pos, &mut header)?;
+        let id = [header[0], header[1], header[2], header[3]];
+        let size = u32::from_le_bytes([header[4], header[5], header[6], header[7]]) as u64;
+        let data_start = pos + 8;
+        let data_end = (data_start + size).min(end);
+        if &id == b"LIST" {
+            let mut list_type = [0u8; 4];
+            if data_start + 4 <= data_end {
+                read_exact_at(file, data_start, &mut list_type)?;
+            }
+            let inner = data_start + 4;
+            if &list_type == b"movi" {
+                scan_avi_range(file, inner, data_end, stream_ctx, ctx)?;
+            } else if &list_type == b"strl" {
+                let index = ctx.streams_seen;
+                ctx.streams_seen += 1;
+                scan_avi_range(file, inner, data_end, Some(index), ctx)?;
+            } else {
+                scan_avi_range(file, inner, data_end, stream_ctx, ctx)?;
+            }
+        } else if stream_ctx.is_some() {
+            if &id == b"strh" && data_end >= data_start + 8 {
+                let mut buf = [0u8; 8];
+                read_exact_at(file, data_start, &mut buf)?;
+                if &buf[0..4] == b"vids" && ctx.video_stream.is_none() {
+                    ctx.video_stream = stream_ctx;
+                    ctx.handler = Some([buf[4], buf[5], buf[6], buf[7]]);
+                }
+            } else if &id == b"strf" && data_end >= data_start + 40 {
+                let mut buf = [0u8; 40];
+                read_exact_at(file, data_start, &mut buf)?;
+                let width = i32::from_le_bytes([buf[4], buf[5], buf[6], buf[7]]);
+                let height = i32::from_le_bytes([buf[8], buf[9], buf[10], buf[11]]);
+                let bpp = u16::from_le_bytes([buf[14], buf[15]]);
+                if width > 0 && height != 0 && (bpp == 24 || bpp == 32) {
+                    ctx.dib = Some(DibInfo { width, height, bpp });
+                    ctx.compression = Some([buf[16], buf[17], buf[18], buf[19]]);
+                }
+            }
+        } else if &id[2..4] == b"dc" || &id[2..4] == b"db" {
+            // Chunk de video dentro de `movi`.
+            let stream: u32 = match (id[0].is_ascii_digit(), id[1].is_ascii_digit()) {
+                (true, true) => ((id[0] - b'0') as u32) * 10 + ((id[1] - b'0') as u32),
+                _ => continue,
+            };
+            if data_end > data_start {
+                ctx.frames.push(AviFrame {
+                    offset: data_start,
+                    len: (data_end - data_start) as u32,
+                    stream,
+                    kind: AviFrameKind::Jpeg,
+                });
+            }
+        }
+        let next = data_start + size + (size % 2);
+        if next <= pos {
+            break;
+        }
+        pos = next;
+    }
+    Ok(())
+}
+
+fn parse_avi(path: &Path) -> Result<AviParsed, AviErr> {
+    let mut file = std::fs::File::open(path)
+        .map_err(|e| AviErr::Format(format!("no se pudo abrir '{}': {}", path.display(), e)))?;
+    let len = file
+        .metadata()
+        .map_err(|e| AviErr::Format(format!("no se pudo leer '{}': {}", path.display(), e)))?
+        .len();
+    if len < 12 {
+        return Err(AviErr::Format(
+            "archivo demasiado corto para ser AVI".to_string(),
+        ));
+    }
+    let mut riff = [0u8; 12];
+    read_exact_at(&mut file, 0, &mut riff)?;
+    if &riff[0..4] != b"RIFF" || &riff[8..12] != b"AVI " {
+        return Err(AviErr::Format(
+            "no es un archivo AVI (falta la cabecera RIFF/AVI)".to_string(),
+        ));
+    }
+    let mut ctx = AviCtx {
+        frames: Vec::new(),
+        dib: None,
+        compression: None,
+        handler: None,
+        video_stream: None,
+        streams_seen: 0,
+    };
+    scan_avi_range(&mut file, 12, len, None, &mut ctx)?;
+    if let Some(video_stream) = ctx.video_stream {
+        ctx.frames.retain(|f| f.stream == video_stream);
+    }
+    if ctx.frames.is_empty() {
+        return Err(AviErr::Format(
+            "no se encontraron frames de video en la lista 'movi' del AVI".to_string(),
+        ));
+    }
+    let codec: [u8; 4] = ctx.compression.or(ctx.handler).unwrap_or([0, 0, 0, 0]);
+    let codec_name = fourcc_text(&codec);
+    let codec_lower = codec_name.to_ascii_lowercase();
+    let is_dib = ctx
+        .compression
+        .map(|c| c == [0, 0, 0, 0] || &c == b"DIB ")
+        .unwrap_or(false);
+    let is_mjpeg = matches!(
+        codec_lower.as_str(),
+        "mjpg" | "mjpeg" | "mjpe" | "jpeg" | "jpg " | "jpg" | "avc1"
+    ) && codec_lower != "avc1";
+    if is_dib && ctx.dib.is_some() {
+        for frame in &mut ctx.frames {
+            frame.kind = AviFrameKind::Dib;
+        }
+        return Ok(AviParsed {
+            frames: ctx.frames,
+            dib: ctx.dib,
+        });
+    }
+    if is_mjpeg {
+        return Ok(AviParsed {
+            frames: ctx.frames,
+            dib: ctx.dib,
+        });
+    }
+    // Sin códec claro en la cabecera: si el primer frame es un JPEG
+    // (FF D8) se acepta el AVI como MJPEG igual.
+    let first = &ctx.frames[0];
+    let mut magic = [0u8; 2];
+    read_exact_at(&mut file, first.offset, &mut magic)?;
+    if magic == [0xFF, 0xD8] {
+        return Ok(AviParsed {
+            frames: ctx.frames,
+            dib: ctx.dib,
+        });
+    }
+    Err(AviErr::Codec(format!(
+        "el códec del AVI es '{}', y live.on solo lee AVI MJPEG o DIB sin comprimir sin ffmpeg",
+        codec_name.trim_matches('\0').trim()
+    )))
+}
+
+fn decode_dib_frame(bytes: &[u8], info: &DibInfo) -> Result<Img, String> {
+    let mut start = 0usize;
+    // Algunos AVI DIB incluyen el BITMAPINFOHEADER delante de los píxeles.
+    if bytes.len() >= 40 && u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) == 40 {
+        let w = i32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
+        let h = i32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]);
+        if w.unsigned_abs() == info.width.unsigned_abs()
+            && h.unsigned_abs() == info.height.unsigned_abs()
+        {
+            start = 40;
+        }
+    }
+    let width = info.width.unsigned_abs() as usize;
+    let height = info.height.unsigned_abs() as usize;
+    check_dimensions(width, height, "live.on")?;
+    let bpp = info.bpp as usize;
+    let stride = (width * bpp).div_ceil(32) * 4;
+    let needed = stride * height;
+    let pixels = &bytes[start..];
+    if pixels.len() < needed {
+        return Err(format!(
+            "frame DIB truncado ({} de {} bytes de píxeles)",
+            pixels.len(),
+            needed
+        ));
+    }
+    let top_down = info.height < 0;
+    let bytes_per_pixel = bpp / 8;
+    let mut data = Vec::with_capacity(width * height * 3);
+    for row in 0..height {
+        let src_row = if top_down { row } else { height - 1 - row };
+        let row_start = src_row * stride;
+        for x in 0..width {
+            let at = row_start + x * bytes_per_pixel;
+            data.push(pixels[at + 2]); // R (el DIB guarda BGR/BGRA)
+            data.push(pixels[at + 1]); // G
+            data.push(pixels[at]); // B
+        }
+    }
+    Ok(Img {
+        width,
+        height,
+        channels: 3,
+        data,
+        path: None,
+    })
+}
+
+fn open_live_path(text: &str) -> Result<LiveVideo, String> {
+    let path = PathBuf::from(text);
+    if !path.exists() {
+        return Err(format!(
+            "live.on: no existe la ruta '{}'. Pasá un video, un AVI, una \
+             carpeta de imágenes o una imagen",
+            text
+        ));
+    }
+    if path.is_dir() {
+        let mut paths: Vec<PathBuf> = Vec::new();
+        let entries = std::fs::read_dir(&path)
+            .map_err(|e| format!("live.on: no se pudo listar la carpeta '{}': {}", text, e))?;
+        for entry in entries {
+            let entry = entry
+                .map_err(|e| format!("live.on: error leyendo la carpeta '{}': {}", text, e))?;
+            let entry_path = entry.path();
+            if entry_path.is_file() && is_image_path(&entry_path) {
+                paths.push(entry_path);
+            }
+        }
+        paths.sort_by_key(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));
+        if paths.is_empty() {
+            return Err(format!(
+                "live.on: la carpeta '{}' no tiene imágenes (bmp, png, jpg, jpeg, ppm, pgm)",
+                text
+            ));
+        }
+        return Ok(LiveVideo {
+            label: text.to_string(),
+            source: LiveSource::Frames { paths, pos: 0 },
+            closed: false,
+            width: None,
+            height: None,
+        });
+    }
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if ext == "avi" {
+        return match parse_avi(&path) {
+            Ok(parsed) => {
+                let file = std::fs::File::open(&path)
+                    .map_err(|e| format!("live.on: no se pudo reabrir '{}': {}", text, e))?;
+                let (width, height) = match &parsed.dib {
+                    Some(dib) => (
+                        Some(dib.width.unsigned_abs() as usize),
+                        Some(dib.height.unsigned_abs() as usize),
+                    ),
+                    None => (None, None),
+                };
+                Ok(LiveVideo {
+                    label: text.to_string(),
+                    source: LiveSource::Avi {
+                        file,
+                        frames: parsed.frames,
+                        dib: parsed.dib,
+                        pos: 0,
+                    },
+                    closed: false,
+                    width,
+                    height,
+                })
+            }
+            Err(AviErr::Codec(message)) => match open_ffmpeg(path, text.to_string()) {
+                Ok(live) => Ok(live),
+                Err(e) => Err(format!(
+                    "live.on: '{}' no se pudo leer nativamente ({}) y tampoco con ffmpeg: {}",
+                    text, message, e
+                )),
+            },
+            Err(AviErr::Format(message)) => Err(format!("live.on: {} (en '{}')", message, text)),
+        };
+    }
+    if IMAGE_EXTS.contains(&ext.as_str()) {
+        // Una imagen suelta es un video de un frame; se valida al abrir.
+        let bytes = std::fs::read(&path)
+            .map_err(|e| format!("live.on: no se pudo leer la imagen '{}': {}", text, e))?;
+        let img = decode(&bytes).map_err(|e| format!("live.on: {} (en '{}')", e, text))?;
+        return Ok(LiveVideo {
+            label: text.to_string(),
+            source: LiveSource::Frames {
+                paths: vec![path],
+                pos: 0,
+            },
+            closed: false,
+            width: Some(img.width),
+            height: Some(img.height),
+        });
+    }
+    open_ffmpeg(path, text.to_string())
+}
+
+fn open_live(arg: &Value) -> Result<Value, String> {
+    match arg {
+        Value::Str(text) => Ok(register_live(open_live_path(text)?)),
+        Value::List(items) => {
+            if items.is_empty() {
+                return Err("live.on: la lista de frames está vacía".to_string());
+            }
+            let mut paths = Vec::with_capacity(items.len());
+            for item in items {
+                let text = expect_str(item, "live.on: cada ruta de la lista")?;
+                let path = PathBuf::from(&text);
+                if !path.is_file() {
+                    return Err(format!(
+                        "live.on: no existe la imagen '{}' de la lista",
+                        text
+                    ));
+                }
+                paths.push(path);
+            }
+            let label = format!("lista({} imágenes)", paths.len());
+            Ok(register_live(LiveVideo {
+                label,
+                source: LiveSource::Frames { paths, pos: 0 },
+                closed: false,
+                width: None,
+                height: None,
+            }))
+        }
+        other => Err(format!(
+            "live.on espera una ruta stringt (video, carpeta o AVI) o una lista \
+             de rutas, pero se obtuvo {}",
+            other.type_name()
+        )),
+    }
+}
+
+/// Métodos sobre un video abierto con `live.on(...)`.
+pub fn live_method(id: usize, name: &str, args: &[Value]) -> Result<Value, String> {
+    match name {
+        "siguiente" | "next" => {
+            expect_arity(name, args, 0)?;
+            live_next_frame(id)
+        }
+        "total" | "cantidad" | "count" => {
+            expect_arity(name, args, 0)?;
+            let meta = live_meta(id)?;
+            Ok(Value::Number(
+                meta.total.map(|t| t as i64).unwrap_or(-1),
+            ))
+        }
+        "posicion" | "position" | "pos" => {
+            expect_arity(name, args, 0)?;
+            Ok(Value::Number(live_meta(id)?.pos as i64))
+        }
+        "restan" | "remaining" => {
+            expect_arity(name, args, 0)?;
+            let meta = live_meta(id)?;
+            Ok(Value::Number(match meta.total {
+                Some(total) => (total - meta.pos.min(total)) as i64,
+                None => -1,
+            }))
+        }
+        "todos" | "all" => {
+            expect_arity(name, args, 0)?;
+            Ok(Value::List(live_drain(id)?))
+        }
+        "reiniciar" | "rewind" | "reset" => {
+            expect_arity(name, args, 0)?;
+            let mut registry = lock_live_registry()?;
+            let live = registry
+                .get_mut(&id)
+                .ok_or_else(|| format!("No existe un video con id {}", id))?;
+            live.source.rewind()?;
+            live.closed = false;
+            Ok(Value::Bool(true))
+        }
+        "cerrar" | "close" => {
+            expect_arity(name, args, 0)?;
+            let mut registry = lock_live_registry()?;
+            let live = registry
+                .get_mut(&id)
+                .ok_or_else(|| format!("No existe un video con id {}", id))?;
+            live.source.close_child();
+            live.closed = true;
+            Ok(Value::Bool(true))
+        }
+        "ancho" | "width" => {
+            expect_arity(name, args, 0)?;
+            Ok(Value::Number(
+                live_meta(id)?.width.map(|w| w as i64).unwrap_or(-1),
+            ))
+        }
+        "alto" | "height" => {
+            expect_arity(name, args, 0)?;
+            Ok(Value::Number(
+                live_meta(id)?.height.map(|h| h as i64).unwrap_or(-1),
+            ))
+        }
+        "ruta" | "path" => {
+            expect_arity(name, args, 0)?;
+            Ok(Value::Str(live_meta(id)?.label))
+        }
+        _ => Err(format!(
+            "El video no tiene el método '{}'. Métodos disponibles: {} (propiedades: total, posicion, restan, ruta, ancho, alto, cerrado)",
+            name, LIVE_METHOD_NAMES
+        )),
+    }
+}
+
+/// Propiedades de un video: `total`, `posicion`, `restan`, `ruta`,
+/// `ancho`, `alto`, `cerrado`.
+pub fn live_property(id: usize, member: &str) -> Result<Value, String> {
+    let meta = live_meta(id)?;
+    match member {
+        "total" | "cantidad" | "count" => Ok(Value::Number(
+            meta.total.map(|t| t as i64).unwrap_or(-1),
+        )),
+        "posicion" | "position" | "pos" => Ok(Value::Number(meta.pos as i64)),
+        "restan" | "remaining" => Ok(Value::Number(match meta.total {
+            Some(total) => (total - meta.pos.min(total)) as i64,
+            None => -1,
+        })),
+        "ruta" | "path" | "source" | "origen" => Ok(Value::Str(meta.label)),
+        "ancho" | "width" => {
+            Ok(Value::Number(meta.width.map(|w| w as i64).unwrap_or(-1)))
+        }
+        "alto" | "height" => {
+            Ok(Value::Number(meta.height.map(|h| h as i64).unwrap_or(-1)))
+        }
+        "cerrado" | "closed" => Ok(Value::Bool(meta.closed)),
+        _ => Err(format!(
+            "'video' no tiene la propiedad '{}'. Propiedades: total, posicion, restan, ruta, ancho, alto, cerrado. Métodos: {}",
+            member, LIVE_METHOD_NAMES
+        )),
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Funciones de módulo
 // ---------------------------------------------------------------------------
 
@@ -2410,6 +3536,10 @@ pub fn call(id: &str, args: &[Value]) -> Result<Value, String> {
             let id = expect_image(&args[0], "vision.histogram")?;
             let img = snapshot(id)?;
             histogram_tensor(&img)
+        }
+        "vision.live.on" => {
+            expect_arity("vision.live.on", args, 1)?;
+            open_live(&args[0])
         }
         _ => Err(format!("Función de librería no encontrada: '{}'", id)),
     }
@@ -2918,6 +4048,25 @@ mod tests {
             assert_eq!(pixel(&rst, x, y)[0], *expected, "bloque {}", i);
         }
 
+        // Frame MJPEG de ffmpeg (testsrc 32x24): su tabla Huffman viene
+        // optimizada y con los símbolos fuera de orden ascendente
+        // dentro de cada longitud; reconstruir la tabla por longitudes
+        // desincroniza el scan ("coeficiente AC fuera del bloque").
+        let ffmpeg_frame =
+            parse_jpeg(include_bytes!("../../tests/fixtures/jpg_ffmpeg_32x24.jpg")).unwrap();
+        assert_eq!(
+            (
+                ffmpeg_frame.width,
+                ffmpeg_frame.height,
+                ffmpeg_frame.channels
+            ),
+            (32, 24, 3)
+        );
+        let center = pixel(&ffmpeg_frame, 16, 12);
+        assert!(close(center[0], 255, 4), "{:?}", center);
+        assert!(close(center[1], 255, 4), "{:?}", center);
+        assert!(close(center[2], 1, 4), "{:?}", center);
+
         // Progresivo: error claro, nunca un panic ni basura.
         let err = parse_jpeg(include_bytes!(
             "../../tests/fixtures/jpg_progressive_16x16.jpg"
@@ -2959,6 +4108,25 @@ mod tests {
     }
 
     #[test]
+    fn huffman_jpeg_respeta_orden_dht() {
+        // Dos símbolos de longitud 1 en orden no ascendente, como los
+        // trae una tabla optimizada: código 0 -> 200, código 1 -> 10.
+        let mut counts = [0u16; 17];
+        counts[1] = 2;
+        let table = Huffman::from_counts_symbols(&counts, &[200, 10]).unwrap();
+        let mut reader = JpegBits {
+            data: &[0b0100_0000],
+            pos: 0,
+            cur: 0,
+            left: 0,
+        };
+        assert_eq!(table.decode_jpeg(&mut reader).unwrap(), 200);
+        assert_eq!(table.decode_jpeg(&mut reader).unwrap(), 10);
+        // Conteos que no coinciden con los símbolos: error, no panic.
+        assert!(Huffman::from_counts_symbols(&counts, &[1]).is_err());
+    }
+
+    #[test]
     fn resolve_y_errores() {
         assert!(matches!(
             resolve_member("vision", "load").unwrap(),
@@ -2970,5 +4138,16 @@ mod tests {
         ));
         let error = resolve_member("vision", "noexiste").unwrap_err();
         assert!(error.contains("no tiene 'noexiste'"), "{}", error);
+        // Sub-namespace de video: `vision.live` es librería y `.on` función.
+        assert!(matches!(
+            resolve_member("vision", "live").unwrap(),
+            Value::Library(_)
+        ));
+        assert!(matches!(
+            resolve_member("vision.live", "on").unwrap(),
+            Value::NativeFn(id) if id == "vision.live.on"
+        ));
+        let error = resolve_member("vision.live", "noexiste").unwrap_err();
+        assert!(error.contains("vision.live"), "{}", error);
     }
 }

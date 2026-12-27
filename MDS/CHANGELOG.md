@@ -52,6 +52,15 @@
 - **REPL con estado persistente:** el modo interactivo conserva
   variables, funciones, collects y exports entre bloques `<end>` en
   vez de arrancar de cero en cada uno.
+- **`vision.live.on()` para videos:** `let entender = live.on(ruta)`
+  abre un stream (`video`) frame a frame — `siguiente()` devuelve cada
+  frame como `imagen` o `nil` al terminar, con `total()`/`posicion()`/
+  `todos()`/`reiniciar()`/`cerrar()`, usable en `for frame in video` en
+  streaming. Fuentes: carpeta de imágenes, lista de rutas, imagen
+  suelta, AVI MJPEG/DIB (parseo RIFF propio) y mp4/mov/mkv vía `ffmpeg`
+  en el PATH. De paso: `nil` ahora es literal (`frame == nil`) y el
+  decoder JPEG respeta el orden de símbolos del DHT (las tablas
+  optimizadas de ffmpeg ya no desincronizan el scan).
 
 ## 1.6.0 — 2026-12-24
 

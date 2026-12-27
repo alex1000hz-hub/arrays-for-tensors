@@ -909,6 +909,7 @@ decide el formato (`.bmp`, `.ppm`, `.pgm`, `.png`; guardar JPG no).
 | `vision.tensor(img)` | tensor | Píxeles 0..255, forma `[alto, ancho, canales]` |
 | `vision.tensor_norm(img)` | tensor | Ídem normalizado 0..1, listo para un modelo |
 | `vision.histogram(img)` | tensor | Histograma de grises en 16 bins |
+| `vision.live.on(ruta)` / `live.on(ruta)` | `video` | Abre un video como stream de frames: carpeta de imágenes, lista de rutas, una imagen, AVI MJPEG/DIB (decoder propio) o cualquier contenedor (mp4, mov, mkv…) vía `ffmpeg` si está en el PATH |
 
 Métodos sobre una imagen: `tensor()`/`tensor_norm()`, `gray()` (grises),
 `rgb()` (3 canales), `resize(ancho, alto)`, `crop(x, y, ancho, alto)`
@@ -920,6 +921,32 @@ grises), `mean()` (promedios por canal), `describe()`, `stats()`,
 `histogram()`, `clone()` y `save(ruta)`. Varias funciones tienen alias en
 español (`cargar`, `analizar`, `gris`, `recortar`, `espejo`, `brillo`,
 `difuminar`, `bordes`, `promedio`, `estadisticas`, ...).
+
+Métodos sobre un `video` (de `live.on(...)`): `siguiente()`/`next()`
+(el próximo frame como `imagen`, o `nil` al terminar; `frame == nil`
+chequea el fin), `total()`, `posicion()`, `restan()`, `todos()`
+(lista de los frames restantes), `reiniciar()` y `cerrar()`.
+Propiedades: `total`, `posicion`, `restan`, `ruta`, `ancho`, `alto`
+(-1 si todavía no se conoce), `cerrado`. El video también se recorre
+con `for frame in video { ... }` (streaming, sin cargar todo) y en una
+comprehension (que lo drena hasta el final). Con mp4/mov/mkv hace falta
+`ffmpeg` instalado; sin él, `live.on` da un error claro que sugiere un
+AVI MJPEG, una carpeta de imágenes o una imagen suelta. Ejemplo completo
+y ejecutable: [`examples/vision_live.tlang`](../examples/vision_live.tlang).
+
+```tlang
+collect vision
+
+let video = "c:/users/alexander/videos/mi_video.mp4"
+let entender = live.on(video)
+let frame = entender.siguiente()
+write(frame.describe())
+for f in entender {
+    write(f.gray().mean()[0])
+}
+
+<end>
+```
 
 ```tlang
 collect vision

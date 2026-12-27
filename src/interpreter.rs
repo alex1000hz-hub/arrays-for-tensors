@@ -807,8 +807,11 @@ impl<'a> Interpreter<'a> {
                 Ok(data.data().iter().map(|v| Value::Decimal(*v)).collect())
             }
             Value::Str(text) => Ok(text.chars().map(|c| Value::Str(c.to_string())).collect()),
+            // Un video en una comprehension se drena hasta el final
+            // (la comprehension materializa su lista de salida igual).
+            Value::LiveVideo(id) => crate::libraries::vision::live_drain(id),
             other => Err(format!(
-                "la comprehension espera una lista, un tensor 1D o un stringt iterable, pero se obtuvo {}",
+                "la comprehension espera una lista, un tensor 1D, un stringt o un video (live.on) iterable, pero se obtuvo {}",
                 other.type_name()
             )),
         }
@@ -3482,6 +3485,51 @@ impl<'a> Interpreter<'a> {
         body: &'a [Stmt],
     ) -> Result<Flow, String> {
         let value = self.eval_expr(iterable)?;
+        // Video (`live.on`): streaming de a un frame por vuelta, sin
+        // materializar la lista entera (un `break` deja la posición a
+        // mitad del stream, que es justo lo que se espera de un live).
+        if let Value::LiveVideo(id) = value {
+            self.scopes.push(HashMap::new());
+            let mut result_flow = Flow::Normal;
+            loop {
+                self.steps += 1;
+                if self.steps > MAX_LOOP_STEPS {
+                    self.scopes.pop();
+                    return Err(format!(
+                        "Límite de pasos del bucle alcanzado (máximo {})",
+                        MAX_LOOP_STEPS
+                    ));
+                }
+                let frame = match crate::libraries::vision::live_next_frame(id) {
+                    Ok(frame) => frame,
+                    Err(e) => {
+                        self.scopes.pop();
+                        return Err(e);
+                    }
+                };
+                if matches!(frame, Value::Nil) {
+                    break;
+                }
+                self.define(var.to_string(), frame);
+                match self.exec_block(body) {
+                    Ok(Flow::Normal) | Ok(Flow::Continue) => {}
+                    Ok(Flow::Break) => {
+                        result_flow = Flow::Normal;
+                        break;
+                    }
+                    Ok(Flow::Return(value)) => {
+                        result_flow = Flow::Return(value);
+                        break;
+                    }
+                    Err(e) => {
+                        self.scopes.pop();
+                        return Err(e);
+                    }
+                }
+            }
+            self.scopes.pop();
+            return Ok(result_flow);
+        }
         let items: Vec<Value> = match value {
             Value::List(items) => items,
             Value::Tensor(tensor) => {
@@ -3506,7 +3554,7 @@ impl<'a> Interpreter<'a> {
             Value::Str(text) => text.chars().map(|c| Value::Str(c.to_string())).collect(),
             other => {
                 return Err(format!(
-                    "El bucle 'for ... in' espera una lista, un tensor 1D o un stringt, pero se obtuvo {}",
+                    "El bucle 'for ... in' espera una lista, un tensor 1D o un stringt (o un video de live.on), pero se obtuvo {}",
                     other.type_name()
                 ))
             }
@@ -3688,6 +3736,9 @@ impl<'a> Interpreter<'a> {
                 None if matches!(name.as_str(), "f32" | "f64" | "cuda" | "cpu") => {
                     Ok(Value::Str(name.clone()))
                 }
+                // Literal `nil` (ej. fin de un stream `live.on`): una
+                // variable llamada `nil` definida antes sigue mandando.
+                None if name == "nil" => Ok(Value::Nil),
                 None => Err(format!(
                     "Variable no definida: '{}' (se esperaba que existiera)",
                     name
@@ -3740,6 +3791,10 @@ impl<'a> Interpreter<'a> {
                 if let Value::Image(id) = &receiver_value {
                     let id = *id;
                     return crate::libraries::vision::method(id, name, &evaluated_args);
+                }
+                if let Value::LiveVideo(id) = &receiver_value {
+                    let id = *id;
+                    return crate::libraries::vision::live_method(id, name, &evaluated_args);
                 }
                 if let Value::Str(text) = &receiver_value {
                     return string_method(text, name, &evaluated_args);
@@ -5293,6 +5348,7 @@ impl<'a> Interpreter<'a> {
             },
             Value::File(id) => crate::files::property(id, member),
             Value::Image(id) => crate::libraries::vision::property(id, member),
+            Value::LiveVideo(id) => crate::libraries::vision::live_property(id, member),
             Value::Var(handle) => {
                 let data = handle.borrow().data.clone();
                 match member {
@@ -7219,6 +7275,14 @@ fn validate_type(name: &str, declared_type: Option<&str>, value: Value) -> Resul
             Value::Tensor(tensor) => Ok(Value::Tensor(tensor)),
             other => Err(format!(
                 "Tipo incorrecto para '{}': se esperaba tensor, pero se obtuvo {}",
+                name,
+                other.type_name()
+            )),
+        },
+        "video" => match value {
+            Value::LiveVideo(id) => Ok(Value::LiveVideo(id)),
+            other => Err(format!(
+                "Tipo incorrecto para '{}': se esperaba video, pero se obtuvo {}",
                 name,
                 other.type_name()
             )),

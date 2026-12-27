@@ -1,0 +1,56 @@
+// Vision live: live.on(...) abre un video como stream de frames.
+// Acá el "video" es una carpeta de imágenes generada por el propio
+// ejemplo (sin ffmpeg de por medio): cada frame es una imagen `vision`
+// normal. Con un .mp4 real alcanza `ffmpeg` instalado en el PATH; un
+// AVI MJPEG se lee con el decoder propio, sin ffmpeg.
+
+collect vision
+collect paths
+
+let base = relative.path(__here__)
+let carpeta = paths.join(base, "vision_live_demo")
+paths.mkdir(carpeta)
+
+// Tres frames PPM de color sólido: rojo, verde y azul.
+let colores = [[255, 0, 0], [0, 255, 0], [0, 0, 255]]
+for i in 0..3 {
+    let img = vision.create(4, 2)
+    for y in 0..2 {
+        for x in 0..4 {
+            img.set_pixel(x, y, colores[i])
+        }
+    }
+    img.save(paths.join(carpeta, i"frame[i].ppm"))
+}
+
+// El ejemplo del pedido, tal cual:
+
+let video = carpeta
+let entender = live.on(video)
+write(entender)
+write(entender.total, entender.posicion)
+
+// Frame a frame, a mano:
+let primero = entender.siguiente()
+write(primero.pixel(0, 0))
+
+// O con for...in, en streaming hasta el final (nil al terminar):
+for frame in entender {
+    write(frame.pixel(0, 0))
+}
+write(entender.siguiente() == nil)
+
+// Y de nuevo desde el principio:
+entender.reiniciar()
+write(entender.siguiente().pixel(0, 0))
+entender.cerrar()
+write(entender.cerrado)
+
+// Limpieza: el ejemplo no deja archivos creados.
+for i in 0..3 {
+    paths.remove(paths.join(carpeta, i"frame[i].ppm"))
+}
+paths.remove(carpeta)
+write("listo")
+
+<end>

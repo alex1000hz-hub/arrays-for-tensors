@@ -77,6 +77,7 @@ pub enum Value {
     Tokenizer(usize),
     File(usize),
     Image(usize),
+    LiveVideo(usize),
     Format(usize),
     Nil,
 }
@@ -98,6 +99,7 @@ impl PartialEq for Value {
             (Value::Format(a), Value::Format(b)) => a == b,
             (Value::File(a), Value::File(b)) => a == b,
             (Value::Image(a), Value::Image(b)) => a == b,
+            (Value::LiveVideo(a), Value::LiveVideo(b)) => a == b,
             (Value::Nil, Value::Nil) => true,
             _ => false,
         }
@@ -121,6 +123,7 @@ impl Value {
             Value::Format(_) => "formato",
             Value::File(_) => "archivo",
             Value::Image(_) => "imagen",
+            Value::LiveVideo(_) => "video",
             Value::Nil => "nil",
         }
     }
@@ -168,6 +171,9 @@ impl fmt::Display for Value {
             Value::Format(id) => write!(f, "formato({})", id),
             Value::File(id) => write!(f, "{}", crate::files::describe(*id)),
             Value::Image(id) => write!(f, "{}", crate::libraries::vision::describe_handle(*id)),
+            Value::LiveVideo(id) => {
+                write!(f, "{}", crate::libraries::vision::describe_live_handle(*id))
+            }
             Value::Nil => Ok(()),
         }
     }

@@ -3,7 +3,7 @@
 > Estado: **verificada** (CPU; el backend CUDA espera prueba en GPU
 > real, ver la última ronda). Las rondas al final registran resultados
 > reales; la suite completa y `scripts/check.ps1` se ejecutaron por
-> última vez el 2026-12-24: **609 tests pasados, 0 fallidos,
+> última vez el 2026-12-24: **619 tests pasados, 0 fallidos,
 > 3 ignorados** en ambos modos de compilación (con y sin `--features
 > cuda`) y GUI **9/9 PASS** (`RESULTADO: OK`).
 
@@ -2488,6 +2488,24 @@ prueba; no se publicó un estable 1.5.14 propio).
   lexer, así que `<<end>>` tokeniza en 3 tokens. +7 tests en
   `tests/configs_cli.rs`. Suite: **609 tests pasados, 0 fallidos,
   3 ignorados**.
+- **`vision.live.on()` para videos:** `live.on(ruta)` (atajo que deja
+  `collect vision`, igual que `vision.live.on(ruta)`) abre un stream
+  `video` frame a frame: `siguiente()`/`next()` devuelve cada frame
+  como imagen o `nil` al terminar, con `total`/`posicion`/`restan`,
+  `todos()`, `reiniciar()` y `cerrar()` como métodos/propiedades;
+  usable en `for frame in video` en streaming (sin materializar) y en
+  comprehensions (drena). Fuentes: carpeta de imágenes ordenada,
+  lista de rutas, imagen suelta, AVI MJPEG/DIB con parseo RIFF propio
+  (reusa el decoder JPEG) y cualquier contenedor vía `ffmpeg`
+  (`rawvideo rgb24` por pipe, con `ffprobe`/`ffmpeg -i` para el
+  tamaño y el total; sin ffmpeg, error claro al abrir). Dos fixes
+  colaterales: `nil` es literal contextual (`frame == nil`, manda una
+  variable `nil` del usuario) y el decoder JPEG respeta el orden de
+  símbolos del DHT al armar la Huffman (las tablas optimizadas de
+  ffmpeg desincronizaban el scan con el error «coeficiente AC fuera
+  del bloque»; regresión con fixture real de ffmpeg + test de orden).
+  +9 tests en `tests/vision_live.rs` y ejemplo `vision_live` en el
+  golden. Suite: **619 tests pasados, 0 fallidos, 3 ignorados**.
 
 
 
