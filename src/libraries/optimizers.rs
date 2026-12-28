@@ -8,7 +8,8 @@
 //! | Bloque | Funciones |
 //! |---|---|
 //! | Pesos que entrenan mejor | `ema_crear` (promedio móvil exponencial), `ema_update`, `ema_apply`, `ema_restore`, `dropout`, `guardia`/`actualizar`/`parar`/`restaurar_mejor` |
-//! | Pesos que ocupan menos | `prune` (poda por umbral), `a_f32` (bajar a precisión simple), `cuantizar` / `desquantizar` (int8 simétrico por tensor) |
+//! | Pesos que ocupan menos | `prune` (poda por umbral), `poda_porcentual` (el X% más chico), `a_f32` (bajar a precisión simple), `cuantizar` / `desquantizar` (int8 simétrico por tensor o por canal/fila) |
+//! | Optimizadores del intérprete | `adam`/`adamw`/`rmsprop`/`sgd`/`lion` como objetos (`step`, `zero_grad`, `set_lr`, `lr`, `guardar_estado`, `cargar_estado` para reanudar); recorte `clip_grad` (norma) y `clip_grad_value` (por valor) |
 //! | Medir antes de tocar | `count_params`, `resumen`, `tamano_bytes` |
 //!
 //! Nombres en inglés con alias en español (`podar`, `contar_parametros`,
@@ -31,7 +32,7 @@
 use crate::tensor::{DType, Tensor};
 use crate::value::{Value, VarHandle};
 
-const MEMBERS: &str = "prune/podar, ema_crear/crear_ema, ema_update/actualizar_ema, ema_apply/aplicar_ema, ema_restore/restaurar_ema, dropout, guardia, actualizar, parar, restaurar_mejor, cuantizar, desquantizar, guardar_int8, cargar_int8, a_f32, count_params/contar_parametros, resumen, tamano_bytes/tamano";
+const MEMBERS: &str = "prune/podar, poda_porcentual, ema_crear/crear_ema, ema_update/actualizar_ema, ema_apply/aplicar_ema, ema_restore/restaurar_ema, dropout, guardia, actualizar, parar, restaurar_mejor, cuantizar, desquantizar, guardar_int8, cargar_int8, a_f32, count_params/contar_parametros, resumen, tamano_bytes/tamano";
 
 // ---------------------------------------------------------------------------
 // Bindings y resolución (proxy lazy)
@@ -47,6 +48,7 @@ pub fn bindings() -> Vec<(String, Value)> {
 pub fn resolve_member(path: &str, member: &str) -> Result<Value, String> {
     let id = match member {
         "prune" | "podar" => "optimizers.prune",
+        "poda_porcentual" | "prune_percent" | "podar_porcentaje" => "optimizers.poda_porcentual",
         "ema_crear" | "crear_ema" | "ema_create" | "create_ema" => "optimizers.ema_crear",
         "ema_update" | "actualizar_ema" | "update_ema" => "optimizers.ema_update",
         "ema_apply" | "aplicar_ema" | "apply_ema" => "optimizers.ema_apply",
@@ -292,8 +294,47 @@ pub fn call(id: &str, args: &[Value]) -> Result<Value, String> {
             a_f32_value(&args[0])
         }
         "optimizers.cuantizar" => {
-            expect_arity(id, args, 1)?;
-            cuantizar_value(&args[0])
+            if args.is_empty() || args.len() > 2 {
+                return Err(format!(
+                    "'{}' espera 1 o 2 argumentos (tensor[, modo]), pero recibió {}",
+                    id,
+                    args.len()
+                ));
+            }
+            let canal = match args.get(1) {
+                None => false,
+                Some(Value::Str(m)) if matches!(m.as_str(), "canal" | "channel" | "por_canal" | "filas") => {
+                    true
+                }
+                Some(Value::Str(m)) if m == "tensor" => false,
+                Some(other) => {
+                    return Err(format!(
+                        "optimizers.cuantizar: el modo debe ser \"canal\" o \"tensor\", pero se obtuvo {}",
+                        other.type_name()
+                    ))
+                }
+            };
+            cuantizar_value(&args[0], canal)
+        }
+        "optimizers.poda_porcentual" => {
+            expect_arity(id, args, 2)?;
+            let fraccion =
+                value_to_f64(&args[1], "optimizers.poda_porcentual: la fracción")?;
+            if !(0.0..=1.0).contains(&fraccion) {
+                return Err(format!(
+                    "optimizers.poda_porcentual: la fracción debe estar entre 0 y 1 (se obtuvo {})",
+                    fraccion
+                ));
+            }
+            let values = flat_values(&args[0], id)?;
+            if values.is_empty() {
+                return Err("optimizers.poda_porcentual: no hay parámetros".to_string());
+            }
+            let mut abs: Vec<f64> = values.iter().map(|v| v.abs()).collect();
+            abs.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+            let k = (fraccion * abs.len() as f64).ceil() as usize;
+            let umbral = if k == 0 { -1.0 } else { abs[k - 1] };
+            prune_value(&args[0], umbral)
         }
         "optimizers.desquantizar" => {
             if args.is_empty() || args.len() > 2 {
@@ -465,7 +506,7 @@ fn quantize_tensor(tensor: &Tensor) -> Result<(f64, Vec<i8>, f64), String> {
     Ok((scale, codes, error_max))
 }
 
-fn cuantizar_value(value: &Value) -> Result<Value, String> {
+fn cuantizar_value(value: &Value, canal: bool) -> Result<Value, String> {
     let tensor = match value {
         Value::Tensor(tensor) => tensor.clone(),
         Value::Var(handle) => handle.borrow().data.clone(),
@@ -485,6 +526,44 @@ fn cuantizar_value(value: &Value) -> Result<Value, String> {
     }
     let min = data.iter().copied().fold(f64::INFINITY, f64::min);
     let max = data.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    if canal {
+        if tensor.ndim() != 2 {
+            return Err(
+                "optimizers.cuantizar: el modo canal requiere un tensor 2D (matriz)".to_string(),
+            );
+        }
+        let shape = tensor.shape().to_vec();
+        let (rows, cols) = (shape[0], shape[1]);
+        let mut escalas: Vec<Value> = Vec::with_capacity(rows);
+        let mut codes: Vec<i8> = Vec::with_capacity(data.len());
+        let mut error_max = 0.0f64;
+        for r in 0..rows {
+            let row = &data[r * cols..(r + 1) * cols];
+            let max_abs = row.iter().map(|v| v.abs()).fold(0.0f64, f64::max);
+            let scale = if max_abs > 0.0 { max_abs / 127.0 } else { 1.0 };
+            escalas.push(num(scale));
+            for &v in row {
+                let code = (v / scale).round().clamp(-127.0, 127.0) as i8;
+                error_max = error_max.max((v - code as f64 * scale).abs());
+                codes.push(code);
+            }
+        }
+        let q: Vec<Value> = codes.iter().map(|&c| Value::Number(c as i64)).collect();
+        let forma: Vec<Value> = shape.iter().map(|&d| Value::Number(d as i64)).collect();
+        return Ok(model(vec![
+            ("kind", Value::Str("int8".to_string())),
+            ("modo", Value::Str("canal".to_string())),
+            ("forma", Value::List(forma)),
+            ("filas", Value::Number(rows as i64)),
+            ("columnas", Value::Number(cols as i64)),
+            ("escalas", Value::List(escalas)),
+            ("zp", Value::Number(0)),
+            ("min", num(min)),
+            ("max", num(max)),
+            ("error_max", num(error_max)),
+            ("q", Value::List(q)),
+        ]));
+    }
     let (scale, codes, error_max) =
         quantize_tensor(&tensor).map_err(|e| format!("optimizers.cuantizar: {}", e))?;
     let q: Vec<Value> = codes.iter().map(|&c| Value::Number(c as i64)).collect();
@@ -510,16 +589,6 @@ fn desquantizar_value(packed: &Value, shape_arg: Option<&Value>) -> Result<Value
             ));
         }
     };
-    let scale = value_to_f64(
-        model_field(fields, "scale").ok_or_else(|| {
-            "optimizers.desquantizar: falta 'scale' en el empaquetado".to_string()
-        })?,
-        "optimizers.desquantizar: la escala",
-    )?;
-    let zp = match model_field(fields, "zp") {
-        Some(value) => value_to_f64(value, "optimizers.desquantizar: zp")?,
-        None => 0.0,
-    };
     let codes = match model_field(fields, "q") {
         Some(Value::List(items)) => {
             let mut out = Vec::with_capacity(items.len());
@@ -535,32 +604,91 @@ fn desquantizar_value(packed: &Value, shape_arg: Option<&Value>) -> Result<Value
             return Err("optimizers.desquantizar: falta la lista de códigos 'q'".to_string());
         }
     };
-    let shape: Vec<usize> = match shape_arg {
-        Some(Value::List(items)) => {
-            let mut dims = Vec::with_capacity(items.len());
-            for item in items {
-                let d = value_to_f64(item, "optimizers.desquantizar: la forma")?;
-                if d < 0.0 || d.fract() != 0.0 {
-                    return Err(format!(
-                        "optimizers.desquantizar: dimensiones inválidas en la forma (se obtuvo {})",
-                        d
-                    ));
+    let parse_shape = |arg: Option<&Value>| -> Result<Vec<usize>, String> {
+        match arg {
+            Some(Value::List(items)) => {
+                let mut dims = Vec::with_capacity(items.len());
+                for item in items {
+                    let d = value_to_f64(item, "optimizers.desquantizar: la forma")?;
+                    if d < 0.0 || d.fract() != 0.0 {
+                        return Err(format!(
+                            "optimizers.desquantizar: dimensiones inválidas en la forma (se obtuvo {})",
+                            d
+                        ));
+                    }
+                    dims.push(d as usize);
                 }
-                dims.push(d as usize);
+                Ok(dims)
             }
-            dims
-        }
-        Some(Value::Tensor(tensor)) if tensor.ndim() == 1 => {
-            tensor.data().iter().map(|v| *v as usize).collect()
-        }
-        Some(other) => {
-            return Err(format!(
+            Some(Value::Tensor(tensor)) if tensor.ndim() == 1 => {
+                Ok(tensor.data().iter().map(|v| *v as usize).collect())
+            }
+            Some(other) => Err(format!(
                 "optimizers.desquantizar: la forma debe ser una lista de números, pero se obtuvo {}",
                 other.type_name()
+            )),
+            None => Ok(vec![codes.len()]),
+        }
+    };
+    let modo_canal = matches!(
+        model_field(fields, "modo"),
+        Some(Value::Str(m)) if m == "canal"
+    );
+    if modo_canal {
+        let escalas: Vec<f64> = match model_field(fields, "escalas") {
+            Some(Value::List(items)) => items
+                .iter()
+                .map(|item| value_to_f64(item, "optimizers.desquantizar: las escalas"))
+                .collect::<Result<Vec<f64>, String>>()?,
+            _ => {
+                return Err(
+                    "optimizers.desquantizar: falta la lista de escalas (modo canal)".to_string(),
+                )
+            }
+        };
+        let columnas_f = value_to_f64(
+            model_field(fields, "columnas").ok_or_else(|| {
+                "optimizers.desquantizar: falta 'columnas' (modo canal)".to_string()
+            })?,
+            "optimizers.desquantizar: columnas",
+        )?;
+        if columnas_f <= 0.0 || columnas_f.fract() != 0.0 {
+            return Err("optimizers.desquantizar: columnas inválidas".to_string());
+        }
+        let columnas = columnas_f as usize;
+        let shape = if shape_arg.is_some() {
+            parse_shape(shape_arg)?
+        } else {
+            vec![escalas.len(), columnas]
+        };
+        let expected: usize = shape.iter().product();
+        if shape.len() != 2 || shape[1] != columnas || expected != codes.len() {
+            return Err(format!(
+                "optimizers.desquantizar: la forma {} no coincide con {} códigos por canal",
+                crate::tensor::format_shape(&shape),
+                codes.len()
             ));
         }
-        None => vec![codes.len()],
+        let data: Vec<f64> = codes
+            .iter()
+            .enumerate()
+            .map(|(i, code)| code * escalas[i / columnas])
+            .collect();
+        let tensor =
+            Tensor::new(data, shape).map_err(|e| format!("optimizers.desquantizar: {}", e))?;
+        return Ok(Value::Tensor(tensor));
+    }
+    let scale = value_to_f64(
+        model_field(fields, "scale").ok_or_else(|| {
+            "optimizers.desquantizar: falta 'scale' en el empaquetado".to_string()
+        })?,
+        "optimizers.desquantizar: la escala",
+    )?;
+    let zp = match model_field(fields, "zp") {
+        Some(value) => value_to_f64(value, "optimizers.desquantizar: zp")?,
+        None => 0.0,
     };
+    let shape = parse_shape(shape_arg)?;
     let expected: usize = shape.iter().product();
     if expected != codes.len() {
         return Err(format!(

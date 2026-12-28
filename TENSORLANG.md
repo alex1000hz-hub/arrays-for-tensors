@@ -896,8 +896,16 @@ loss final: 0.0003087902469283718
   `metrics` (`lr_cosine(lr, paso, total)`, `lr_escalones(lr, paso,
   cada, factor)`) baja la tasa durante el entrenamiento, que es lo
   que hace falta cuando el loss empieza a subir.
+  Igual de objeto: `lion([params], lr[, beta1[, beta2[, wd]]])`
+  (solo el signo del momentum, sin segundo momento),
+  `rmsprop([params], lr[, alpha[, epsilon[, wd]]])` y
+  `sgd([params], lr[, momentum[, wd]])`. Todo optimizador objeto
+  acepta `guardar_estado(ruta)` / `cargar_estado(ruta)` para
+  reanudar un entrenamiento exactamente donde iba.
 - `clip_grad([params], max_norm)` recorta la norma global del
-  gradiente antes del paso, para que ningún paso explote.
+  gradiente antes del paso, para que ningún paso explote; y
+  `clip_grad_value([params], max_val)` recorta componente a
+  componente.
 - `binary_cross_entropy(logits, targets)` calcula la entropía cruzada
   binaria promedio a partir de logits (estable: no desborda con valores
   grandes); `targets` es un tensor constante de la misma forma con
@@ -2237,13 +2245,20 @@ en español: `podar`, `crear_ema`, `actualizar_ema`, `aplicar_ema`,
 | Bloque | Funciones |
 |---|---|
 | Pesos que entrenan mejor | `ema_crear(params, factor)`, `ema_update(estado)`, `ema_apply(estado)`, `ema_restore(estado)` (promedio móvil exponencial; `factor` en `[0, 1)`) |
-| Pesos que ocupan menos | `prune(params, umbral)` (poda por umbral), `a_f32(params)` (baja a precisión simple), `cuantizar(x)` → `Model{kind, n, scale, zp, min, max, error_max, q}`, `desquantizar(empaquetado[, forma])` |
+| Pesos que ocupan menos | `prune(params, umbral)` (poda por umbral), `poda_porcentual(params, fraccion)` (el X% más chico, global), `a_f32(params)` (baja a precisión simple), `cuantizar(x[, "canal"])` → `Model{kind, n, scale, zp, min, max, error_max, q}` (con `"canal"`: escala por fila en matrices 2D), `desquantizar(empaquetado[, forma])` |
 | Anti-overfitting | `dropout(x, p)` (inverted dropout diferenciable), `guardia(params, paciencia)`, `actualizar(estado, val_loss)`, `parar(estado)`, `restaurar_mejor(estado)` |
 | Medir antes de tocar | `count_params(params)`, `resumen(params)` → `n_params`, `ceros`, `min/max/media`, `bytes_f64/f32/f16/int8`, `tamano_bytes(params[, formato])` |
 | Archivo que pesa menos | `guardar_int8(ruta, params)`, `cargar_int8(ruta, params)` (formato `.tli`: 1 byte por peso + escala por tensor) |
 
 La poda pone a cero los pesos con `|w| <= umbral` (muta las
-variables; sobre un tensor suelto devuelve una copia podada). El
+variables; sobre un tensor suelto devuelve una copia podada) y
+`poda_porcentual(params, f)` pone a cero el `f` más chico en valor
+absoluto de todos los parámetros (umbral global calculado, mismo
+reporte `podados`/`total`/`fraccion_podada`). La cuantización con
+`cuantizar(x, "canal")` usa una escala por fila en matrices 2D:
+cuando las filas tienen magnitudes muy distintas el error medio
+baja muchísimo frente a la escala única por tensor, y
+`desquantizar` reconstruye la forma sola (trae `forma` guardada). El
 estado EMA vive en el intérprete (como el `optimizer` de `adam(...)`):
 `ema_update` acumula el promedio, `ema_apply` lo copia a los pesos y
 `ema_restore` vuelve a los pesos de cuando se creó. `cuantizar` guarda
@@ -2274,6 +2289,16 @@ epsilon[, wd]]])` (defaults `alpha = 0.99`, `epsilon = 1e-8`,
 `wd = 0.01`); `sgd(params, lr[, momentum[, wd]]])` con momentum
 clásico como objeto (defaults `momentum = 0.9`, `wd = 0.01`). El
 `sgd_step([params], lr)` viejo (sin momentum) sigue existiendo.
+`lion(params, lr[, beta1[, beta2[, wd]]])` (defaults
+`beta1 = 0.9`, `beta2 = 0.99`, `wd = 0.01`) actualiza solo con el
+signo del momentum: no guarda segundo momento y rinde fuerte en
+pocos pasos. Todo optimizador objeto acepta
+`guardar_estado(ruta)` / `cargar_estado(ruta)`: guardan y restauran
+momentos, contadores e hiperparámetros para reanudar un
+entrenamiento exactamente donde iba (error claro si el archivo es
+de otro optimizador o no coincide en formas). El recorte por valor
+es `clip_grad_value([params], max_val)`, además del `clip_grad`
+por norma global.
 Ejemplo: `examples/optimizadores.tlang`.
 
 Archivo int8 (`.tli`): `guardar_int8(ruta, params)` escribe 1 byte

@@ -460,6 +460,7 @@ pub fn member_names(name: &str) -> Result<Vec<String>, String> {
         "optimizers" | "optimizadores" | "optimizar" => &[
             "prune",
             "podar",
+            "poda_porcentual",
             "ema_crear",
             "crear_ema",
             "ema_update",

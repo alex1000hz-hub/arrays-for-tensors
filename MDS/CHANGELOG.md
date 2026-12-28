@@ -67,6 +67,12 @@
   lista o ruta/carpeta), y **`save_params`/`guardar_int8` queman
   solos** los frames de los streams `live.on` abiertos al guardar
   los pesos. Usar una imagen quemada/liberada da error que lo explica.
+- **Optimizadores reforzados:** `lion(...)` como objeto (solo el
+  signo del momentum, sin segundo momento), `guardar_estado`/
+  `cargar_estado` en todo optimizador objeto para reanudar
+  entrenamientos tal cual, `clip_grad_value([params], max_val)`,
+  cuantización int8 **por canal** (`cuantizar(x, "canal")`, escala
+  por fila en matrices) y `poda_porcentual(params, fraccion)`.
 - **Documento único `TENSORLANG.md`:** todo el lenguaje en un solo
   `.md` autocontenido (sintaxis, las 19 librerías con API, CLI/REPL,
   proyectos completos y errores típicos), pensado para subir a una IA

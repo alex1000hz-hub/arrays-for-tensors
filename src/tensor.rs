@@ -1167,6 +1167,39 @@ impl Tensor {
         }
     }
 
+    /// Un paso de Lion (EvoLved Sign Momentum): solo signo del momentum,
+    /// sin segundo momento que guardar. `c = β1·m + (1−β1)·g`,
+    /// `w -= lr·(sign(c) + wd·w)` (decay desacoplado),
+    /// `m = β2·m + (1−β2)·g`.
+    pub fn lion_update(
+        &mut self,
+        grad: &Tensor,
+        m: &mut Tensor,
+        lr: f64,
+        weight_decay: f64,
+        beta1: f64,
+        beta2: f64,
+    ) {
+        self.version = self.version.saturating_add(1);
+        m.version = m.version.saturating_add(1);
+        for i in 0..self.data.len() {
+            let g = grad.data[i];
+            let c = beta1 * m.data[i] + (1.0 - beta1) * g;
+            self.data[i] -= lr * (c.signum() + weight_decay * self.data[i]);
+            m.data[i] = beta2 * m.data[i] + (1.0 - beta2) * g;
+        }
+        if self.dtype == DType::F32 {
+            for value in &mut self.data {
+                *value = DType::F32.cast(*value);
+            }
+        }
+        if m.dtype == DType::F32 {
+            for value in &mut m.data {
+                *value = DType::F32.cast(*value);
+            }
+        }
+    }
+
     /// Un paso de SGD con momentum clásico: `vel = momentum·vel + g +
     /// wd·w`, `w -= lr·vel` (decay sobre el gradiente, estilo PyTorch).
     pub fn sgd_momentum_update(

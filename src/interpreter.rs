@@ -175,6 +175,7 @@ enum OptKind {
     Adam,
     Rmsprop,
     Sgd,
+    Lion,
 }
 
 struct AdamState {
@@ -267,6 +268,7 @@ const BUILTIN_NAMES: &[&str] = &[
     "binary_cross_entropy",
     "cargar_int8",
     "clip_grad",
+    "clip_grad_value",
     "cross_entropy",
     "eye",
     "gather",
@@ -274,6 +276,7 @@ const BUILTIN_NAMES: &[&str] = &[
     "guardar_int8",
     "input",
     "linear_var",
+    "lion",
     "lista",
     "list",
     "load_params",
@@ -1592,6 +1595,16 @@ impl<'a> Interpreter<'a> {
                                     momentum,
                                 );
                             }
+                            OptKind::Lion => {
+                                borrowed.data.lion_update(
+                                    &grad,
+                                    &mut state.m[i],
+                                    lr,
+                                    wd,
+                                    beta1,
+                                    beta2,
+                                );
+                            }
                         }
                     }
                 }
@@ -1631,8 +1644,34 @@ impl<'a> Interpreter<'a> {
                 check_no_args(name, args)?;
                 Ok(Value::Decimal(self.optimizers[index].lr))
             }
+            "guardar_estado" | "save_state" => {
+                check_arity(name, args, 1)?;
+                let path = match &args[0] {
+                    Value::Str(text) => text.clone(),
+                    other => {
+                        return Err(format!(
+                            "guardar_estado: la ruta debe ser un stringt, pero se obtuvo {}",
+                            other.type_name()
+                        ))
+                    }
+                };
+                save_optimizer_state(&self.optimizers[index], &path)
+            }
+            "cargar_estado" | "load_state" => {
+                check_arity(name, args, 1)?;
+                let path = match &args[0] {
+                    Value::Str(text) => text.clone(),
+                    other => {
+                        return Err(format!(
+                            "cargar_estado: la ruta debe ser un stringt, pero se obtuvo {}",
+                            other.type_name()
+                        ))
+                    }
+                };
+                load_optimizer_state(&mut self.optimizers[index], &path)
+            }
             _ => Err(format!(
-                "'optimizer' no tiene el método '{}'. Métodos: step, zero_grad, set_lr, lr",
+                "'optimizer' no tiene el método '{}'. Métodos: step, zero_grad, set_lr, lr, guardar_estado, cargar_estado",
                 name
             )),
         }
@@ -4388,15 +4427,24 @@ impl<'a> Interpreter<'a> {
             };
         }
 
-        if name == "sgd_step" || name == "zero_grad" || name == "clip_grad" {
+        if name == "sgd_step"
+            || name == "zero_grad"
+            || name == "clip_grad"
+            || name == "clip_grad_value"
+        {
             let is_step = name == "sgd_step";
             let is_clip = name == "clip_grad";
-            let expected = if is_step || is_clip { 2 } else { 1 };
+            let is_clip_value = name == "clip_grad_value";
+            let expected = if is_step || is_clip || is_clip_value {
+                2
+            } else {
+                1
+            };
             if args.len() != expected {
                 return Err(format!("{} espera {} argumento(s)", name, expected));
             }
             let params_value = self.eval_expr(&args[0])?;
-            let lr = if is_step || is_clip {
+            let lr = if is_step || is_clip || is_clip_value {
                 match self.eval_expr(&args[1])? {
                     Value::Number(number) => number as f64,
                     Value::Decimal(dec) => dec,
@@ -4448,6 +4496,16 @@ impl<'a> Interpreter<'a> {
                         if let Some(grad) = grad {
                             handle.borrow_mut().grad = Some(grad.map(|v| v * scale));
                         }
+                    }
+                }
+            } else if is_clip_value {
+                if lr < 0.0 {
+                    return Err("clip_grad_value: max_val debe ser >= 0".to_string());
+                }
+                for handle in &handles {
+                    let grad = handle.borrow().grad.clone();
+                    if let Some(grad) = grad {
+                        handle.borrow_mut().grad = Some(grad.map(|v| v.clamp(-lr, lr)));
                     }
                 }
             } else {
@@ -4587,7 +4645,7 @@ impl<'a> Interpreter<'a> {
             return Ok(Value::Decimal(correct as f64 / rows as f64));
         }
 
-        if matches!(name, "adam" | "adamw" | "rmsprop" | "sgd") {
+        if matches!(name, "adam" | "adamw" | "rmsprop" | "sgd" | "lion") {
             fn opt_number(value: &Value, what: &str) -> Result<f64, String> {
                 match value {
                     Value::Number(number) => Ok(*number as f64),
@@ -4603,6 +4661,7 @@ impl<'a> Interpreter<'a> {
             let kind = match name {
                 "rmsprop" => OptKind::Rmsprop,
                 "sgd" => OptKind::Sgd,
+                "lion" => OptKind::Lion,
                 _ => OptKind::Adam,
             };
             let expected = match name {
@@ -4614,6 +4673,9 @@ impl<'a> Interpreter<'a> {
                 return Err(match name {
                     "adam" | "adamw" => "adam espera (params, lr[, weight_decay])".to_string(),
                     "sgd" => "sgd espera (params, lr[, momentum[, weight_decay]])".to_string(),
+                    "lion" => {
+                        "lion espera (params, lr[, beta1[, beta2[, weight_decay]]])".to_string()
+                    }
                     _ => "rmsprop espera (params, lr[, alpha[, epsilon[, weight_decay]]])"
                         .to_string(),
                 });
@@ -4631,6 +4693,8 @@ impl<'a> Interpreter<'a> {
             let mut momentum = 0.9f64;
             let mut alpha = 0.99f64;
             let mut epsilon = 1e-8f64;
+            let mut beta1 = 0.9f64;
+            let mut beta2 = 0.999f64;
             if is_adam {
                 if args.len() == 3 {
                     weight_decay = opt_number(&self.eval_expr(&args[2])?, name)?;
@@ -4657,6 +4721,35 @@ impl<'a> Interpreter<'a> {
                 if weight_decay < 0.0 || !weight_decay.is_finite() {
                     return Err(format!(
                         "sgd: el weight decay no puede ser negativo ni no finito (se obtuvo {})",
+                        weight_decay
+                    ));
+                }
+            } else if kind == OptKind::Lion {
+                // lion: beta1, beta2, weight_decay en ese orden.
+                if args.len() >= 3 {
+                    beta1 = opt_number(&self.eval_expr(&args[2])?, name)?;
+                }
+                if args.len() >= 4 {
+                    beta2 = opt_number(&self.eval_expr(&args[3])?, name)?;
+                }
+                if args.len() == 5 {
+                    weight_decay = opt_number(&self.eval_expr(&args[4])?, name)?;
+                }
+                if !beta1.is_finite() || !(0.0..1.0).contains(&beta1) {
+                    return Err(format!(
+                        "lion: beta1 debe cumplir 0 <= beta1 < 1 (se obtuvo {})",
+                        beta1
+                    ));
+                }
+                if !beta2.is_finite() || !(0.0..1.0).contains(&beta2) {
+                    return Err(format!(
+                        "lion: beta2 debe cumplir 0 <= beta2 < 1 (se obtuvo {})",
+                        beta2
+                    ));
+                }
+                if weight_decay < 0.0 || !weight_decay.is_finite() {
+                    return Err(format!(
+                        "lion: el weight decay no puede ser negativo ni no finito (se obtuvo {})",
                         weight_decay
                     ));
                 }
@@ -4707,8 +4800,8 @@ impl<'a> Interpreter<'a> {
                 lr,
                 weight_decay,
                 kind,
-                beta1: 0.9,
-                beta2: 0.999,
+                beta1,
+                beta2,
                 epsilon,
                 alpha,
                 momentum,
@@ -5836,6 +5929,131 @@ fn save_params_int8_values(
             handle.borrow_mut().data = tensor;
         }
     }
+    Ok(Value::Bool(true))
+}
+
+fn opt_kind_name(kind: OptKind) -> &'static str {
+    match kind {
+        OptKind::Adam => "adam",
+        OptKind::Rmsprop => "rmsprop",
+        OptKind::Sgd => "sgd",
+        OptKind::Lion => "lion",
+    }
+}
+
+/// Guarda el estado interno del optimizador (momentos y contadores)
+/// para poder reanudar un entrenamiento después (`cargar_estado`).
+fn save_optimizer_state(state: &AdamState, path: &str) -> Result<Value, String> {
+    let mut out = format!(
+        "optimizers-state-v1 {} {} {} {} {} {} {} {} {}\n",
+        opt_kind_name(state.kind),
+        state.lr,
+        state.weight_decay,
+        state.beta1,
+        state.beta2,
+        state.epsilon,
+        state.alpha,
+        state.momentum,
+        state.t
+    );
+    for (prefix, tensors) in [("m", &state.m), ("v", &state.v), ("u", &state.velocity)] {
+        for tensor in tensors {
+            out.push_str(prefix);
+            out.push(' ');
+            out.push_str(&crate::libraries::notebooks::tensor_to_json(tensor));
+            out.push('\n');
+        }
+    }
+    std::fs::write(path, out)
+        .map_err(|e| format!("guardar_estado: no se pudo escribir '{}': {}", path, e))?;
+    Ok(Value::Bool(true))
+}
+
+fn load_optimizer_state(state: &mut AdamState, path: &str) -> Result<Value, String> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| format!("cargar_estado: no se pudo leer '{}': {}", path, e))?;
+    let mut lines = text.lines();
+    let first = lines.next().unwrap_or_default();
+    let head: Vec<&str> = first.split_whitespace().collect();
+    if head.len() != 10 || head[0] != "optimizers-state-v1" {
+        return Err("cargar_estado: formato de estado no reconocido".to_string());
+    }
+    if head[1] != opt_kind_name(state.kind) {
+        return Err(format!(
+            "cargar_estado: el archivo es de '{}' y este optimizador es '{}'",
+            head[1],
+            opt_kind_name(state.kind)
+        ));
+    }
+    let parse_f64 = |s: &str| -> Result<f64, String> {
+        s.parse::<f64>()
+            .map_err(|_| format!("cargar_estado: número inválido '{}'", s))
+    };
+    let lr = parse_f64(head[2])?;
+    let weight_decay = parse_f64(head[3])?;
+    let beta1 = parse_f64(head[4])?;
+    let beta2 = parse_f64(head[5])?;
+    let epsilon = parse_f64(head[6])?;
+    let alpha = parse_f64(head[7])?;
+    let momentum = parse_f64(head[8])?;
+    let t: i64 = head[9]
+        .parse()
+        .map_err(|_| format!("cargar_estado: paso inválido '{}'", head[9]))?;
+    let mut parsed: Vec<(char, Tensor)> = Vec::new();
+    for line in lines {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let mut chars = line.chars();
+        let prefix = chars.next().unwrap_or_default();
+        let payload: Vec<char> = chars.skip(1).collect();
+        let mut pos = 0;
+        let value = crate::libraries::notebooks::parse_json_value(&payload, &mut pos)
+            .ok_or_else(|| "cargar_estado: tensor corrupto en el archivo de estado".to_string())?;
+        let tensor = crate::libraries::notebooks::json_val_to_tensor(&value)?;
+        parsed.push((prefix, tensor));
+    }
+    let take_tensors = |parsed: &mut Vec<(char, Tensor)>, prefix: char| -> Vec<Tensor> {
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < parsed.len() {
+            if parsed[i].0 == prefix {
+                out.push(parsed.remove(i).1);
+            } else {
+                i += 1;
+            }
+        }
+        out
+    };
+    let m = take_tensors(&mut parsed, 'm');
+    let v = take_tensors(&mut parsed, 'v');
+    let velocity = take_tensors(&mut parsed, 'u');
+    let n = state.params.len();
+    if m.len() != n || v.len() != n || velocity.len() != n || !parsed.is_empty() {
+        return Err("cargar_estado: el archivo no coincide con los parámetros".to_string());
+    }
+    for (i, tensor) in m.iter().chain(v.iter()).chain(velocity.iter()).enumerate() {
+        let shape = state.params[i % n].borrow().data.shape().to_vec();
+        if tensor.shape() != shape.as_slice() {
+            return Err(format!(
+                "cargar_estado: forma {} no coincide con el parámetro {}",
+                format_shape(tensor.shape()),
+                i % n
+            ));
+        }
+    }
+    state.lr = lr;
+    state.weight_decay = weight_decay;
+    state.beta1 = beta1;
+    state.beta2 = beta2;
+    state.epsilon = epsilon;
+    state.alpha = alpha;
+    state.momentum = momentum;
+    state.m = m;
+    state.v = v;
+    state.velocity = velocity;
+    state.t = t;
     Ok(Value::Bool(true))
 }
 

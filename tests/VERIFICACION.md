@@ -3,7 +3,7 @@
 > Estado: **verificada** (CPU; el backend CUDA espera prueba en GPU
 > real, ver la última ronda). Las rondas al final registran resultados
 > reales; la suite completa y `scripts/check.ps1` se ejecutaron por
-> última vez el 2026-12-24: **624 tests pasados, 0 fallidos,
+> última vez el 2026-12-24: **630 tests pasados, 0 fallidos,
 > 3 ignorados** en ambos modos de compilación (con y sin `--features
 > cuda`) y GUI **9/9 PASS** (`RESULTADO: OK`).
 
@@ -2529,6 +2529,17 @@ prueba; no se publicó un estable 1.5.14 propio).
   una imagen liberada/quemada ahora lo explica. +5 tests en
   `tests/vision_live.rs` (liberar/memoria, quemado manual y por ruta,
   quemado automático al guardar). Suite: **624 tests pasados,
+  0 fallidos, 3 ignorados**.
+- **Optimizadores reforzados:** `lion(...)` objeto (signo del
+  momentum, sin segundo momento), `guardar_estado`/`cargar_estado`
+  en optimizadores (momentos + hiperparámetros + paso; reanudar da
+  idéntico que seguir sin cortar, y cargar estado de otro tipo de
+  optimizador es error claro), `clip_grad_value` por componente,
+  `cuantizar(x, "canal")` con escala por fila (error medio de
+  roundtrip muy menor que por tensor cuando las filas difieren en
+  magnitud; la forma viaja en el empaquetado) y
+  `poda_porcentual(params, fraccion)` global. +6 tests en
+  `tests/optimizers_mejoras.rs`. Suite: **630 tests pasados,
   0 fallidos, 3 ignorados**.
 - **`TENSORLANG.md` para IAs primero:** nueva sección 0 al frente del
   documento único — spec compacta en YAML (validada con un parser

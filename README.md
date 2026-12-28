@@ -555,8 +555,16 @@ loss final: 0.0003087902469283718
   `metrics` (`lr_cosine(lr, paso, total)`, `lr_escalones(lr, paso,
   cada, factor)`) baja la tasa durante el entrenamiento, que es lo
   que hace falta cuando el loss empieza a subir.
+  Igual de objeto: `lion([params], lr[, beta1[, beta2[, wd]]])`
+  (solo el signo del momentum, sin segundo momento),
+  `rmsprop([params], lr[, alpha[, epsilon[, wd]]])` y
+  `sgd([params], lr[, momentum[, wd]])`. Todo optimizador objeto
+  acepta `guardar_estado(ruta)` / `cargar_estado(ruta)` para
+  reanudar un entrenamiento exactamente donde iba.
 - `clip_grad([params], max_norm)` recorta la norma global del
-  gradiente antes del paso, para que ningún paso explote.
+  gradiente antes del paso, para que ningún paso explote; y
+  `clip_grad_value([params], max_val)` recorta componente a
+  componente.
 - `binary_cross_entropy(logits, targets)` calcula la entropía cruzada
   binaria promedio a partir de logits (estable: no desborda con valores
   grandes); `targets` es un tensor constante de la misma forma con
