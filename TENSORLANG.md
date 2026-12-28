@@ -1858,6 +1858,13 @@ Las funciones puras trabajan solo con texto (no tocan el disco);
 | `paths.mkdir(ruta)` | `bool` | Crea la carpeta y sus padres; devuelve `true` |
 | `paths.remove(ruta[, recursivo])` | `bool` | Borra archivo o carpeta (`false` si no existía); sin `recursivo` falla si la carpeta no está vacía |
 | `paths.metadata(ruta)` | `Model` | `existe`, `tipo` (`archivo`/`carpeta`/`otro`/`ninguno`), `tamano`, `es_archivo`, `es_carpeta`, `modificado` (segundos Unix), `solo_lectura`, `ruta` |
+| `paths.append(ruta, texto)` | `bool` | Anexa al final del archivo (crea el archivo y sus carpetas padre) |
+| `paths.copy(origen, destino)` / `copiar` | `Model` | Copia archivo o carpeta recursivo: `desde`, `hasta`, `archivos`, `bytes`, `es_carpeta`. Error si el destino ya existe |
+| `paths.move(origen, destino)` / `mover` | `Model` | Mueve archivo o carpeta (renombra; entre discos copia y borra); mismo reporte y misma guarda de destino |
+| `paths.walk(ruta[, max_profundidad])` / `recorrer` | `Model` | Como `list` pero recursivo y con rutas completas: `archivos`, `carpetas`, totales. Profundidad `0` = solo el nivel directo |
+| `paths.glob(patron)` | `Model` | Coincidencias de un patrón con `*`, `?` y `**` por segmento, buscando desde la carpeta base sin comodines: `patron`, `coincidencias` (rutas completas ordenadas), `total` |
+| `paths.canonical(ruta)` / `realpath` | `stringt` | Ruta real resuelta por el SO y normalizada; error si no existe |
+| `paths.tamano_total(ruta)` | `number` | Bytes totales: el archivo, o la suma recursiva de la carpeta |
 
 Las listas (`paths.list(...).archivos`, `carpetas`, `nombres`) son
 `List` de `stringt` ordenadas; se indexan con `[i]` (también negativos)

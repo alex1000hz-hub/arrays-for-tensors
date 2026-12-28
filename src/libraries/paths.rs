@@ -25,6 +25,13 @@
 //! | `paths.mkdir(ruta)` | `bool` | Crea una carpeta y sus padres |
 //! | `paths.remove(ruta[, recursivo])` | `bool` | Borra archivo o carpeta (`true` si existía) |
 //! | `paths.metadata(ruta)` | `Model` | Metadata del disco (`existe`, `tipo`, `tamano`, ...) |
+//! | `paths.append(ruta, texto)` | `bool` | Anexa texto al final (crea el archivo y sus carpetas padre) |
+//! | `paths.copy(origen, destino)` / `copiar` | `Model` | Copia archivo o carpeta recursivo (`desde`, `hasta`, `archivos`, `bytes`, `es_carpeta`); error si el destino existe |
+//! | `paths.move(origen, destino)` / `mover` | `Model` | Mueve archivo o carpeta (renombra; entre discos copia y borra); error si el destino existe |
+//! | `paths.walk(ruta[, max_profundidad])` / `recorrer` | `Model` | Recorrido recursivo con rutas completas (como `list`, pero de todo el árbol; `0` = solo el nivel directo) |
+//! | `paths.glob(patron)` | `Model` | Busca por patrón (`*`, `?`, `**` por segmento) desde la carpeta base sin comodines |
+//! | `paths.canonical(ruta)` / `realpath` | `stringt` | Ruta real resuelta por el SO (sin `\\?\`), normalizada |
+//! | `paths.tamano_total(ruta)` | `number` | Bytes totales (archivo: su tamaño; carpeta: suma recursiva) |
 //!
 //! `__here__` y `__out__` son variables predefinidas del intérprete
 //! (stringt con separadores `/` y barra final). En el REPL valen la
@@ -38,7 +45,7 @@
 
 use crate::value::Value;
 
-const PATH_MEMBERS: &str = "relative, path, normalize, join, dirname, basename, stem, extension, is_absolute, is_relative, with_extension, absolute, exists, is_file, is_dir, list, read, write, mkdir, remove, metadata";
+const PATH_MEMBERS: &str = "relative, path, normalize, join, dirname, basename, stem, extension, is_absolute, is_relative, with_extension, absolute, exists, is_file, is_dir, list, read, write, append, mkdir, remove, metadata, copy, move, walk, glob, canonical, tamano_total";
 const RELATIVE_MEMBERS: &str = "path";
 
 /// Bindings que registra `collect paths`.
@@ -79,6 +86,13 @@ pub fn resolve_member(path: &str, member: &str) -> Result<Value, String> {
         ("paths", "mkdir") => "paths.mkdir",
         ("paths", "remove") => "paths.remove",
         ("paths", "metadata") => "paths.metadata",
+        ("paths", "append") | ("paths", "agregar") => "paths.append",
+        ("paths", "copy") | ("paths", "copiar") => "paths.copy",
+        ("paths", "move") | ("paths", "mover") => "paths.move",
+        ("paths", "walk") | ("paths", "recorrer") => "paths.walk",
+        ("paths", "glob") => "paths.glob",
+        ("paths", "canonical") | ("paths", "realpath") => "paths.canonical",
+        ("paths", "tamano_total") | ("paths", "size_total") => "paths.tamano_total",
         _ => {
             let disponibles = match path {
                 "paths.relative" => RELATIVE_MEMBERS,
@@ -247,6 +261,92 @@ pub fn call(id: &str, args: &[Value]) -> Result<Value, String> {
                 None => false,
             };
             remove_path(&text, recursive)
+        }
+        "paths.append" => {
+            expect_arity("paths.append", args, 2)?;
+            let text = expect_str(&args[0], "paths.append: la ruta")?;
+            let content = expect_str(&args[1], "paths.append: el texto")?;
+            if let Some(parent) = std::path::Path::new(&text).parent() {
+                if !parent.as_os_str().is_empty() {
+                    std::fs::create_dir_all(parent).map_err(|e| {
+                        format!("No se pudo crear la carpeta padre de '{}': {}", text, e)
+                    })?;
+                }
+            }
+            use std::io::Write as _;
+            let mut file = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&text)
+                .map_err(|e| format!("paths.append: no se pudo abrir '{}': {}", text, e))?;
+            file.write_all(content.as_bytes())
+                .map_err(|e| format!("paths.append: no se pudo escribir '{}': {}", text, e))?;
+            Ok(Value::Bool(true))
+        }
+        "paths.copy" => {
+            expect_arity("paths.copy", args, 2)?;
+            let origen = expect_str(&args[0], "paths.copy: el origen")?;
+            let destino = expect_str(&args[1], "paths.copy: el destino")?;
+            transfer_path(&origen, &destino, false)
+        }
+        "paths.move" => {
+            expect_arity("paths.move", args, 2)?;
+            let origen = expect_str(&args[0], "paths.move: el origen")?;
+            let destino = expect_str(&args[1], "paths.move: el destino")?;
+            transfer_path(&origen, &destino, true)
+        }
+        "paths.walk" => {
+            if args.is_empty() || args.len() > 2 {
+                return Err(format!(
+                    "'paths.walk' espera 1 o 2 argumentos (ruta[, max_profundidad]), pero recibió {}",
+                    args.len()
+                ));
+            }
+            let text = expect_str(&args[0], "paths.walk: la ruta")?;
+            let max_depth = match args.get(1) {
+                Some(value) => Some(expect_depth(value, "paths.walk: la profundidad máxima")?),
+                None => None,
+            };
+            walk_model(&text, max_depth)
+        }
+        "paths.glob" => {
+            expect_arity("paths.glob", args, 1)?;
+            let patron = expect_str(&args[0], "paths.glob: el patrón")?;
+            glob_paths(&patron)
+        }
+        "paths.canonical" => {
+            expect_arity("paths.canonical", args, 1)?;
+            let text = expect_str(&args[0], "paths.canonical: la ruta")?;
+            let resolved = std::fs::canonicalize(&text)
+                .map_err(|e| format!("paths.canonical: no se pudo resolver '{}': {}", text, e))?;
+            let shown = resolved.to_string_lossy().to_string();
+            let stripped = shown
+                .strip_prefix(r"\\?\UNC\\")
+                .map(|rest| format!("//{}", rest))
+                .or_else(|| shown.strip_prefix(r"\\?\").map(|rest| rest.to_string()))
+                .unwrap_or(shown);
+            Ok(Value::Str(normalize(&stripped)))
+        }
+        "paths.tamano_total" => {
+            expect_arity("paths.tamano_total", args, 1)?;
+            let text = expect_str(&args[0], "paths.tamano_total: la ruta")?;
+            let root = std::path::Path::new(&text);
+            let metadata = std::fs::metadata(root).map_err(|e| {
+                format!("paths.tamano_total: no se pudo acceder a '{}': {}", text, e)
+            })?;
+            let total: u64 = if metadata.is_file() {
+                metadata.len()
+            } else {
+                let (files, _) = collect_walk(root, None)?;
+                let mut sum = 0u64;
+                for file in files {
+                    if let Ok(m) = std::fs::metadata(&file) {
+                        sum += m.len();
+                    }
+                }
+                sum
+            };
+            Ok(Value::Number(total as i64))
         }
         "paths.metadata" => {
             expect_arity("paths.metadata", args, 1)?;
@@ -629,6 +729,312 @@ fn normalize_with(text: &str, ensure_trailing: bool) -> String {
         out.push('/');
     }
     out
+}
+
+fn expect_depth(value: &Value, context: &str) -> Result<usize, String> {
+    match value {
+        Value::Number(n) if *n >= 0 => Ok(*n as usize),
+        Value::Decimal(d) if *d >= 0.0 && d.fract() == 0.0 && *d <= 1_000_000.0 => Ok(*d as usize),
+        other => Err(format!(
+            "{} espera un entero >= 0, pero se obtuvo {}",
+            context,
+            other.type_name()
+        )),
+    }
+}
+
+/// Recorrido recursivo: (archivos, carpetas) con rutas completas ordenadas.
+/// `max_depth=None` baja todo; `Some(0)` lista solo el nivel directo.
+fn collect_walk(
+    root: &std::path::Path,
+    max_depth: Option<usize>,
+) -> Result<(Vec<std::path::PathBuf>, Vec<std::path::PathBuf>), String> {
+    fn walk_into(
+        dir: &std::path::Path,
+        depth: Option<usize>,
+        files: &mut Vec<std::path::PathBuf>,
+        dirs: &mut Vec<std::path::PathBuf>,
+    ) -> Result<(), String> {
+        let entries = std::fs::read_dir(dir)
+            .map_err(|e| format!("No se pudo listar la carpeta '{}': {}", dir.display(), e))?;
+        let mut paths: Vec<std::path::PathBuf> = Vec::new();
+        for entry in entries {
+            let entry = entry
+                .map_err(|e| format!("Error leyendo una entrada de '{}': {}", dir.display(), e))?;
+            paths.push(entry.path());
+        }
+        paths.sort();
+        for path in paths {
+            let ft = std::fs::symlink_metadata(&path)
+                .map_err(|e| format!("No se pudo consultar '{}': {}", path.display(), e))?
+                .file_type();
+            if ft.is_dir() {
+                dirs.push(path.clone());
+                let descend = match depth {
+                    None => Some(None),
+                    Some(0) => None,
+                    Some(d) => Some(Some(d - 1)),
+                };
+                if let Some(next) = descend {
+                    walk_into(&path, next, files, dirs)?;
+                }
+            } else {
+                files.push(path);
+            }
+        }
+        Ok(())
+    }
+    let mut files = Vec::new();
+    let mut dirs = Vec::new();
+    walk_into(root, max_depth, &mut files, &mut dirs)?;
+    files.sort();
+    dirs.sort();
+    Ok((files, dirs))
+}
+
+fn walk_model(path: &str, max_depth: Option<usize>) -> Result<Value, String> {
+    let root = std::path::Path::new(path);
+    let metadata = std::fs::metadata(path)
+        .map_err(|e| format!("No se pudo acceder a la carpeta '{}': {}", path, e))?;
+    if !metadata.is_dir() {
+        return Err(format!("'{}' no es una carpeta", path));
+    }
+    let (files, dirs) = collect_walk(root, max_depth)?;
+    let total_archivos = files.len();
+    let total_carpetas = dirs.len();
+    let to_values = |v: &Vec<std::path::PathBuf>| -> Vec<Value> {
+        v.iter()
+            .map(|p| Value::Str(normalize(&p.to_string_lossy())))
+            .collect()
+    };
+    Ok(Value::Model(vec![
+        ("ruta".to_string(), Value::Str(normalize(path))),
+        ("archivos".to_string(), Value::List(to_values(&files))),
+        ("carpetas".to_string(), Value::List(to_values(&dirs))),
+        (
+            "total_archivos".to_string(),
+            Value::Number(total_archivos as i64),
+        ),
+        (
+            "total_carpetas".to_string(),
+            Value::Number(total_carpetas as i64),
+        ),
+        (
+            "total".to_string(),
+            Value::Number((total_archivos + total_carpetas) as i64),
+        ),
+    ]))
+}
+
+fn segment_match(pat: &str, text: &str) -> bool {
+    let p: Vec<char> = pat.chars().collect();
+    let t: Vec<char> = text.chars().collect();
+    let mut prev = vec![false; t.len() + 1];
+    prev[0] = true;
+    for i in 1..=p.len() {
+        let mut cur = vec![false; t.len() + 1];
+        if p[i - 1] == '*' {
+            cur[0] = prev[0];
+        }
+        for j in 1..=t.len() {
+            cur[j] = if p[i - 1] == '*' {
+                prev[j] || cur[j - 1]
+            } else if p[i - 1] == '?' || p[i - 1] == t[j - 1] {
+                prev[j - 1]
+            } else {
+                false
+            };
+        }
+        prev = cur;
+    }
+    prev[t.len()]
+}
+
+fn glob_match(pattern: &[&str], path: &[String]) -> bool {
+    if pattern.is_empty() {
+        return path.is_empty();
+    }
+    if pattern[0] == "**" {
+        for skip in 0..=path.len() {
+            if glob_match(&pattern[1..], &path[skip..]) {
+                return true;
+            }
+        }
+        return false;
+    }
+    if path.is_empty() {
+        return false;
+    }
+    segment_match(pattern[0], &path[0]) && glob_match(&pattern[1..], &path[1..])
+}
+
+fn glob_paths(pattern: &str) -> Result<Value, String> {
+    let normalized = normalize(pattern);
+    let trimmed = normalized.trim_end_matches('/');
+    let (prefix, rest) = split_prefix(trimmed);
+    let segments: Vec<&str> = rest.split('/').filter(|s| !s.is_empty()).collect();
+    let has_wild = segments.iter().any(|s| s.contains('*') || s.contains('?'));
+    if !has_wild {
+        let found = std::fs::symlink_metadata(trimmed).is_ok();
+        let hits: Vec<Value> = if found {
+            vec![Value::Str(normalized.clone())]
+        } else {
+            Vec::new()
+        };
+        let total = hits.len();
+        return Ok(Value::Model(vec![
+            ("patron".to_string(), Value::Str(normalized)),
+            ("coincidencias".to_string(), Value::List(hits)),
+            ("total".to_string(), Value::Number(total as i64)),
+        ]));
+    }
+    let mut base_len = 0;
+    while base_len < segments.len()
+        && !segments[base_len].contains('*')
+        && !segments[base_len].contains('?')
+    {
+        base_len += 1;
+    }
+    let base_segs = &segments[..base_len];
+    let base_owned = if base_segs.is_empty() {
+        if prefix.is_empty() {
+            ".".to_string()
+        } else {
+            format!("{}/", prefix.trim_end_matches('/'))
+        }
+    } else if prefix.is_empty() {
+        base_segs.join("/")
+    } else {
+        format!("{}/{}", prefix.trim_end_matches('/'), base_segs.join("/"))
+    };
+    let base_path = std::path::Path::new(&base_owned);
+    let base_md = std::fs::metadata(base_path)
+        .map_err(|_| format!("paths.glob: no existe la carpeta base '{}'", base_owned))?;
+    let mut hits: Vec<String> = Vec::new();
+    if base_md.is_dir() {
+        let (files, dirs) = collect_walk(base_path, None)?;
+        let pattern_segs = &segments[base_len..];
+        for cand in files.iter().chain(dirs.iter()) {
+            let rel = cand.strip_prefix(base_path).unwrap_or(cand);
+            let rel_segs: Vec<String> = rel
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy().to_string())
+                .collect();
+            if glob_match(pattern_segs, &rel_segs) {
+                hits.push(normalize(&cand.to_string_lossy()));
+            }
+        }
+        hits.sort();
+    }
+    let total = hits.len();
+    Ok(Value::Model(vec![
+        ("patron".to_string(), Value::Str(normalized)),
+        (
+            "coincidencias".to_string(),
+            Value::List(hits.into_iter().map(Value::Str).collect()),
+        ),
+        ("total".to_string(), Value::Number(total as i64)),
+    ]))
+}
+
+fn copy_dir_recursive(src: &std::path::Path, dst: &std::path::Path) -> Result<(), String> {
+    std::fs::create_dir_all(dst)
+        .map_err(|e| format!("no se pudo crear '{}': {}", dst.display(), e))?;
+    let entries = std::fs::read_dir(src)
+        .map_err(|e| format!("No se pudo listar '{}': {}", src.display(), e))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("Error leyendo '{}': {}", src.display(), e))?;
+        let target = dst.join(entry.file_name());
+        let ft = entry
+            .file_type()
+            .map_err(|e| format!("Error consultando '{}': {}", entry.path().display(), e))?;
+        if ft.is_dir() {
+            copy_dir_recursive(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), &target).map_err(|e| {
+                format!(
+                    "no se pudo copiar '{}' a '{}': {}",
+                    entry.path().display(),
+                    target.display(),
+                    e
+                )
+            })?;
+        }
+    }
+    Ok(())
+}
+
+fn transfer_path(origen: &str, destino: &str, mover: bool) -> Result<Value, String> {
+    let name = if mover { "paths.move" } else { "paths.copy" };
+    let src = std::path::Path::new(origen);
+    let dst = std::path::Path::new(destino);
+    let md = std::fs::symlink_metadata(src)
+        .map_err(|e| format!("{}: no existe el origen '{}': {}", name, origen, e))?;
+    if std::fs::symlink_metadata(dst).is_ok() {
+        return Err(format!("{}: el destino '{}' ya existe", name, destino));
+    }
+    if let Some(parent) = dst.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent).map_err(|e| {
+                format!(
+                    "{}: no se pudo crear la carpeta de '{}': {}",
+                    name, destino, e
+                )
+            })?;
+        }
+    }
+    let es_carpeta = md.is_dir();
+    let (archivos, bytes): (usize, u64) = if es_carpeta {
+        let (files, _) = collect_walk(src, None)?;
+        let sum: u64 = files
+            .iter()
+            .filter_map(|p| std::fs::metadata(p).ok())
+            .map(|m| m.len())
+            .sum();
+        (files.len(), sum)
+    } else {
+        (1, md.len())
+    };
+    if mover {
+        match std::fs::rename(src, dst) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
+                if es_carpeta {
+                    copy_dir_recursive(src, dst).map_err(|e| format!("{}: {}", name, e))?;
+                } else {
+                    std::fs::copy(src, dst).map_err(|e| {
+                        format!(
+                            "{}: no se pudo copiar '{}' a '{}': {}",
+                            name, origen, destino, e
+                        )
+                    })?;
+                }
+                remove_path(origen, true)?;
+            }
+            Err(e) => {
+                return Err(format!(
+                    "{}: no se pudo mover '{}' a '{}': {}",
+                    name, origen, destino, e
+                ))
+            }
+        }
+    } else if es_carpeta {
+        copy_dir_recursive(src, dst).map_err(|e| format!("{}: {}", name, e))?;
+    } else {
+        std::fs::copy(src, dst).map_err(|e| {
+            format!(
+                "{}: no se pudo copiar '{}' a '{}': {}",
+                name, origen, destino, e
+            )
+        })?;
+    }
+    Ok(Value::Model(vec![
+        ("desde".to_string(), Value::Str(normalize(origen))),
+        ("hasta".to_string(), Value::Str(normalize(destino))),
+        ("archivos".to_string(), Value::Number(archivos as i64)),
+        ("bytes".to_string(), Value::Number(bytes as i64)),
+        ("es_carpeta".to_string(), Value::Bool(es_carpeta)),
+    ]))
 }
 
 fn expect_arity(name: &str, args: &[Value], expected: usize) -> Result<(), String> {

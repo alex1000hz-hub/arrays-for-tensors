@@ -67,6 +67,12 @@
   lista o ruta/carpeta), y **`save_params`/`guardar_int8` queman
   solos** los frames de los streams `live.on` abiertos al guardar
   los pesos. Usar una imagen quemada/liberada da error que lo explica.
+- **`paths` mejorada:** `append` (anexa creando padres), `copy`/
+  `copiar` y `move`/`mover` recursivos con reporte
+  (`archivos`/`bytes`) y guarda de destino existente, `walk`/
+  `recorrer` recursivo con rutas completas y `max_profundidad`,
+  `glob` con `*`/`?`/`**` por segmento, `canonical`/`realpath` y
+  `tamano_total` recursivo.
 - **Optimizadores reforzados:** `lion(...)` como objeto (solo el
   signo del momentum, sin segundo momento), `guardar_estado`/
   `cargar_estado` en todo optimizador objeto para reanudar

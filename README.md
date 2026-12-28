@@ -725,7 +725,9 @@ Todas se importan con `collect` (proxy lazy) y su detalle está en
   `basename`, `stem`, `extension`, `is_absolute`, `is_relative`,
   `with_extension`, `absolute(ruta[, base])`) y operaciones de disco
   (`exists`, `is_file`, `is_dir`, `list`, `read`, `write`, `mkdir`,
-  `remove(ruta[, recursivo])`, `metadata`). `paths.list` devuelve
+  `remove(ruta[, recursivo])`, `metadata`) y de mejora: `append`,
+  `copy`/`move` con reporte, `walk` recursivo, `glob`, `canonical`
+  y `tamano_total`. `paths.list` devuelve
   `archivos`, `carpetas`, totales y `nombres` como `List` indexables;
   `metadata` devuelve `existe`, `tipo`, `tamano`, `es_archivo`,
   `es_carpeta`, `modificado`, `solo_lectura` y `ruta`. En rutas con
