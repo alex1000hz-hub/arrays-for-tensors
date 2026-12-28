@@ -3,7 +3,7 @@
 > Estado: **verificada** (CPU; el backend CUDA espera prueba en GPU
 > real, ver la última ronda). Las rondas al final registran resultados
 > reales; la suite completa y `scripts/check.ps1` se ejecutaron por
-> última vez el 2026-12-24: **637 tests pasados, 0 fallidos,
+> última vez el 2026-12-24: **643 tests pasados, 0 fallidos,
 > 3 ignorados** en ambos modos de compilación (con y sin `--features
 > cuda`) y GUI **9/9 PASS** (`RESULTADO: OK`).
 
@@ -2551,6 +2551,16 @@ prueba; no se publicó un estable 1.5.14 propio).
   sin prefijo `\\?\`) y `tamano_total` recursivo. +7 tests en
   `tests/paths_mejoras.rs`. Suite: **637 tests pasados,
   0 fallidos, 3 ignorados**.
+- **`formats` mejorada:** `guardar_f16` (dtype 2), `guardar_int8_canal`
+  (dtype 4, escala por fila en 2D), `guardar_sparse` (dtype 5:
+  huecos u32 + valores f64, para pesos podados), `cargar_modelo`
+  (nombres guardados, `t0..` si no había), `cargar_en` (carga en las
+  variables validando cantidad y formas) e `inspeccionar`
+  (metadatos + `crc_ok` sin materializar tensores; CRC roto se
+  reporta, no explota). La v3 solo aparece con los dtype nuevos;
+  v1/v2 se leen igual y el guardado clásico no cambia ni un byte.
+  +6 tests en `tests/formats_mejoras.rs`. Suite: **643 tests
+  pasados, 0 fallidos, 3 ignorados**.
 - **`TENSORLANG.md` para IAs primero:** nueva sección 0 al frente del
   documento único — spec compacta en YAML (validada con un parser
   YAML real: 22 claves de primer nivel, índice de las 19 librerías),

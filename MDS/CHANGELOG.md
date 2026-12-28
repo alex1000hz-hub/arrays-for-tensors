@@ -67,6 +67,12 @@
   lista o ruta/carpeta), y **`save_params`/`guardar_int8` queman
   solos** los frames de los streams `live.on` abiertos al guardar
   los pesos. Usar una imagen quemada/liberada da error que lo explica.
+- **`formats` mejorada:** `guardar_f16`, `guardar_int8_canal`
+  (escala por fila), `guardar_sparse` (huecos de ceros para pesos
+  podados), `cargar_modelo` (con los nombres guardados),
+  `cargar_en` (carga en las variables, como `load_params`) e
+  `inspeccionar` (metadatos + estado del CRC sin cargar datos).
+  Layout v3 solo cuando se usan los dtype nuevos; v1/v2 se leen igual.
 - **`paths` mejorada:** `append` (anexa creando padres), `copy`/
   `copiar` y `move`/`mover` recursivos con reporte
   (`archivos`/`bytes`) y guarda de destino existente, `walk`/

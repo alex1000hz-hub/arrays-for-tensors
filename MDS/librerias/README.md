@@ -1292,7 +1292,13 @@ guarda/carga los pesos con ese layout binario. Simple y a medida.
 | `f.guardar(ruta, params)` | bool | Guarda los tensores exactos (f64) |
 | `f.guardar_f32(ruta, params)` | bool | Guarda en f32 (mitad de bytes por valor; pierde precisión) |
 | `f.guardar_int8(ruta, params)` | bool | Guarda cuantizando cada tensor a int8 con su escala |
+| `f.guardar_f16(ruta, params)` | bool | Guarda en f16 (2 bytes por valor; layout v3) |
+| `f.guardar_int8_canal(ruta, params)` | bool | Int8 con escala por fila en matrices 2D (v3); usable con `optimizers.cuantizar(x, "canal")` |
+| `f.guardar_sparse(ruta, params)` | bool | Guardado disperso (huecos de ceros + valores, v3); ideal para pesos podados |
 | `f.cargar(ruta)` | lista | Devuelve los tensores; error claro si la magic no es la del formato |
+| `f.cargar_modelo(ruta)` | model | Igual que `cargar` pero con los nombres guardados (`t0`, `t1`… si no tenían) |
+| `f.cargar_en(ruta, vars)` | bool | Carga **en** las variables dadas (valida cantidad y formas), sin crear tensores nuevos |
+| `f.inspeccionar(ruta)` | model | `formato`, `version`, `bytes_archivo`, `con_crc`, `crc_ok`, `tensors` [{nombre, forma, dtype, numel}] sin cargar los datos |
 | `f.es_valido(ruta)` | bool | `true` si el archivo empieza con la magic de `f` |
 | `f.extension` / `f.nombre` | stringt | Extensión (sin punto) y nombre del formato |
 | `formats.reservadas()` | lista | Extensiones que ningún formato puede usar |
@@ -1300,12 +1306,14 @@ guarda/carga los pesos con ese layout binario. Simple y a medida.
 
 `params` acepta una lista de tensores o variables `var(...)`, un solo
 tensor/var, o un `model` (las claves se guardan como nombre de cada
-tensor). Layout v2 (little-endian): magic de 8 bytes con padding
+tensor). Layout (little-endian): magic de 8 bytes con padding
 `\0`, versión `u32`, cantidad de tensores `u32`, y por tensor:
-nombre, dimensiones, dtype (`0` = f64, `1` = f32, `3` = int8) y datos
+nombre, dimensiones, dtype (`0` = f64, `1` = f32, `2` = f16,
+`3` = int8, `4` = int8 por canal, `5` = sparse) y datos
 crudos; al final, un CRC32 de todo lo anterior —`cargar` lo verifica
 y un archivo corrupto falla con «checksum inválido»—. La v1 (sin CRC)
-también se lee.
+y la v2 también se leen: la versión 3 solo aparece si el guardado usó
+los dtype nuevos, así los archivos clásicos quedan byte a byte igual.
 
 Las extensiones reservadas (error al crear el formato) son las del
 SO y ejecutables (`.exe`, `.dll`, `.bat`, `.ps1`…), las de código

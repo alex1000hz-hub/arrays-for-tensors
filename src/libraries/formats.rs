@@ -23,7 +23,13 @@
 //! | `f.guardar(ruta, params)` | bool | Guarda los tensores exactos (f64) en `ruta` con el layout del formato |
 //! | `f.guardar_f32(ruta, params)` | bool | Igual pero en f32 (mitad de bytes por valor; pierde precisión) |
 //! | `f.guardar_int8(ruta, params)` | bool | Igual pero cuantizando cada tensor a int8 (con escala) |
+//! | `f.guardar_f16(ruta, params)` | bool | Igual pero en f16 (2 bytes por valor; v3) |
+//! | `f.guardar_int8_canal(ruta, params)` | bool | Int8 con escala por fila en matrices 2D (v3); mucho menor error si las filas difieren en magnitud |
+//! | `f.guardar_sparse(ruta, params)` | bool | Guardado disperso: huecos de ceros + valores (v3); ideal para pesos podados |
 //! | `f.cargar(ruta)` | lista | Lee `ruta` y devuelve los tensores (f64 reconstruidos); falla si la magic no es la del formato |
+//! | `f.cargar_modelo(ruta)` | model | Igual que `cargar` pero devuelve un `model` con los nombres guardados (`t0`, `t1`… si no tenían) |
+//! | `f.cargar_en(ruta, vars)` | bool | Carga los pesos **en** las variables dadas (valida cantidad y formas), sin crear tensores nuevos |
+//! | `f.inspeccionar(ruta)` | model | `formato`, `version`, `bytes_archivo`, `con_crc`, `crc_ok`, `tensors` [{nombre, forma, dtype, numel}] sin cargar los datos |
 //! | `f.es_valido(ruta)` | bool | `true` si el archivo existe y empieza con la magic del formato |
 //! | `f.extension()` / `f.extension` | stringt | Extensión del formato (sin punto) |
 //! | `f.nombre()` / `f.nombre` | stringt | Nombre/magic del formato |
@@ -32,22 +38,26 @@
 //! `model` (los nombres de campo se guardan como nombre de cada
 //! tensor) o un solo tensor/variable.
 //!
-//! **Layout v2** (todo little-endian; la v1 sin checksum también se lee):
+//! **Layout** (todo little-endian; la v1 sin checksum también se lee):
 //!
 //! ```text
 //! [0..8]  magic (nombre, padding con \0)
-//! u32     versión = 2
+//! u32     versión (2, o 3 si algún tensor usa los dtype nuevos)
 //! u32     cantidad de tensores
 //! por tensor:
 //!   u16 + bytes   nombre (vacío si vino de una lista)
 //!   u32           ndim
 //!   u64 × ndim    dimensiones
-//!   u8            dtype: 0 = f64, 1 = f32, 3 = int8 cuantizado
+//!   u8            dtype: 0 = f64, 1 = f32, 2 = f16, 3 = int8,
+//!                 4 = int8 por canal, 5 = sparse
 //!   u64           numel
-//!   datos: f64 × numel            (dtype 0)
-//!        | f32 × numel            (dtype 1)
-//!        | f64 escala + i8×numel  (dtype 3, simétrico, zp = 0)
-//! u32     CRC32 de todo lo anterior (solo v2): `cargar` lo verifica y
+//!   datos: f64 × numel                       (dtype 0)
+//!        | f32 × numel                       (dtype 1)
+//!        | u16 × numel (bits f16)            (dtype 2)
+//!        | f64 escala + i8×numel             (dtype 3, simétrico, zp = 0)
+//!        | u64 filas + f64×filas + i8×numel  (dtype 4, escala por fila)
+//!        | u64 nnz + (u32 hueco + f64)×nnz   (dtype 5, sparse)
+//! u32     CRC32 de todo lo anterior (v2 y v3): `cargar` lo verifica y
 //!         un archivo corrupto falla con «checksum inválido»
 //! ```
 
@@ -57,18 +67,21 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use crate::tensor::{Tensor, MAX_TENSOR_ELEMENTS};
-use crate::value::Value;
+use crate::value::{Value, VarHandle};
 
 static REGISTRY: OnceLock<Mutex<HashMap<usize, FormatDef>>> = OnceLock::new();
 static NEXT_ID: AtomicUsize = AtomicUsize::new(1);
 
 const MEMBERS: &str = "formats, formato, nuevo, reservadas, es_reservada";
-const METHOD_NAMES: &str =
-    "guardar, guardar_f32, guardar_int8, cargar, es_valido, extension, nombre";
+const METHOD_NAMES: &str = "guardar, guardar_f32, guardar_int8, guardar_f16, guardar_int8_canal, guardar_sparse, cargar, cargar_modelo, cargar_en, inspeccionar, es_valido, extension, nombre";
 const WIRE_VERSION: u32 = 2;
+const WIRE_VERSION_NEW: u32 = 3;
 const DTYPE_F64: u8 = 0;
 const DTYPE_F32: u8 = 1;
+const DTYPE_F16: u8 = 2;
 const DTYPE_INT8: u8 = 3;
+const DTYPE_INT8_CANAL: u8 = 4;
+const DTYPE_SPARSE: u8 = 5;
 const MAX_NAME_BYTES: usize = 8;
 const MAX_EXTENSION_CHARS: usize = 16;
 const MAX_TENSORS: u32 = 1_000_000;
@@ -281,6 +294,9 @@ pub fn method(id: usize, name: &str, args: &[Value]) -> Result<Value, String> {
         "guardar" | "save" => guardar_modo(&def, args, Mode::F64, "guardar"),
         "guardar_f32" => guardar_modo(&def, args, Mode::F32, "guardar_f32"),
         "guardar_int8" => guardar_modo(&def, args, Mode::Int8, "guardar_int8"),
+        "guardar_f16" => guardar_modo(&def, args, Mode::F16, "guardar_f16"),
+        "guardar_int8_canal" => guardar_modo(&def, args, Mode::Int8Canal, "guardar_int8_canal"),
+        "guardar_sparse" => guardar_modo(&def, args, Mode::Sparse, "guardar_sparse"),
         "cargar" | "load" => {
             expect_arity(name, args, 1)?;
             let path = expect_str(&args[0], "cargar: la ruta")?;
@@ -291,6 +307,66 @@ pub fn method(id: usize, name: &str, args: &[Value]) -> Result<Value, String> {
             Ok(Value::List(
                 tensors.into_iter().map(Value::Tensor).collect(),
             ))
+        }
+        "cargar_modelo" | "load_model" => {
+            expect_arity(name, args, 1)?;
+            let path = expect_str(&args[0], "cargar_modelo: la ruta")?;
+            let bytes = std::fs::read(&path).map_err(|e| {
+                format!(
+                    "cargar_modelo: No se pudieron leer los pesos de '{}': {}",
+                    path, e
+                )
+            })?;
+            let named = decode_named(&def, &bytes)?;
+            let mut fields: Vec<(String, Value)> = Vec::with_capacity(named.len());
+            for (i, (entry_name, tensor)) in named.into_iter().enumerate() {
+                let field = if entry_name.is_empty() {
+                    format!("t{}", i)
+                } else {
+                    entry_name
+                };
+                fields.push((field, Value::Tensor(tensor)));
+            }
+            Ok(Value::Model(fields))
+        }
+        "cargar_en" | "load_into" => {
+            expect_arity(name, args, 2)?;
+            let path = expect_str(&args[0], "cargar_en: la ruta")?;
+            let handles = extract_handles(&args[1], "cargar_en")?;
+            let bytes = std::fs::read(&path).map_err(|e| {
+                format!(
+                    "cargar_en: No se pudieron leer los pesos de '{}': {}",
+                    path, e
+                )
+            })?;
+            let named = decode_named(&def, &bytes)?;
+            if named.len() != handles.len() {
+                return Err(format!(
+                    "cargar_en: el archivo tiene {} tensores y se pasaron {} variables",
+                    named.len(),
+                    handles.len()
+                ));
+            }
+            for ((entry_name, tensor), handle) in named.iter().zip(handles.iter()) {
+                let current = handle.borrow().data.shape().to_vec();
+                if tensor.shape() != current.as_slice() {
+                    return Err(format!(
+                        "cargar_en: la forma {} de '{}' no coincide con la variable {}",
+                        crate::tensor::format_shape(tensor.shape()),
+                        entry_name,
+                        crate::tensor::format_shape(&current)
+                    ));
+                }
+            }
+            for (handle, (_, tensor)) in handles.iter().zip(named) {
+                handle.borrow_mut().data = tensor;
+            }
+            Ok(Value::Bool(true))
+        }
+        "inspeccionar" | "inspect" => {
+            expect_arity(name, args, 1)?;
+            let path = expect_str(&args[0], "inspeccionar: la ruta")?;
+            inspeccionar(&def, &path)
         }
         "es_valido" => {
             expect_arity(name, args, 1)?;
@@ -469,6 +545,114 @@ enum Mode {
     F64,
     F32,
     Int8,
+    F16,
+    Int8Canal,
+    Sparse,
+}
+
+impl Mode {
+    fn needs_v3(self) -> bool {
+        matches!(self, Mode::F16 | Mode::Int8Canal | Mode::Sparse)
+    }
+}
+
+fn dtype_name(dtype: u8) -> &'static str {
+    match dtype {
+        DTYPE_F64 => "f64",
+        DTYPE_F32 => "f32",
+        DTYPE_F16 => "f16",
+        DTYPE_INT8 => "int8",
+        DTYPE_INT8_CANAL => "int8_canal",
+        DTYPE_SPARSE => "sparse",
+        _ => "desconocido",
+    }
+}
+
+/// Rejilla int8 por fila (canal) para matrices 2D: (escalas, códigos).
+fn quantize_canal(tensor: &Tensor, ctx: &str) -> Result<(Vec<f64>, Vec<i8>), String> {
+    if tensor.ndim() != 2 {
+        return Err(format!(
+            "{}: el modo canal requiere tensores 2D (matrices)",
+            ctx
+        ));
+    }
+    let data = tensor.data();
+    if data.is_empty() {
+        return Err(format!("{}: tensor vacío", ctx));
+    }
+    if data.iter().any(|v| !v.is_finite()) {
+        return Err(format!("{}: tensor con valores no finitos", ctx));
+    }
+    let rows = tensor.shape()[0];
+    let cols = tensor.shape()[1];
+    let mut scales = Vec::with_capacity(rows);
+    let mut codes: Vec<i8> = Vec::with_capacity(data.len());
+    for r in 0..rows {
+        let row = &data[r * cols..(r + 1) * cols];
+        let max_abs = row.iter().map(|v| v.abs()).fold(0.0f64, f64::max);
+        let scale = if max_abs > 0.0 { max_abs / 127.0 } else { 1.0 };
+        scales.push(scale);
+        for &v in row {
+            codes.push((v / scale).round().clamp(-127.0, 127.0) as i8);
+        }
+    }
+    Ok((scales, codes))
+}
+
+/// f64 -> bits f16 (IEEE 754 media precisión), redondeo al más cercano par.
+fn f64_to_f16_bits(v: f64) -> u16 {
+    let f = v as f32;
+    let bits = f.to_bits();
+    let sign = ((bits >> 16) & 0x8000) as u16;
+    let exp_raw = ((bits >> 23) & 0xff) as i32;
+    let frac = bits & 0x007f_ffff;
+    if exp_raw == 0xff {
+        return sign | 0x7c00 | if frac != 0 { 0x0200 } else { 0 };
+    }
+    let exp = exp_raw - 112;
+    if exp >= 31 {
+        return sign | 0x7c00;
+    }
+    if exp <= 0 {
+        if exp < -10 {
+            return sign;
+        }
+        let m = frac | 0x0080_0000;
+        let shift = (14 - exp) as u32;
+        let rounded = m + (1u32 << (shift - 1));
+        return sign | (rounded >> shift) as u16;
+    }
+    let mut exp_u = exp as u32;
+    let mut mant = frac >> 13;
+    let rem = frac & 0x1fff;
+    if rem > 0x1000 || (rem == 0x1000 && mant % 2 == 1) {
+        mant += 1;
+        if mant >= 0x400 {
+            mant = 0;
+            exp_u += 1;
+            if exp_u >= 31 {
+                return sign | 0x7c00;
+            }
+        }
+    }
+    sign | ((exp_u as u16) << 10) | mant as u16
+}
+
+fn f16_bits_to_f64(bits: u16) -> f64 {
+    let sign = if bits & 0x8000 != 0 { -1.0 } else { 1.0 };
+    let exp = ((bits >> 10) & 0x1f) as i32;
+    let frac = (bits & 0x03ff) as f64;
+    if exp == 0 {
+        return sign * frac * 2f64.powi(-24);
+    }
+    if exp == 31 {
+        return if frac == 0.0 {
+            sign * f64::INFINITY
+        } else {
+            f64::NAN
+        };
+    }
+    sign * (1.0 + frac / 1024.0) * 2f64.powi(exp - 15)
 }
 
 /// Serializa los items con el layout v2 del formato (versión 2 +
@@ -481,7 +665,14 @@ fn encode(
 ) -> Result<Vec<u8>, String> {
     let mut out: Vec<u8> = Vec::new();
     out.extend_from_slice(&def.magic);
-    push_u32(&mut out, WIRE_VERSION);
+    // La v3 solo aparece cuando se usan los dtype nuevos; los guardados
+    // clásicos siguen siendo v2 byte a byte.
+    let version = if mode.needs_v3() {
+        WIRE_VERSION_NEW
+    } else {
+        WIRE_VERSION
+    };
+    push_u32(&mut out, version);
     push_u32(&mut out, items.len() as u32);
     for (name, tensor) in items {
         let name_bytes = name.as_bytes();
@@ -514,6 +705,40 @@ fn encode(
                 push_u64(&mut out, tensor.numel() as u64);
                 for &v in tensor.data() {
                     push_f64(&mut out, v);
+                }
+            }
+            Mode::F16 => {
+                out.push(DTYPE_F16);
+                push_u64(&mut out, tensor.numel() as u64);
+                for &v in tensor.data() {
+                    out.extend_from_slice(&f64_to_f16_bits(v).to_le_bytes());
+                }
+            }
+            Mode::Int8Canal => {
+                let (scales, codes) = quantize_canal(tensor, ctx)?;
+                out.push(DTYPE_INT8_CANAL);
+                push_u64(&mut out, tensor.numel() as u64);
+                push_u64(&mut out, scales.len() as u64);
+                for &s in &scales {
+                    push_f64(&mut out, s);
+                }
+                out.extend(codes.iter().map(|&c| c as u8));
+            }
+            Mode::Sparse => {
+                let data = tensor.data();
+                let nnz = data.iter().filter(|&&v| v != 0.0).count();
+                out.push(DTYPE_SPARSE);
+                push_u64(&mut out, tensor.numel() as u64);
+                push_u64(&mut out, nnz as u64);
+                let mut gap: u32 = 0;
+                for &v in data {
+                    if v == 0.0 {
+                        gap += 1;
+                    } else {
+                        push_u32(&mut out, gap);
+                        push_f64(&mut out, v);
+                        gap = 0;
+                    }
                 }
             }
         }
@@ -571,6 +796,14 @@ impl<'a> Cursor<'a> {
 
 /// Parsea los bytes de un archivo del formato a tensores (f64).
 pub fn decode(def: &FormatDef, bytes: &[u8]) -> Result<Vec<Tensor>, String> {
+    Ok(decode_named(def, bytes)?
+        .into_iter()
+        .map(|(_, tensor)| tensor)
+        .collect())
+}
+
+/// Como `decode` pero conserva el nombre guardado de cada tensor.
+fn decode_named(def: &FormatDef, bytes: &[u8]) -> Result<Vec<(String, Tensor)>, String> {
     let mut probe = Cursor { bytes, pos: 0 };
     let magic = probe.take(8).map_err(|e| format!("cargar: {}", e))?;
     if magic != def.magic {
@@ -585,7 +818,7 @@ pub fn decode(def: &FormatDef, bytes: &[u8]) -> Result<Vec<Tensor>, String> {
     // v1 es el cuerpo pelado y también se lee, sin chequeo.
     let body: &[u8] = match version {
         1 => bytes,
-        2 => {
+        2 | 3 => {
             if bytes.len() < 4 {
                 return Err(
                     "cargar: archivo corrupto (demasiado corto para el checksum)".to_string(),
@@ -601,8 +834,8 @@ pub fn decode(def: &FormatDef, bytes: &[u8]) -> Result<Vec<Tensor>, String> {
         }
         other => {
             return Err(format!(
-                "cargar: versión de formato no soportada ({}, este binario lee la 1 y la {})",
-                other, WIRE_VERSION
+                "cargar: versión de formato no soportada ({}, este binario lee la 1, la 2 y la {})",
+                other, WIRE_VERSION_NEW
             ));
         }
     };
@@ -617,10 +850,11 @@ pub fn decode(def: &FormatDef, bytes: &[u8]) -> Result<Vec<Tensor>, String> {
             count
         ));
     }
-    let mut tensors: Vec<Tensor> = Vec::with_capacity(count as usize);
+    let mut tensors: Vec<(String, Tensor)> = Vec::with_capacity(count as usize);
     for _ in 0..count {
         let name_len = cur.u16().map_err(|e| format!("cargar: {}", e))? as usize;
-        let _name = cur.take(name_len).map_err(|e| format!("cargar: {}", e))?;
+        let name_bytes = cur.take(name_len).map_err(|e| format!("cargar: {}", e))?;
+        let entry_name = String::from_utf8_lossy(name_bytes).into_owned();
         let ndim = cur.u32().map_err(|e| format!("cargar: {}", e))?;
         if ndim > 16 {
             return Err(format!(
@@ -679,15 +913,70 @@ pub fn decode(def: &FormatDef, bytes: &[u8]) -> Result<Vec<Tensor>, String> {
                     .map_err(|e| format!("cargar: {}", e))?;
                 raw.iter().map(|&b| (b as i8 as f64) * scale).collect()
             }
+            DTYPE_F16 => {
+                let mut values = Vec::with_capacity(numel as usize);
+                for _ in 0..numel {
+                    let b = cur.take(2).map_err(|e| format!("cargar: {}", e))?;
+                    values.push(f16_bits_to_f64(u16::from_le_bytes([b[0], b[1]])));
+                }
+                values
+            }
+            DTYPE_INT8_CANAL => {
+                let rows = cur.u64().map_err(|e| format!("cargar: {}", e))? as usize;
+                if rows == 0 || !(numel as usize).is_multiple_of(rows) {
+                    return Err(format!(
+                        "cargar: archivo corrupto (filas de canal inválidas: {})",
+                        rows
+                    ));
+                }
+                let cols = numel as usize / rows;
+                let mut scales = Vec::with_capacity(rows);
+                for _ in 0..rows {
+                    let scale = cur.f64().map_err(|e| format!("cargar: {}", e))?;
+                    if !scale.is_finite() || scale <= 0.0 {
+                        return Err(format!("cargar: escala inválida ({})", scale));
+                    }
+                    scales.push(scale);
+                }
+                let raw = cur
+                    .take(numel as usize)
+                    .map_err(|e| format!("cargar: {}", e))?;
+                raw.iter()
+                    .enumerate()
+                    .map(|(i, &b)| (b as i8 as f64) * scales[i / cols])
+                    .collect()
+            }
+            DTYPE_SPARSE => {
+                let nnz = cur.u64().map_err(|e| format!("cargar: {}", e))?;
+                if nnz > numel {
+                    return Err(
+                        "cargar: archivo corrupto (sparse con más valores que elementos)"
+                            .to_string(),
+                    );
+                }
+                let mut values = vec![0.0f64; numel as usize];
+                let mut pos_v: usize = 0;
+                for _ in 0..nnz {
+                    let gap = cur.u32().map_err(|e| format!("cargar: {}", e))? as usize;
+                    let value = cur.f64().map_err(|e| format!("cargar: {}", e))?;
+                    pos_v += gap;
+                    if pos_v >= numel as usize {
+                        return Err("cargar: archivo corrupto (sparse fuera de rango)".to_string());
+                    }
+                    values[pos_v] = value;
+                    pos_v += 1;
+                }
+                values
+            }
             other => {
                 return Err(format!(
-                    "cargar: dtype desconocido ({}); soportados: 0=f64, 1=f32, 3=int8",
+                    "cargar: dtype desconocido ({}); soportados: 0=f64, 1=f32, 2=f16, 3=int8, 4=int8_canal, 5=sparse",
                     other
                 ));
             }
         };
         let tensor = Tensor::new(data, shape).map_err(|e| format!("cargar: {}", e))?;
-        tensors.push(tensor);
+        tensors.push((entry_name, tensor));
     }
     if cur.pos != body.len() {
         return Err(format!(
@@ -696,6 +985,199 @@ pub fn decode(def: &FormatDef, bytes: &[u8]) -> Result<Vec<Tensor>, String> {
         ));
     }
     Ok(tensors)
+}
+
+/// Inspecciona un archivo sin materializar los tensores: recorre la
+/// cabecera y salta los datos de cada entrada. Un CRC que no coincide
+/// se reporta como `crc_ok=false` (no es error).
+fn inspeccionar(def: &FormatDef, path: &str) -> Result<Value, String> {
+    let bytes = std::fs::read(path).map_err(|e| {
+        format!(
+            "inspeccionar: No se pudieron leer los pesos de '{}': {}",
+            path, e
+        )
+    })?;
+    let mut probe = Cursor {
+        bytes: &bytes,
+        pos: 0,
+    };
+    let magic = probe.take(8).map_err(|e| format!("inspeccionar: {}", e))?;
+    if magic != def.magic {
+        return Err(format!(
+            "inspeccionar: no es un archivo '{}' (magic inválida: se esperaba '{}')",
+            def.nombre,
+            magic_text(&def.magic)
+        ));
+    }
+    let version = probe.u32().map_err(|e| format!("inspeccionar: {}", e))?;
+    let (body, con_crc, crc_ok): (&[u8], bool, bool) = match version {
+        1 => (&bytes, false, false),
+        2 | 3 => {
+            if bytes.len() < 4 {
+                return Err("inspeccionar: archivo corrupto (demasiado corto)".to_string());
+            }
+            let (body, crc_bytes) = bytes.split_at(bytes.len() - 4);
+            let stored =
+                u32::from_le_bytes([crc_bytes[0], crc_bytes[1], crc_bytes[2], crc_bytes[3]]);
+            (body, true, crc32(body) == stored)
+        }
+        other => {
+            return Err(format!(
+                "inspeccionar: versión de formato no soportada ({})",
+                other
+            ))
+        }
+    };
+    let mut cur = Cursor {
+        bytes: body,
+        pos: 8 + 4,
+    };
+    let count = cur.u32().map_err(|e| format!("inspeccionar: {}", e))?;
+    if count > MAX_TENSORS {
+        return Err(format!(
+            "inspeccionar: cantidad de tensores imposible ({})",
+            count
+        ));
+    }
+    let mut entries: Vec<Value> = Vec::with_capacity(count as usize);
+    for _ in 0..count {
+        let name_len = cur.u16().map_err(|e| format!("inspeccionar: {}", e))? as usize;
+        let name_bytes = cur
+            .take(name_len)
+            .map_err(|e| format!("inspeccionar: {}", e))?;
+        let entry_name = String::from_utf8_lossy(name_bytes).into_owned();
+        let ndim = cur.u32().map_err(|e| format!("inspeccionar: {}", e))?;
+        if ndim > 16 {
+            return Err(format!(
+                "inspeccionar: tensor con demasiadas dimensiones ({})",
+                ndim
+            ));
+        }
+        let mut shape: Vec<usize> = Vec::with_capacity(ndim as usize);
+        let mut product: u128 = 1;
+        for _ in 0..ndim {
+            let dim = cur.u64().map_err(|e| format!("inspeccionar: {}", e))?;
+            if dim > MAX_DIM {
+                return Err(format!("inspeccionar: dimensión imposible ({})", dim));
+            }
+            product = product.saturating_mul(dim as u128);
+            shape.push(dim as usize);
+        }
+        let dtype = cur.u8().map_err(|e| format!("inspeccionar: {}", e))?;
+        let numel = cur.u64().map_err(|e| format!("inspeccionar: {}", e))?;
+        if product != numel as u128 || numel as usize > MAX_TENSOR_ELEMENTS {
+            return Err("inspeccionar: archivo corrupto (forma/numel inválidos)".to_string());
+        }
+        let skip: u128 = match dtype {
+            DTYPE_F64 => numel as u128 * 8,
+            DTYPE_F32 => numel as u128 * 4,
+            DTYPE_F16 => numel as u128 * 2,
+            DTYPE_INT8 => 8 + numel as u128,
+            DTYPE_INT8_CANAL => {
+                let rows = cur.u64().map_err(|e| format!("inspeccionar: {}", e))?;
+                if rows == 0 || !numel.is_multiple_of(rows) {
+                    return Err("inspeccionar: archivo corrupto (filas de canal inválidas)".to_string());
+                }
+                rows as u128 * 8 + numel as u128
+            }
+            DTYPE_SPARSE => {
+                let nnz = cur.u64().map_err(|e| format!("inspeccionar: {}", e))?;
+                if nnz > numel {
+                    return Err(
+                        "inspeccionar: archivo corrupto (sparse con más valores que elementos)"
+                            .to_string(),
+                    );
+                }
+                nnz as u128 * 12
+            }
+            other => {
+                return Err(format!(
+                    "inspeccionar: dtype desconocido ({}); soportados: 0=f64, 1=f32, 2=f16, 3=int8, 4=int8_canal, 5=sparse",
+                    other
+                ))
+            }
+        };
+        if skip > (body.len() - cur.pos) as u128 {
+            return Err("inspeccionar: archivo corrupto (faltan bytes de datos)".to_string());
+        }
+        cur.take(skip as usize)
+            .map_err(|e| format!("inspeccionar: {}", e))?;
+        entries.push(Value::Model(vec![
+            ("nombre".to_string(), Value::Str(entry_name)),
+            (
+                "forma".to_string(),
+                Value::List(shape.iter().map(|&d| Value::Number(d as i64)).collect()),
+            ),
+            (
+                "dtype".to_string(),
+                Value::Str(dtype_name(dtype).to_string()),
+            ),
+            ("numel".to_string(), Value::Number(numel as i64)),
+        ]));
+    }
+    if cur.pos != body.len() {
+        return Err(format!(
+            "inspeccionar: sobran {} bytes al final del archivo",
+            body.len() - cur.pos
+        ));
+    }
+    Ok(Value::Model(vec![
+        ("formato".to_string(), Value::Str(def.nombre().to_string())),
+        ("version".to_string(), Value::Number(version as i64)),
+        (
+            "bytes_archivo".to_string(),
+            Value::Number(bytes.len() as i64),
+        ),
+        ("con_crc".to_string(), Value::Bool(con_crc)),
+        ("crc_ok".to_string(), Value::Bool(crc_ok)),
+        ("tensors".to_string(), Value::List(entries)),
+    ]))
+}
+
+fn extract_handles(value: &Value, ctx: &str) -> Result<Vec<VarHandle>, String> {
+    let mut out: Vec<VarHandle> = Vec::new();
+    match value {
+        Value::Var(handle) => out.push(handle.clone()),
+        Value::List(items) => {
+            for item in items {
+                match item {
+                    Value::Var(handle) => out.push(handle.clone()),
+                    other => {
+                        return Err(format!(
+                            "{} espera variables var(...), pero se obtuvo {} en la lista",
+                            ctx,
+                            other.type_name()
+                        ))
+                    }
+                }
+            }
+        }
+        Value::Model(fields) => {
+            for (_, field_value) in fields {
+                match field_value {
+                    Value::Var(handle) => out.push(handle.clone()),
+                    other => {
+                        return Err(format!(
+                            "{} espera variables var(...) en el model, pero se obtuvo {}",
+                            ctx,
+                            other.type_name()
+                        ))
+                    }
+                }
+            }
+        }
+        other => {
+            return Err(format!(
+                "{} espera una lista de variables, un model o una variable, pero se obtuvo {}",
+                ctx,
+                other.type_name()
+            ))
+        }
+    }
+    if out.is_empty() {
+        return Err(format!("{} espera al menos una variable", ctx));
+    }
+    Ok(out)
 }
 
 fn expect_arity(name: &str, args: &[Value], expected: usize) -> Result<(), String> {
