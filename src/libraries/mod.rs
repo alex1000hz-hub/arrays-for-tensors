@@ -272,7 +272,7 @@ pub fn member_names(name: &str) -> Result<Vec<String>, String> {
         "processing" => &["run", "check", "output", "call", "which", "argv", "env"],
         "notebooks" => &["cell", "count", "eval", "file", "run", "run_math"],
         "python" => &["version", "path", "file", "exect"],
-        "time" => &["time", "sleep"],
+        "time" => &["time", "sleep", "fecha", "formatear", "desde_texto"],
         "hugging_face" | "huggingface" | "hf" | "HuggingFace" | "charge" | "Charge" => &[
             "whoami",
             "user",

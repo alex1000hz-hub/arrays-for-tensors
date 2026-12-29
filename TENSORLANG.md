@@ -191,7 +191,7 @@ libraries_index:
   processing: "run(cmd|argv(...)[, opciones model]) -> model{stdout,stderr,returncode,success,cmd,timed_out}, check, output, call, which(prog)->ruta o \"\", argv(...), env(k,v,...)"
   notebooks: "file(ruta, modo, nota), count(ruta), cell(ruta, i), eval(formula), run.math(nota)"
   python: "version(), path(), file(ruta); bloques python.exect = ( codigo ) con timeout AFT_PYTHON_TIMEOUT"
-  time: "time() -> decimal (unix), sleep(segundos)"
+  time: "time() -> decimal (unix), sleep(segundos), fecha([ts]) -> model{anio,mes,dia,hora,minuto,segundo,dia_semana(0=lunes)} UTC, formatear(ts, patron %Y%m%d%H%M%S%y%j%%), desde_texto(texto[, patron]) -> decimal"
   hugging_face: "whoami/user(), datasets(), dataset(id), models(), model(id), spaces(), space(id), file(...), download(...), url(repo, archivo); aliases hf/HuggingFace/huggingface/charge/Charge"
   data: "csv(ruta), csv_text(texto), shuffle(x[,semilla]), split(datos, fraccion[,semilla]), secuencias(ids,largo[,paso]), one_hot(ids,depth), normalizar(t), aplicar(x,media,desv), dataloader(...)->lote()/reiniciar()/len()/estado()/epoch()/lotes_restantes()"
   formats: "formats(nombre[,ext]) -> formato (magic<=8B), formato(...), nuevo/new(nombre[,ext]), reservadas(), es_reservada(ext); metodos guardar/guardar_int8/cargar/es_valido; props extension/nombre"
@@ -1369,9 +1369,16 @@ Reloj y esperas, al estilo de `time` de Python:
 |---|---|---|
 | `time.time()` | `decimal` | Segundos Unix desde 1970-01-01 (como `time.time()` de Python) |
 | `time.sleep(segundos)` | `nil` | Duerme ese tiempo; acepta `number` o `decimal` (p. ej. `0.5`) |
+| `time.fecha([ts])` | `Model` | Fecha **UTC** de `ts` (o de ahora si se omite): `anio`, `mes`, `dia`, `hora`, `minuto`, `segundo`, `dia_semana` (0 = lunes ... 6 = domingo) |
+| `time.formatear(ts, patron)` | `stringt` | `ts` con el patrón: `%Y` año, `%m` mes, `%d` día, `%H` hora, `%M` minuto, `%S` segundo, `%y` año de 2 dígitos, `%j` día del año (001-366), `%%` porcentaje literal |
+| `time.desde_texto(texto[, patron])` | `decimal` | Timestamp de `texto`; sin patrón acepta `AAAA-MM-DD HH:MM:SS` y `AAAA-MM-DD`. Con patrón usa los mismos `%...` (`%y`: 00-69 → 2000s, 70-99 → 1900s) |
 
 `time.sleep` exige un valor finito, no negativo y como máximo
-`1000000` segundos. Devuelve `nil`, igual que `write`.
+`1000000` segundos. Devuelve `nil`, igual que `write`. Las fechas son
+UTC (sin zona horaria, sin dependencias) y valen antes/después de
+1970: `time.formatear(951825600, "%Y-%m-%d %H:%M:%S")` es
+`"2000-02-29 12:00:00"`. Día inexistente (29/02 en año no bisiesto),
+mes 13, hora 24 o especificador desconocido son errores claros.
 
 ```tlang
 collect time

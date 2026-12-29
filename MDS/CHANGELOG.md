@@ -67,6 +67,12 @@
   lista o ruta/carpeta), y **`save_params`/`guardar_int8` queman
   solos** los frames de los streams `live.on` abiertos al guardar
   los pesos. Usar una imagen quemada/liberada da error que lo explica.
+- **Fechas en `time`:** `time.fecha([ts])` -> Model UTC `{anio, mes,
+  dia, hora, minuto, segundo, dia_semana}` (0 = lunes),
+  `time.formatear(ts, patron)` con `%Y %m %d %H %M %S %y %j %%` y
+  `time.desde_texto(texto[, patron])` inverso (sin patrón acepta
+  `AAAA-MM-DD HH:MM:SS` y `AAAA-MM-DD`). Conversión de calendario
+  propia, sin dependencias, válida antes y después de 1970.
 - **`computer.disk_memory([ruta])`:** disco de la ruta (o la carpeta
   actual; si es un archivo, su carpeta) en un Model — `ruta`, `total`,
   `libre`, `libre_total`, `usado`, `porcentaje_usado` (bytes) más

@@ -3,7 +3,7 @@
 > Estado: **verificada** (CPU; el backend CUDA espera prueba en GPU
 > real, ver la última ronda). Las rondas al final registran resultados
 > reales; la suite completa y `scripts/check.ps1` se ejecutaron por
-> última vez el 2026-12-24: **687 tests pasados, 0 fallidos,
+> última vez el 2026-12-24: **695 tests pasados, 0 fallidos,
 > 3 ignorados** en ambos modos de compilación (con y sin `--features
 > cuda`) y GUI **9/9 PASS** (`RESULTADO: OK`).
 
@@ -2625,6 +2625,16 @@ prueba; no se publicó un estable 1.5.14 propio).
   `ram_total` y `ram_libre` al final (sin romper el orden previo).
   +6 tests en `tests/computer_mejoras.rs`. Suite: **687 tests
   pasados, 0 fallidos, 3 ignorados**.
+- **Fechas en `time`:** `time.fecha([ts])` (Model UTC con `anio`,
+  `mes`, `dia`, `hora`, `minuto`, `segundo`, `dia_semana` 0=lunes;
+  sin arg = ahora), `time.formatear(ts, patron)` (`%Y %m %d %H %M %S
+  %y %j %%`) y `time.desde_texto(texto[, patron])` inverso (default
+  `AAAA-MM-DD HH:MM:SS` / `AAAA-MM-DD`, `%y` con pivote 69/70, `%j`
+  día del año). Conversión civil propia sin dependencias, válida
+  antes de 1970 (`fecha(-1)` = 1969-12-31 23:59:59); bisiestos,
+  rangos y especificadores desconocidos con error claro. +3 tests
+  unitarios y +5 de integración en `tests/time_fechas.rs`.
+  Suite: **695 tests pasados, 0 fallidos, 3 ignorados**.
 - **`TENSORLANG.md` para IAs primero:** nueva sección 0 al frente del
   documento único — spec compacta en YAML (validada con un parser
   YAML real: 22 claves de primer nivel, índice de las 19 librerías),
