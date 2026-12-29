@@ -3,7 +3,7 @@
 > Estado: **verificada** (CPU; el backend CUDA espera prueba en GPU
 > real, ver la última ronda). Las rondas al final registran resultados
 > reales; la suite completa y `scripts/check.ps1` se ejecutaron por
-> última vez el 2026-12-24: **670 tests pasados, 0 fallidos,
+> última vez el 2026-12-24: **676 tests pasados, 0 fallidos,
 > 3 ignorados** en ambos modos de compilación (con y sin `--features
 > cuda`) y GUI **9/9 PASS** (`RESULTADO: OK`).
 
@@ -2595,6 +2595,16 @@ prueba; no se publicó un estable 1.5.14 propio).
   match se relanza. `final` corre en todos los caminos (también con
   return/break) y su error/flujo manda. +10 tests en
   `tests/trial.rs`. Suite: **670 tests pasados, 0 fallidos,
+  3 ignorados**.
+- **Categorías finas de error:** las 60+ de la taxonomía aceptadas
+  en `error <Nombre>` (case-insensitive), clasificadas por patrones
+  del mensaje con productores reales verificados (ZeroFault,
+  ShapeMismatch por matmul, FileMissing con errores del SO en
+  español e inglés, BrokenSyntax vía `launch("...")`, MissingKey,
+  BadValue por defecto), agrupadas en las genéricas (un brazo
+  `error value` atrapa un `ZeroFault`). Las sin productor todavía
+  (NativeCrash, StackCollapse…) se aceptan para cuando el runtime
+  las emita. +6 tests. Suite: **676 tests pasados, 0 fallidos,
   3 ignorados**.
 - **`TENSORLANG.md` para IAs primero:** nueva sección 0 al frente del
   documento único — spec compacta en YAML (validada con un parser

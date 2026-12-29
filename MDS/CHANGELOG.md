@@ -67,6 +67,11 @@
   lista o ruta/carpeta), y **`save_params`/`guardar_int8` queman
   solos** los frames de los streams `live.on` abiertos al guardar
   los pesos. Usar una imagen quemada/liberada da error que lo explica.
+- **Categorías finas de error en `trial`:** las 60+ de la taxonomía
+  (`ZeroFault`, `BadIndex`, `ShapeMismatch`, `FileMissing`,
+  `BrokenSyntax`, `DeepRecursion`, `NativeCrash`…) como brazos
+  `error <Nombre>`, agrupadas en las genéricas (`error value`
+  atrapa un `ZeroFault`).
 - **`trial`/`error`/`final`:** el `try`/`except`/`finally` de
   TensorLang. Brazos por categoría (`value`, `nametype`, `name`,
   `indexerror`, `attribution`, `export`, `collect`, `all` o pelado),

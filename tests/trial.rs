@@ -169,3 +169,57 @@ fn error_en_el_brazo_propaga_tras_final() {
         stdout_of(&output)
     );
 }
+
+#[test]
+fn zerofault_especifica_y_generica_atrapan() {
+    let stdout = assert_success(&run_source(
+        "zerofault",
+        "trial {\n    let x = 1 / 0\n} error ZeroFault {\n    write(\"cero\")\n}\ntrial {\n    let y = 1 / 0\n} error value {\n    write(\"valor\")\n}\n<end>\n",
+    ));
+    assert_eq!(stdout, "cero\nvalor\n");
+}
+
+#[test]
+fn shapemismatch_en_matmul() {
+    let stdout = assert_success(&run_source(
+        "shape",
+        "let a = [[1.0, 2.0]]\nlet b = [[1.0], [2.0], [3.0]]\ntrial {\n    let c = a @ b\n} error ShapeMismatch {\n    write(\"forma\")\n}\n<end>\n",
+    ));
+    assert_eq!(stdout, "forma\n");
+}
+
+#[test]
+fn filemissing_al_leer_ausente() {
+    let stdout = assert_success(&run_source(
+        "filemissing",
+        "collect paths\ntrial {\n    write(paths.read(\"no_esta_xyz.txt\"))\n} error FileMissing {\n    write(\"archivo\")\n}\n<end>\n",
+    ));
+    assert_eq!(stdout, "archivo\n");
+}
+
+#[test]
+fn brokensyntax_desde_launch() {
+    let stdout = assert_success(&run_source(
+        "brokensyn",
+        "trial {\n    launch(\"write(\")\n} error BrokenSyntax {\n    write(\"sintaxis\")\n}\n<end>\n",
+    ));
+    assert_eq!(stdout, "sintaxis\n");
+}
+
+#[test]
+fn badvalue_generico() {
+    let stdout = assert_success(&run_source(
+        "badvalue",
+        "trial {\n    let t = zeros(-1)\n} error BadValue {\n    write(\"mal valor\")\n}\n<end>\n",
+    ));
+    assert_eq!(stdout, "mal valor\n");
+}
+
+#[test]
+fn missingkey_en_modelo() {
+    let stdout = assert_success(&run_source(
+        "missingkey",
+        "let m = {a := 1}\ntrial {\n    write(m.b)\n} error MissingKey {\n    write(\"clave\")\n}\n<end>\n",
+    ));
+    assert_eq!(stdout, "clave\n");
+}

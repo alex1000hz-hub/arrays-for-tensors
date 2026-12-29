@@ -85,6 +85,8 @@ keywords:
   test: "`test \"nombre\" { ... }` no corre en corrida normal; corre con `tensorlang test`"
   compiled: "bloque/llamada por la etapa de compilacion; fija el modo de la funcion"
   assembly: "mini-VM de registros rax..rdx: mov/add/sub/print"
+  launch: "ejecuta bloque { } o stringt de codigo en el scope actual (como exec)"
+  trial: "try: trial { } error <categoria> [as var] { } error e { } final { } (como except/finally)"
   configs_block: "`<<configs>>` ... `/environment` ... `<<end>>` imprime entornos"
 types:
   number: "entero (i64)"
@@ -1128,6 +1130,29 @@ trial {
   categoría se clasifica por el texto del error (el lenguaje no tiene
   tipos de excepción): sin match, el error se **relanza** tras el
   `final`.
+- Además de las genéricas hay **categorías finas** (se escriben tal
+  cual, sin importar mayúsculas): `BadValue`, `WrongType`, `LostName`,
+  `GhostVariable`, `BadIndex`, `MissingKey`, `ZeroFault`,
+  `OverflowFault`, `UnderflowFault`, `DeepRecursion`, `StackCollapse`,
+  `MemoryCollapse`, `ResourceLeak`, `BrokenSyntax`, `IndentFault`,
+  `UnknownSymbol`, `SymbolConflict`, `UnboundSymbol`, `InvalidScope`,
+  `TypeCollision`, `CompileFault`, `LinkFailure`, `TargetMismatch`,
+  `AssemblyFault`, `ShapeMismatch`, `TensorCorruption`, `DTypeCollision`,
+  `GradientCollapse`, `GradientMissing`, `GraphBroken`, `GraphCycle`,
+  `ModelCollapse`, `WeightCorruption`, `OptimizerFailure`,
+  `ConvergenceFailure`, `DatasetCorruption`, `BatchMismatch`,
+  `NumericalInstability`, `PrecisionLoss`, `DeviceLost`, `DeviceMismatch`,
+  `KernelFailure`, `BufferOverflow`, `MemoryAlignment`, `ExecutionTimeout`,
+  `ParallelConflict`, `ThreadCollision`, `DeadExecution`, `BackendFailure`,
+  `FileMissing`, `FileLocked`, `FileDamaged`, `ModuleMissing`,
+  `ModuleConflict`, `ImportFailure`, `FormatMismatch`, `PermissionDenied`,
+  `RealityCheck`, `ImpossibleOperation`, `StateViolation`, `InvariantBroken`,
+  `UnexpectedState`, `UnreachableCode`, `ExecutionParadox`, `NativeCrash`.
+  Cada fina pertenece a un grupo genérico: `error value` atrapa un
+  `ZeroFault`, `error name` un `LostName`, `error attribution` un
+  `MissingKey`, `error collect` un `ModuleMissing`. Las que todavía no
+  tienen productor de mensajes se aceptan y quedan para cuando el
+  runtime las emita.
 - `error e {}` o `error value as e {}` liga el mensaje en la variable
   (un `stringt`), como el `except ... as e`.
 - `final` corre en todos los caminos —éxito, error atrapado, relanzado

@@ -3325,6 +3325,7 @@ impl<'a> Interpreter<'a> {
                         h.category.is_none()
                             || matches!(h.category.as_deref(), Some("all"))
                             || h.category.as_deref() == Some(category)
+                            || h.category.as_deref() == Some(error_group(category))
                     });
                     if let Some(handler) = chosen {
                         self.scopes.push(HashMap::new());
@@ -6077,39 +6078,145 @@ fn save_params_int8_values(
 /// Categoría de un error de runtime para los brazos `error` de
 /// `trial`: clasificación por el texto del mensaje (el lenguaje no
 /// tiene tipos de excepción; este mapa acota las familias obvias).
+/// Devuelve la categoría fina (ZeroFault, ShapeMismatch, FileMissing…)
+/// cuando el mensaje la delata; el resto cae en las genéricas
+/// históricas. `error_group` mapea cada fina a su genérica, así un
+/// brazo `error value` sigue atrapando un ZeroFault.
 fn classify_error(msg: &str) -> &'static str {
     let m = msg.to_lowercase();
-    if m.contains("librería no encontrada") || m.contains("la librería") {
-        return "collect";
+    if m.contains("librería no encontrada") {
+        return "ModuleMissing";
+    }
+    if m.contains("la librería") {
+        return "ImportFailure";
     }
     if m.starts_with("export") || m.contains("export '") || m.contains("export:") {
         return "export";
+    }
+    if m.contains("checksum") {
+        return "WeightCorruption";
+    }
+    if m.contains("magic inválida")
+        || m.contains("versión de formato")
+        || m.contains("dtype desconocido")
+    {
+        return "FormatMismatch";
+    }
+    if m.contains("permission denied") || m.contains("acceso denegado") {
+        return "PermissionDenied";
+    }
+    if m.contains("cannot access the file") || m.contains("está siendo usado") {
+        return "FileLocked";
+    }
+    if m.contains("no such file") || m.contains("no puede encontrar el archivo") {
+        return "FileMissing";
+    }
+    if m.contains("tiempo de compilación") {
+        return "CompileFault";
+    }
+    if m.contains("error de sintaxis") {
+        return "BrokenSyntax";
+    }
+    if m.starts_with("assembly") {
+        return "AssemblyFault";
+    }
+    if m.contains("superó el tiempo") || m.contains("tiempo límite") {
+        return "ExecutionTimeout";
+    }
+    if m.contains("recursión") || m.contains("profundidad máxima") {
+        return "DeepRecursion";
+    }
+    if m.contains("desbordamiento") {
+        return "OverflowFault";
+    }
+    if m.contains("división por cero")
+        || m.contains("módulo por cero")
+        || m.contains("modulo por cero")
+    {
+        return "ZeroFault";
+    }
+    if m.contains("dispositivo no disponible") || m.contains("sin gpu") || m.contains("no hay gpu")
+    {
+        return "DeviceLost";
+    }
+    if m.contains("dispositivo") {
+        return "DeviceMismatch";
+    }
+    if m.contains("dtype") {
+        return "DTypeCollision";
+    }
+    if m.contains("dimensiones internas no coinciden")
+        || m.contains("no coinciden con la forma")
+        || m.contains("dimensiones incompatibles")
+    {
+        return "ShapeMismatch";
+    }
+    if m.contains("optimizador inválido") {
+        return "OptimizerFailure";
+    }
+    if m.contains("csv") {
+        return "DatasetCorruption";
+    }
+    if m.contains("batch") {
+        return "BatchMismatch";
+    }
+    if m.contains("gradiente") {
+        if m.contains("no hay") || m.contains("sin gradiente") || m.contains("inexistente") {
+            return "GradientMissing";
+        }
+        return "GradientCollapse";
     }
     if m.contains("no definida")
         || m.contains("no se definió")
         || m.contains("no existe una imagen")
         || m.contains("no existe un")
     {
-        return "name";
+        return "LostName";
+    }
+    if m.contains("no tiene el campo") {
+        return "MissingKey";
     }
     if m.contains("no tiene el método")
         || m.contains("no tiene la propiedad")
-        || m.contains("no tiene el campo")
         || m.contains("no tiene miembros")
     {
         return "attribution";
     }
     if m.contains("índice") || m.contains("indice") || m.contains("fuera de rango para") {
-        return "indexerror";
+        return "BadIndex";
     }
     if m.contains("tipo incorrecto")
         || m.contains("pero se obtuvo")
         || m.contains("debe ser un ")
         || m.contains("espera")
     {
-        return "nametype";
+        return "WrongType";
     }
-    "value"
+    "BadValue"
+}
+
+/// Grupo genérico de una categoría fina (para que `error value`
+/// atrape un ZeroFault, `error name` un LostName, etc.).
+fn error_group(category: &str) -> &'static str {
+    match category {
+        "ZeroFault" | "OverflowFault" | "UnderflowFault" | "BadValue" => "value",
+        "WrongType" | "TypeCollision" | "DTypeCollision" => "nametype",
+        "LostName" | "GhostVariable" | "UnknownSymbol" | "UnboundSymbol" => "name",
+        "BadIndex" => "indexerror",
+        "MissingKey" => "attribution",
+        "ModuleMissing" | "ImportFailure" => "collect",
+        other => match other {
+            "value" => "value",
+            "nametype" => "nametype",
+            "name" => "name",
+            "indexerror" => "indexerror",
+            "attribution" => "attribution",
+            "collect" => "collect",
+            "export" => "export",
+            "all" => "all",
+            _ => "",
+        },
+    }
 }
 
 fn opt_kind_name(kind: OptKind) -> &'static str {
