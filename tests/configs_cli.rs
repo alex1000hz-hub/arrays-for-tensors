@@ -167,3 +167,24 @@ fn repl_configs_y_environment() {
         stdout
     );
 }
+
+#[test]
+fn configs_despues_de_una_expresion() {
+    // Regresión VMC: tras una sentencia-expresión, el `<` de
+    // `<<configs>>` no debe parsearse como operador menor-que.
+    let output = run_source(
+        "tras_expr",
+        "write(\"antes\")\n<<configs>>\n/environment\n<<end>>\nwrite(\"despues\")\n<end>\n",
+    );
+    assert!(
+        output.status.success(),
+        "exit {:?} stdout={:?} stderr={:?}",
+        output.status,
+        stdout_of(&output),
+        stderr_of(&output)
+    );
+    let stdout = stdout_of(&output);
+    assert!(stdout.contains("antes"), "stdout: {:?}", stdout);
+    assert!(stdout.contains("Environment:"), "stdout: {:?}", stdout);
+    assert!(stdout.contains("despues"), "stdout: {:?}", stdout);
+}

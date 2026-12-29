@@ -67,6 +67,9 @@
   lista o ruta/carpeta), y **`save_params`/`guardar_int8` queman
   solos** los frames de los streams `live.on` abiertos al guardar
   los pesos. Usar una imagen quemada/liberada da error que lo explica.
+- **Fix de parser por auditoría VMC:** `<<configs>>` después de una
+  sentencia-expresión (ej. `write(...)`) ya no se parsea como
+  operador `<`; corta la expresión y abre el bloque como corresponde.
 - **`hugging_face` mejorada:** revisiones (`file_rev`/
   `download_rev`/`url_rev` por rama o tag), `archivos(repo)` con
   tamaños por archivo (modelos y datasets), `existe`, `upload`

@@ -3,7 +3,7 @@
 > Estado: **verificada** (CPU; el backend CUDA espera prueba en GPU
 > real, ver la última ronda). Las rondas al final registran resultados
 > reales; la suite completa y `scripts/check.ps1` se ejecutaron por
-> última vez el 2026-12-24: **650 tests pasados, 0 fallidos,
+> última vez el 2026-12-24: **651 tests pasados, 0 fallidos,
 > 3 ignorados** en ambos modos de compilación (con y sin `--features
 > cuda`) y GUI **9/9 PASS** (`RESULTADO: OK`).
 
@@ -2569,6 +2569,16 @@ prueba; no se publicó un estable 1.5.14 propio).
   `token_configurado([token])` sin exponer la clave. +4 unitarios
   con transporte falso y +3 de integración sin red. Suite:
   **650 tests pasados, 0 fallidos, 3 ignorados**.
+- **Auditoría VMC (`E:\VMC`, protocolo AGENTS.md):** los 23 ejemplos
+  del golden por `/select`+`/run` (23/23 exit 0), `/test` de `tree`
+  contra su golden PASS y `/cuda` sobre `examples/cuda.tlang`
+  (compila con `--features cuda`, diferencia 0 en matmul 512² y en
+  sumas 1024²). La auditoría cazó un bug real: `<<configs>>` tras
+  una sentencia-expresión se parseaba como operador `<` (encontrado
+  con un probe que mezclaba todo lo nuevo vía `/error`); corregido
+  cortando la comparación ante la secuencia `<<configs>>`, con
+  regresión en `configs_cli`. Suite: **651 tests pasados,
+  0 fallidos, 3 ignorados**.
 - **`TENSORLANG.md` para IAs primero:** nueva sección 0 al frente del
   documento único — spec compacta en YAML (validada con un parser
   YAML real: 22 claves de primer nivel, índice de las 19 librerías),

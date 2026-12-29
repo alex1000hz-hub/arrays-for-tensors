@@ -1137,6 +1137,11 @@ impl Parser {
             self.peek_kind(),
             TokenKind::Lt | TokenKind::Gt | TokenKind::Le | TokenKind::Ge
         ) {
+            // `<<configs>>` tras una expresión es una sentencia nueva,
+            // no el operador `<` dos veces: cortar acá.
+            if matches!(self.peek_kind(), TokenKind::Lt) && self.at_configs_start() {
+                break;
+            }
             let op = match self.peek_kind().clone() {
                 TokenKind::Lt => BinOp::Lt,
                 TokenKind::Gt => BinOp::Gt,
