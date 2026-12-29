@@ -853,7 +853,9 @@ Todas se importan con `collect` (proxy lazy) y su detalle está en
   `which(programa)` (ruta en el `PATH` o `""`).
 - `hugging_face`: `whoami`, `user`, `datasets`/`dataset`,
   `models`/`model`, `spaces`/`space`, `file`, `download` y `url(repo,
-  archivo)` (URL directa sin red). Los listados devuelven `count` y
+  archivo)` (URL directa sin red), más revisiones
+  (`file_rev`/`download_rev`/`url_rev`), `archivos` con tamaños,
+  `existe`, `upload` y `token_configurado`. Los listados devuelven `count` y
   `names` (ids separados por `\n`). Alias de namespace: `hf`,
   `HuggingFace`, `huggingface`, `charge` y `Charge`. `file` solo trata
   como error de API un cuerpo exactamente `{"error": "..."}` y pasa las

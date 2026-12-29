@@ -2728,6 +2728,11 @@ write(descarga.bytes)
 | `hugging_face.file(repo, archivo[, token])` | El archivo como stringt |
 | `hugging_face.download(repo, archivo, destino[, token])` | Model con `path`, `bytes` (descarga a disco, binarios incluidos) |
 | `hugging_face.url(repo, archivo)` | `stringt` con la URL directa `https://huggingface.co/<repo>/resolve/main/<archivo>` (sin tocar la red) |
+| `hugging_face.file_rev(repo, archivo, revision[, token])` / `download_rev(repo, archivo, destino, revision[, token])` / `url_rev(repo, archivo, revision)` | como `file`/`download`/`url` pero en otra rama o tag (la revisión se codifica por segmento) |
+| `hugging_face.archivos(repo[, token])` | Model con `repo`, `count`, `archivos` ([{`nombre`, `tamano`}]) y `nombres`; busca en modelos y, si no está, en datasets |
+| `hugging_face.existe(repo[, token])` | `bool` (existe como modelo o como dataset) |
+| `hugging_face.upload(repo, archivo_local, ruta_repo[, token])` | Model con `path`, `repo`, `bytes`: sube un archivo local (PUT, modelos); requiere token y archivo local real |
+| `hugging_face.token_configurado([token])` | `bool` si hay token efectivo (sin mostrarlo); con `""` fuerza anónimo y da `false` |
 
 - `repo` es `"usuario/nombre"` (también acepta la URL completa de HF,
   `/datasets/...`, `/tree/...`, `/blob/...`); `usuario` acepta `@nombre`

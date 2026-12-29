@@ -3,7 +3,7 @@
 > Estado: **verificada** (CPU; el backend CUDA espera prueba en GPU
 > real, ver la última ronda). Las rondas al final registran resultados
 > reales; la suite completa y `scripts/check.ps1` se ejecutaron por
-> última vez el 2026-12-24: **643 tests pasados, 0 fallidos,
+> última vez el 2026-12-24: **650 tests pasados, 0 fallidos,
 > 3 ignorados** en ambos modos de compilación (con y sin `--features
 > cuda`) y GUI **9/9 PASS** (`RESULTADO: OK`).
 
@@ -2561,6 +2561,14 @@ prueba; no se publicó un estable 1.5.14 propio).
   v1/v2 se leen igual y el guardado clásico no cambia ni un byte.
   +6 tests en `tests/formats_mejoras.rs`. Suite: **643 tests
   pasados, 0 fallidos, 3 ignorados**.
+- **`hugging_face` mejorada:** `file_rev`/`download_rev`/`url_rev`
+  (rama/tag codificados por segmento), `archivos(repo)` con tamaños
+  por archivo de los `siblings` (busca en modelos y, si no está, en
+  datasets), `existe`, `upload(repo, local, ruta)` por PUT al
+  resolve exigiendo token y archivo local real, y
+  `token_configurado([token])` sin exponer la clave. +4 unitarios
+  con transporte falso y +3 de integración sin red. Suite:
+  **650 tests pasados, 0 fallidos, 3 ignorados**.
 - **`TENSORLANG.md` para IAs primero:** nueva sección 0 al frente del
   documento único — spec compacta en YAML (validada con un parser
   YAML real: 22 claves de primer nivel, índice de las 19 librerías),

@@ -19,6 +19,11 @@
 //! | `hugging_face.file(repo, archivo[, token])` | `stringt` | Descarga un archivo de texto de un dataset, modelo o Space |
 //! | `hugging_face.download(repo, archivo, destino[, token])` | Model | Descarga cualquier archivo (binario incluido) a disco (`path`, `bytes`) |
 //! | `hugging_face.url(repo, archivo)` | `stringt` | URL de descarga directa sin tocar la red |
+//! | `hugging_face.file_rev(repo, archivo, revision[, token])` / `download_rev(repo, archivo, destino, revision[, token])` / `url_rev(repo, archivo, revision)` | como `file`/`download`/`url` | Igual pero en otra rama o tag (la revisión va codificada por segmento) |
+//! | `hugging_face.archivos(repo[, token])` | Model | Archivos del repo con tamaño (`repo`, `count`, `archivos` [{`nombre`, `tamano`}], `nombres`); busca en modelos y, si no está, en datasets |
+//! | `hugging_face.existe(repo[, token])` | `bool` | `true` si el repo existe como modelo o como dataset |
+//! | `hugging_face.upload(repo, archivo_local, ruta_repo[, token])` | Model | Sube un archivo local al repo (PUT al resolve, modelos): `path`, `repo`, `bytes`. Requiere token |
+//! | `hugging_face.token_configurado([token])` | `bool` | `true` si hay token efectivo (sin mostrarlo); con argumento `""` fuerza anónimo |
 //!
 //! `token`: si se pasa un stringt no vacío se usa ese token; `""`
 //! fuerza acceso anónimo; si se omite se buscan las variables de
@@ -45,10 +50,11 @@ const TOKEN_ENV_VARS: [&str; 3] = [
 ];
 
 const MEMBERS: &str =
-    "whoami, user, datasets, dataset, models, model, spaces, space, file, download, url, charge";
+    "whoami, user, datasets, dataset, models, model, spaces, space, file, download, url, file_rev, download_rev, url_rev, archivos, existe, upload, token_configurado, charge";
 
 type Transport<'a> = &'a dyn Fn(&str, &[(String, String)]) -> Result<String, String>;
 type Downloader<'a> = &'a dyn Fn(&str, &[(String, String)], &str) -> Result<(), String>;
+type Uploader<'a> = &'a dyn Fn(&str, &[(String, String)], &str) -> Result<String, String>;
 
 pub fn bindings() -> Vec<(String, Value)> {
     vec![
@@ -93,6 +99,13 @@ fn member_fn(member: &str) -> Option<&'static str> {
         "file" => Some("hugging_face.file"),
         "download" => Some("hugging_face.download"),
         "url" => Some("hugging_face.url"),
+        "file_rev" => Some("hugging_face.file_rev"),
+        "download_rev" => Some("hugging_face.download_rev"),
+        "url_rev" => Some("hugging_face.url_rev"),
+        "archivos" | "list_files" | "files" => Some("hugging_face.archivos"),
+        "existe" | "exists" => Some("hugging_face.existe"),
+        "upload" | "subir" => Some("hugging_face.upload"),
+        "token_configurado" | "has_token" => Some("hugging_face.token_configurado"),
         _ => None,
     }
 }
@@ -231,6 +244,98 @@ pub fn call(id: &str, args: &[Value]) -> Result<Value, String> {
                 &curl_download,
             )
         }
+        "hugging_face.file_rev" => {
+            if args.len() < 3 || args.len() > 4 {
+                return Err(
+                    "hugging_face.file_rev espera (repo, archivo, revision[, token])".to_string(),
+                );
+            }
+            let repo = expect_string(&args[0], "El repo de hugging_face.file_rev")?;
+            let filename = expect_string(&args[1], "El archivo de hugging_face.file_rev")?;
+            let revision = expect_string(&args[2], "La revisión de hugging_face.file_rev")?;
+            let token = optional_string(args, 3, "El token de hugging_face.file_rev")?;
+            fetch_file_rev(&repo, &filename, &revision, token.as_deref(), &curl_transport)
+        }
+        "hugging_face.download_rev" => {
+            if args.len() < 4 || args.len() > 5 {
+                return Err(
+                    "hugging_face.download_rev espera (repo, archivo, destino, revision[, token])"
+                        .to_string(),
+                );
+            }
+            let repo = expect_string(&args[0], "El repo de hugging_face.download_rev")?;
+            let filename =
+                expect_string(&args[1], "El archivo de hugging_face.download_rev")?;
+            let destination =
+                expect_string(&args[2], "El destino de hugging_face.download_rev")?;
+            let revision =
+                expect_string(&args[3], "La revisión de hugging_face.download_rev")?;
+            let token = optional_string(args, 4, "El token de hugging_face.download_rev")?;
+            download_file_rev(
+                &repo,
+                &filename,
+                &destination,
+                &revision,
+                token.as_deref(),
+                &curl_download,
+            )
+        }
+        "hugging_face.url_rev" => {
+            if args.len() != 3 {
+                return Err(format!(
+                    "hugging_face.url_rev espera (repo, archivo, revision), pero recibió {} argumento(s)",
+                    args.len()
+                ));
+            }
+            let repo = expect_string(&args[0], "El repo de hugging_face.url_rev")?;
+            let filename = expect_string(&args[1], "El archivo de hugging_face.url_rev")?;
+            let revision = expect_string(&args[2], "La revisión de hugging_face.url_rev")?;
+            direct_url_rev(&repo, &filename, &revision).map(Value::Str)
+        }
+        "hugging_face.archivos" => {
+            if args.is_empty() || args.len() > 2 {
+                return Err("hugging_face.archivos espera (repo[, token])".to_string());
+            }
+            let repo = expect_string(&args[0], "El repo de hugging_face.archivos")?;
+            let token = optional_string(args, 1, "El token de hugging_face.archivos")?;
+            fetch_archivos(&repo, token.as_deref(), &curl_transport)
+        }
+        "hugging_face.existe" => {
+            if args.is_empty() || args.len() > 2 {
+                return Err("hugging_face.existe espera (repo[, token])".to_string());
+            }
+            let repo = expect_string(&args[0], "El repo de hugging_face.existe")?;
+            let token = optional_string(args, 1, "El token de hugging_face.existe")?;
+            fetch_existe(&repo, token.as_deref(), &curl_transport).map(Value::Bool)
+        }
+        "hugging_face.upload" => {
+            if args.len() < 3 || args.len() > 4 {
+                return Err(
+                    "hugging_face.upload espera (repo, archivo_local, ruta_repo[, token])"
+                        .to_string(),
+                );
+            }
+            let repo = expect_string(&args[0], "El repo de hugging_face.upload")?;
+            let local = expect_string(&args[1], "El archivo local de hugging_face.upload")?;
+            let remote = expect_string(&args[2], "La ruta en el repo de hugging_face.upload")?;
+            let token = optional_string(args, 3, "El token de hugging_face.upload")?;
+            upload_file(&repo, &local, &remote, token.as_deref(), &curl_upload)
+        }
+        "hugging_face.token_configurado" => {
+            if args.len() > 1 {
+                return Err(
+                    "hugging_face.token_configurado espera ([token])".to_string()
+                );
+            }
+            let configured = match args.first() {
+                None => resolve_token(None).is_some(),
+                Some(value) => {
+                    let t = expect_string(value, "El token de hugging_face.token_configurado")?;
+                    resolve_token(Some(&t)).is_some()
+                }
+            };
+            Ok(Value::Bool(configured))
+        }
         "hugging_face.url" => {
             if args.len() != 2 {
                 return Err(format!(
@@ -243,7 +348,7 @@ pub fn call(id: &str, args: &[Value]) -> Result<Value, String> {
             direct_url(&repo, &filename).map(Value::Str)
         }
         _ => Err(format!(
-            "Función de librería no encontrada: '{}'. Disponibles: hugging_face.whoami, hugging_face.user, hugging_face.datasets, hugging_face.dataset, hugging_face.models, hugging_face.model, hugging_face.spaces, hugging_face.space, hugging_face.file, hugging_face.download, hugging_face.url",
+            "Función de librería no encontrada: '{}'. Disponibles: hugging_face.whoami, hugging_face.user, hugging_face.datasets, hugging_face.dataset, hugging_face.models, hugging_face.model, hugging_face.spaces, hugging_face.space, hugging_face.file, hugging_face.download, hugging_face.url, hugging_face.file_rev, hugging_face.download_rev, hugging_face.url_rev, hugging_face.archivos, hugging_face.existe, hugging_face.upload, hugging_face.token_configurado",
             id
         )),
     }
@@ -489,6 +594,204 @@ fn curl_download(url: &str, headers: &[(String, String)], destination: &str) -> 
     Ok(())
 }
 
+fn direct_url_rev(repo: &str, filename: &str, revision: &str) -> Result<String, String> {
+    let repo = normalize_repo(repo);
+    let filename = filename.trim().trim_start_matches('/');
+    if repo.is_empty() || filename.is_empty() {
+        return Err("hugging_face.url_rev: repo y archivo no pueden estar vacíos".to_string());
+    }
+    if revision.trim().is_empty() {
+        return Err("hugging_face.url_rev: la revisión no puede estar vacía".to_string());
+    }
+    Ok(resolve_url_rev(&repo, filename, revision.trim()))
+}
+
+fn curl_upload(url: &str, headers: &[(String, String)], local: &str) -> Result<String, String> {
+    let mut command = Command::new("curl");
+    command
+        .arg("-sS")
+        .arg("-X")
+        .arg("PUT")
+        .arg("-H")
+        .arg("Content-Type: application/octet-stream");
+    for (name, value) in headers {
+        command.arg("-H").arg(format!("{}: {}", name, value));
+    }
+    command
+        .arg("-T")
+        .arg(local)
+        .arg("--")
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let output = command
+        .output()
+        .map_err(|e| format!("No se pudo ejecutar curl para subir a Hugging Face: {}", e))?;
+    if !output.status.success() {
+        let detail = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(format!(
+            "Error de red al subir a Hugging Face (curl {}): {}",
+            output.status,
+            detail.chars().take(300).collect::<String>()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+}
+
+/// Cuerpo del repo probando primero modelos y, si la API responde el
+/// error puro de no encontrado, datasets.
+fn fetch_repo_body(
+    repo: &str,
+    token: Option<&str>,
+    transport: Transport,
+) -> Result<String, String> {
+    let token = resolve_token(token);
+    let headers = auth_headers(token.as_deref());
+    let url_models = format!("{}/api/models/{}", BASE_URL, encode_repo(repo));
+    let body = transport(&url_models, &headers)?;
+    if is_pure_error_object(body.trim()) {
+        let url_datasets = format!("{}/api/datasets/{}", BASE_URL, encode_repo(repo));
+        return transport(&url_datasets, &headers);
+    }
+    Ok(body)
+}
+
+fn parse_siblings(body: &str) -> Vec<(String, i64)> {
+    let Some(rest) = find_value_start(body, "siblings") else {
+        return Vec::new();
+    };
+    let Some(region) = take_json_array(rest) else {
+        return Vec::new();
+    };
+    let chars: Vec<char> = region.chars().collect();
+    let mut out: Vec<(String, i64)> = Vec::new();
+    let mut i = 0usize;
+    while i < chars.len() {
+        if chars[i] == '{' {
+            let mut depth = 0i32;
+            let mut in_string = false;
+            let mut escaped = false;
+            let mut j = i;
+            while j < chars.len() {
+                let c = chars[j];
+                if in_string {
+                    if escaped {
+                        escaped = false;
+                    } else if c == '\\' {
+                        escaped = true;
+                    } else if c == '"' {
+                        in_string = false;
+                    }
+                } else if c == '"' {
+                    in_string = true;
+                } else if c == '{' {
+                    depth += 1;
+                } else if c == '}' {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                j += 1;
+            }
+            if j >= chars.len() {
+                break;
+            }
+            let obj: String = chars[i..=j].iter().collect();
+            if let Some(name) = extract_json_string(&obj, "rfilename") {
+                let size = extract_json_int(&obj, "size").unwrap_or(0);
+                out.push((name, size));
+            }
+            i = j + 1;
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+fn fetch_archivos(repo: &str, token: Option<&str>, transport: Transport) -> Result<Value, String> {
+    let repo = normalize_repo(repo);
+    if repo.is_empty() {
+        return Err("hugging_face.archivos: el repo está vacío".to_string());
+    }
+    let body = fetch_repo_body(&repo, token, transport)?;
+    check_api_error(&body)?;
+    let entries = parse_siblings(&body);
+    let archivos: Vec<Value> = entries
+        .iter()
+        .map(|(name, size)| {
+            Value::Model(vec![
+                ("nombre".to_string(), Value::Str(name.clone())),
+                ("tamano".to_string(), Value::Number(*size)),
+            ])
+        })
+        .collect();
+    let nombres = entries
+        .iter()
+        .map(|(n, _)| n.clone())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let id = extract_json_string(&body, "id").unwrap_or_else(|| repo.clone());
+    let count = entries.len() as i64;
+    Ok(Value::Model(vec![
+        ("repo".to_string(), Value::Str(id)),
+        ("count".to_string(), Value::Number(count)),
+        ("archivos".to_string(), Value::List(archivos)),
+        ("nombres".to_string(), Value::Str(nombres)),
+    ]))
+}
+
+fn fetch_existe(repo: &str, token: Option<&str>, transport: Transport) -> Result<bool, String> {
+    let repo = normalize_repo(repo);
+    if repo.is_empty() {
+        return Err("hugging_face.existe: el repo está vacío".to_string());
+    }
+    let body = fetch_repo_body(&repo, token, transport)?;
+    Ok(!is_pure_error_object(body.trim()))
+}
+
+fn upload_file(
+    repo: &str,
+    local: &str,
+    remote: &str,
+    token: Option<&str>,
+    uploader: Uploader,
+) -> Result<Value, String> {
+    let repo = normalize_repo(repo);
+    let remote = remote.trim().trim_start_matches('/');
+    let local = local.trim();
+    if repo.is_empty() || local.is_empty() || remote.is_empty() {
+        return Err(
+            "hugging_face.upload: repo, archivo local y ruta en el repo no pueden estar vacíos"
+                .to_string(),
+        );
+    }
+    let metadata = std::fs::metadata(local).map_err(|e| {
+        format!(
+            "hugging_face.upload: no existe el archivo local '{}': {}",
+            local, e
+        )
+    })?;
+    if !metadata.is_file() {
+        return Err(format!("hugging_face.upload: '{}' no es un archivo", local));
+    }
+    let token_r = resolve_token(token).ok_or_else(|| {
+        "hugging_face.upload requiere un token: pasalo como argumento o definí HF_TOKEN".to_string()
+    })?;
+    let url = resolve_url_rev(&repo, remote, "main");
+    let body = uploader(&url, &auth_headers(Some(&token_r)), local)?;
+    if is_pure_error_object(body.trim()) {
+        check_api_error(&body)?;
+    }
+    Ok(Value::Model(vec![
+        ("path".to_string(), Value::Str(remote.to_string())),
+        ("repo".to_string(), Value::Str(repo)),
+        ("bytes".to_string(), Value::Number(metadata.len() as i64)),
+    ]))
+}
+
 fn check_api_error(body: &str) -> Result<(), String> {
     if let Some(message) = extract_json_string(body, "error") {
         if !message.is_empty() {
@@ -644,6 +947,10 @@ fn encode_repo(repo: &str) -> String {
 }
 
 fn resolve_url(repo: &str, filename: &str) -> String {
+    resolve_url_rev(repo, filename, "main")
+}
+
+fn resolve_url_rev(repo: &str, filename: &str, revision: &str) -> String {
     let filename = filename.trim().trim_start_matches('/');
     let encoded_file = filename
         .split('/')
@@ -651,10 +958,23 @@ fn resolve_url(repo: &str, filename: &str) -> String {
         .map(percent_encode)
         .collect::<Vec<_>>()
         .join("/");
+    let revision = revision.trim().trim_matches('/');
+    let revision = if revision.is_empty() {
+        "main"
+    } else {
+        revision
+    };
+    let encoded_rev = revision
+        .split('/')
+        .filter(|segment| !segment.is_empty())
+        .map(percent_encode)
+        .collect::<Vec<_>>()
+        .join("/");
     format!(
-        "{}/{}/resolve/main/{}",
+        "{}/{}/resolve/{}/{}",
         BASE_URL,
         encode_repo(repo),
+        encoded_rev,
         encoded_file
     )
 }
@@ -814,12 +1134,22 @@ fn fetch_file(
     token: Option<&str>,
     transport: Transport,
 ) -> Result<Value, String> {
+    fetch_file_rev(repo, filename, "main", token, transport)
+}
+
+fn fetch_file_rev(
+    repo: &str,
+    filename: &str,
+    revision: &str,
+    token: Option<&str>,
+    transport: Transport,
+) -> Result<Value, String> {
     let repo = normalize_repo(repo);
     let filename = filename.trim().trim_start_matches('/');
     if repo.is_empty() || filename.is_empty() {
         return Err("hugging_face.file: repo y archivo no pueden estar vacíos".to_string());
     }
-    let url = resolve_url(&repo, filename);
+    let url = resolve_url_rev(&repo, filename, revision);
     let token = resolve_token(token);
     let body = transport(&url, &auth_headers(token.as_deref()))?;
     // Un error de la API viene como `{"error": "..."}` chico. Un archivo
@@ -838,6 +1168,17 @@ fn download_file(
     token: Option<&str>,
     downloader: Downloader,
 ) -> Result<Value, String> {
+    download_file_rev(repo, filename, destination, "main", token, downloader)
+}
+
+fn download_file_rev(
+    repo: &str,
+    filename: &str,
+    destination: &str,
+    revision: &str,
+    token: Option<&str>,
+    downloader: Downloader,
+) -> Result<Value, String> {
     let repo = normalize_repo(repo);
     let filename = filename.trim().trim_start_matches('/');
     let destination = destination.trim();
@@ -846,7 +1187,7 @@ fn download_file(
             "hugging_face.download: repo, archivo y destino no pueden estar vacíos".to_string(),
         );
     }
-    let url = resolve_url(&repo, filename);
+    let url = resolve_url_rev(&repo, filename, revision);
     let token = resolve_token(token);
     downloader(&url, &auth_headers(token.as_deref()), destination)?;
     let bytes = std::fs::metadata(destination)
@@ -1326,6 +1667,106 @@ mod tests {
         assert!(error.contains("download espera"), "error: {}", error);
         let error = call("hugging_face.noexiste", &[]).unwrap_err();
         assert!(error.contains("no encontrada"), "error: {}", error);
+    }
+
+    #[test]
+    fn archivos_parsea_siblings_con_tamanos() {
+        fn fake_files(url: &str, _h: &[(String, String)]) -> Result<String, String> {
+            assert!(url.contains("/api/models/org/repo"), "url: {}", url);
+            Ok(
+                r#"{"id":"org/repo","siblings":[{"rfilename":"pytorch_model.bin","lfs":{"size":123456}},{"rfilename":"README.md"}]}"#
+                    .to_string(),
+            )
+        }
+        let value = fetch_archivos("org/repo", Some(""), &fake_files).expect("archivos");
+        assert_eq!(model_get(&value, "count"), Some(&Value::Number(2)));
+        if let Value::Model(fields) = &value {
+            let archivos = fields
+                .iter()
+                .find(|(k, _)| k == "archivos")
+                .map(|(_, v)| v)
+                .expect("campo archivos");
+            if let Value::List(items) = archivos {
+                assert_eq!(items.len(), 2);
+                assert_eq!(
+                    model_get(&items[0], "nombre"),
+                    Some(&Value::Str("pytorch_model.bin".to_string()))
+                );
+                assert_eq!(model_get(&items[0], "tamano"), Some(&Value::Number(123456)));
+            } else {
+                panic!("archivos no es lista");
+            }
+        }
+    }
+
+    #[test]
+    fn existe_true_con_modelo_y_false_si_ambos_error() {
+        fn fake_ok(_url: &str, _h: &[(String, String)]) -> Result<String, String> {
+            Ok(r#"{"id":"org/repo"}"#.to_string())
+        }
+        assert!(fetch_existe("org/repo", Some(""), &fake_ok).expect("existe"));
+        fn fake_err(_url: &str, _h: &[(String, String)]) -> Result<String, String> {
+            Ok(r#"{"error":"Repository not found"}"#.to_string())
+        }
+        assert!(!fetch_existe("org/nada", Some(""), &fake_err).expect("no existe"));
+    }
+
+    #[test]
+    fn upload_usa_put_con_token_y_exige_local_real() {
+        let local =
+            std::env::temp_dir().join(format!("tensorlang_hf_upload_{}.txt", std::process::id()));
+        std::fs::write(&local, "contenido de prueba").expect("escribir local");
+        let local_text = local.to_string_lossy().to_string();
+        fn fake_upload(
+            url: &str,
+            headers: &[(String, String)],
+            path: &str,
+        ) -> Result<String, String> {
+            assert!(url.ends_with("/resolve/main/subido.txt"), "url: {}", url);
+            assert_eq!(
+                headers,
+                &[("Authorization".to_string(), "Bearer hf_tok".to_string())]
+            );
+            assert!(path.ends_with(".txt"), "path: {}", path);
+            Ok(String::new())
+        }
+        let value = upload_file(
+            "org/repo",
+            &local_text,
+            "subido.txt",
+            Some("hf_tok"),
+            &fake_upload,
+        )
+        .expect("upload");
+        assert_eq!(model_get(&value, "bytes"), Some(&Value::Number(19)));
+        let err = upload_file("org/repo", &local_text, "x.txt", Some(""), &fake_upload)
+            .expect_err("sin token debe fallar");
+        assert!(err.contains("requiere un token"), "err: {}", err);
+        let err = upload_file(
+            "org/repo",
+            "no_existe_este_archivo_xyz.txt",
+            "x.txt",
+            Some("hf_tok"),
+            &fake_upload,
+        )
+        .expect_err("local ausente debe fallar");
+        assert!(err.contains("no existe el archivo local"), "err: {}", err);
+        let _ = std::fs::remove_file(&local);
+    }
+
+    #[test]
+    fn file_rev_usa_la_revision_en_la_url() {
+        fn fake_rev(url: &str, _h: &[(String, String)]) -> Result<String, String> {
+            assert!(
+                url.ends_with("/resolve/mi-rama%20x/config.json"),
+                "url: {}",
+                url
+            );
+            Ok("contenido".to_string())
+        }
+        let value = fetch_file_rev("org/repo", "config.json", "mi-rama x", Some(""), &fake_rev)
+            .expect("file_rev");
+        assert_eq!(value, Value::Str("contenido".to_string()));
     }
 
     #[test]

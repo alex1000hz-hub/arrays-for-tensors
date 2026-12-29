@@ -67,6 +67,10 @@
   lista o ruta/carpeta), y **`save_params`/`guardar_int8` queman
   solos** los frames de los streams `live.on` abiertos al guardar
   los pesos. Usar una imagen quemada/liberada da error que lo explica.
+- **`hugging_face` mejorada:** revisiones (`file_rev`/
+  `download_rev`/`url_rev` por rama o tag), `archivos(repo)` con
+  tamaños por archivo (modelos y datasets), `existe`, `upload`
+  (subir archivos al repo) y `token_configurado`.
 - **`formats` mejorada:** `guardar_f16`, `guardar_int8_canal`
   (escala por fila), `guardar_sparse` (huecos de ceros para pesos
   podados), `cargar_modelo` (con los nombres guardados),
