@@ -394,6 +394,19 @@ fn collect_defined(stmts: &[Stmt], defined: &mut HashSet<String>) -> Result<(), 
             Stmt::CompiledBlock { body } => collect_defined(body, defined)?,
             Stmt::LaunchBlock { body } => collect_defined(body, defined)?,
             Stmt::LaunchSource { .. } => {}
+            Stmt::Trial {
+                body,
+                handlers,
+                final_body,
+            } => {
+                collect_defined(body, defined)?;
+                for h in handlers {
+                    collect_defined(&h.body, defined)?;
+                }
+                if let Some(final_stmts) = final_body {
+                    collect_defined(final_stmts, defined)?;
+                }
+            }
             _ => {}
         }
     }
@@ -498,6 +511,26 @@ fn check_calls_stmt(stmt: &Stmt, defined: &HashSet<String>) -> Result<(), String
             Ok(())
         }
         Stmt::LaunchSource { expr } => check_calls_expr(expr, defined),
+        Stmt::Trial {
+            body,
+            handlers,
+            final_body,
+        } => {
+            for stmt in body {
+                check_calls_stmt(stmt, defined)?;
+            }
+            for h in handlers {
+                for stmt in &h.body {
+                    check_calls_stmt(stmt, defined)?;
+                }
+            }
+            if let Some(final_stmts) = final_body {
+                for stmt in final_stmts {
+                    check_calls_stmt(stmt, defined)?;
+                }
+            }
+            Ok(())
+        }
         Stmt::CompiledCall { expr } => check_calls_expr(expr, defined),
         _ => Ok(()),
     }
@@ -1069,6 +1102,26 @@ impl<'a> Interpreter<'a> {
             Stmt::LaunchBlock { body } => {
                 for stmt in body {
                     self.compile_check_stmt(stmt)?;
+                }
+                Ok(())
+            }
+            Stmt::Trial {
+                body,
+                handlers,
+                final_body,
+            } => {
+                for stmt in body {
+                    self.compile_check_stmt(stmt)?;
+                }
+                for h in handlers {
+                    for stmt in &h.body {
+                        self.compile_check_stmt(stmt)?;
+                    }
+                }
+                if let Some(final_stmts) = final_body {
+                    for stmt in final_stmts {
+                        self.compile_check_stmt(stmt)?;
+                    }
                 }
                 Ok(())
             }
@@ -3255,6 +3308,42 @@ impl<'a> Interpreter<'a> {
                 let result = self.exec_block(leaked);
                 self.launch_depth -= 1;
                 result
+            }
+            Stmt::Trial {
+                body,
+                handlers,
+                final_body,
+            } => {
+                // `try` a la TensorLang: el cuerpo corre; si falla, el
+                // primer brazo `error` que calza (categoría o catch-all)
+                // recibe el mensaje (ligado si pidió variable); el
+                // `final` corre siempre y su flujo/error manda.
+                let mut outcome: Result<Flow, String> = self.exec_block(body);
+                if let Err(msg) = &outcome {
+                    let category = classify_error(msg);
+                    let chosen = handlers.iter().find(|h| {
+                        h.category.is_none()
+                            || matches!(h.category.as_deref(), Some("all"))
+                            || h.category.as_deref() == Some(category)
+                    });
+                    if let Some(handler) = chosen {
+                        self.scopes.push(HashMap::new());
+                        if let Some(bind) = &handler.bind {
+                            self.define(bind.clone(), Value::Str(msg.clone()));
+                        }
+                        let handler_result = self.exec_block(&handler.body);
+                        self.scopes.pop();
+                        outcome = handler_result;
+                    }
+                }
+                if let Some(final_stmts) = final_body {
+                    match self.exec_block(final_stmts) {
+                        Ok(Flow::Normal) => {}
+                        Ok(flow) => return Ok(flow),
+                        Err(e) => return Err(e),
+                    }
+                }
+                outcome
             }
             Stmt::AssemblyBlock { instrs } => {
                 // Ensamblar (no compilar): instrucciones → forma
@@ -5983,6 +6072,44 @@ fn save_params_int8_values(
         }
     }
     Ok(Value::Bool(true))
+}
+
+/// Categoría de un error de runtime para los brazos `error` de
+/// `trial`: clasificación por el texto del mensaje (el lenguaje no
+/// tiene tipos de excepción; este mapa acota las familias obvias).
+fn classify_error(msg: &str) -> &'static str {
+    let m = msg.to_lowercase();
+    if m.contains("librería no encontrada") || m.contains("la librería") {
+        return "collect";
+    }
+    if m.starts_with("export") || m.contains("export '") || m.contains("export:") {
+        return "export";
+    }
+    if m.contains("no definida")
+        || m.contains("no se definió")
+        || m.contains("no existe una imagen")
+        || m.contains("no existe un")
+    {
+        return "name";
+    }
+    if m.contains("no tiene el método")
+        || m.contains("no tiene la propiedad")
+        || m.contains("no tiene el campo")
+        || m.contains("no tiene miembros")
+    {
+        return "attribution";
+    }
+    if m.contains("índice") || m.contains("indice") || m.contains("fuera de rango para") {
+        return "indexerror";
+    }
+    if m.contains("tipo incorrecto")
+        || m.contains("pero se obtuvo")
+        || m.contains("debe ser un ")
+        || m.contains("espera")
+    {
+        return "nametype";
+    }
+    "value"
 }
 
 fn opt_kind_name(kind: OptKind) -> &'static str {

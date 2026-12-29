@@ -1,5 +1,14 @@
 pub type Program = Vec<Stmt>;
 
+/// Un brazo `error ... {}` de un `trial`: categoría opcional
+/// (`None` = atrapa todo) y variable opcional que liga el mensaje.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ErrorHandler {
+    pub category: Option<String>,
+    pub bind: Option<String>,
+    pub body: Vec<Stmt>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Stmt {
     Let {
@@ -43,6 +52,11 @@ pub enum Stmt {
     },
     LaunchSource {
         expr: Expr,
+    },
+    Trial {
+        body: Vec<Stmt>,
+        handlers: Vec<ErrorHandler>,
+        final_body: Option<Vec<Stmt>>,
     },
     AssemblyBlock {
         instrs: Vec<AssemblyInstr>,

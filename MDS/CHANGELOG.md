@@ -67,6 +67,11 @@
   lista o ruta/carpeta), y **`save_params`/`guardar_int8` queman
   solos** los frames de los streams `live.on` abiertos al guardar
   los pesos. Usar una imagen quemada/liberada da error que lo explica.
+- **`trial`/`error`/`final`:** el `try`/`except`/`finally` de
+  TensorLang. Brazos por categoría (`value`, `nametype`, `name`,
+  `indexerror`, `attribution`, `export`, `collect`, `all` o pelado),
+  variable ligada con `error e` / `error <cat> as e`, `final` que
+  corre siempre y relanzado si ningún brazo calza.
 - **`launch` como el `exec` de Python:** `launch { ... }` ejecuta
   el bloque enseguida en el scope actual, y `launch("código")`
   ejecuta el código de un stringt (se parsea al correr, con guarda

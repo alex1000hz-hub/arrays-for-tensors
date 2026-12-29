@@ -1098,6 +1098,44 @@ literal — una variable o función propia llamada `launch` sigue
 funcionando (`let launch = 5`, `launch()`). El anidamiento de la
 forma string llega hasta 16 niveles (guarda anti-recursión).
 
+## Probar y fallar: `trial` / `error` / `final`
+
+Como el `try`/`except`/`finally` de Python, a la TensorLang:
+
+```tlang
+trial {
+    let x = 1 / 0
+} error value as e {
+    write("falló por valor:", e)
+} error {
+    write("otro error")
+} final {
+    write("esto corre siempre")
+}
+
+<end>
+```
+
+- El cuerpo de `trial` corre; si **no** falla, los brazos `error` no
+  corren y el `final` sí (como siempre).
+- Si falla, el **primer** brazo `error` que calza recibe el mensaje:
+  pelado (`error {}`) o `error all` atrapan todo; las categorías son
+  `value` (argumentos/valores inválidos, división por cero),
+  `nametype` (tipos y aridad), `name` (indefinido), `indexerror`
+  (índices fuera de rango), `attribution` (método/propiedad/campo
+  inexistente), `export` (errores de `export`/imports de archivo) y
+  `collect` (librería no encontrada o miembro de librería). La
+  categoría se clasifica por el texto del error (el lenguaje no tiene
+  tipos de excepción): sin match, el error se **relanza** tras el
+  `final`.
+- `error e {}` o `error value as e {}` liga el mensaje en la variable
+  (un `stringt`), como el `except ... as e`.
+- `final` corre en todos los caminos —éxito, error atrapado, relanzado
+  o `return`/`break`— y su propio error/flujo manda si se dispara.
+- `return`/`break`/`continue` del cuerpo atraviesan el `trial` (previo
+  paso por `final`). Idem `launch`: un error adentro de un brazo
+  `error` se propaga (después del `final`).
+
 ### `compiled` y `assembly` (dos etapas distintas)
 
 - `compiled { ... }` ejecuta un bloque pasando primero por la etapa de

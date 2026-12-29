@@ -271,6 +271,11 @@ impl Parser {
                 self.parse_compiled_call()
             }
             TokenKind::Identifier(word)
+                if word == "trial" && matches!(self.peek_kind_at(1), TokenKind::LBrace) =>
+            {
+                self.parse_trial()
+            }
+            TokenKind::Identifier(word)
                 if word == "launch" && matches!(self.peek_kind_at(1), TokenKind::LBrace) =>
             {
                 self.parse_launch_block()
@@ -931,6 +936,83 @@ impl Parser {
             "se esperaba ')' después del código de 'launch'",
         )?;
         Ok(Stmt::LaunchSource { expr })
+    }
+
+    /// `trial { ... } [error ... { ... }]... [final { ... }]`:
+    /// el `try` de TensorLang. Cada `error` puede ser pelado
+    /// (atrapa todo), con categoría (`error value`, `error name`,
+    /// `error indexerror`, `error attribution`, `error nametype`,
+    /// `error export`, `error collect`, `error all`), con variable
+    /// (`error e {}` o `error value as e {}`) como el `except` de
+    /// Python. `final` es el `finally`: corre siempre.
+    fn parse_trial(&mut self) -> Result<Stmt, String> {
+        self.advance(); // trial
+        let body = self.parse_block()?;
+        let mut handlers: Vec<crate::ast::ErrorHandler> = Vec::new();
+        loop {
+            self.skip_semicolons();
+            if !matches!(self.peek_kind(), TokenKind::Identifier(w) if w == "error") {
+                break;
+            }
+            self.advance(); // error
+            let mut category: Option<String> = None;
+            let mut bind: Option<String> = None;
+            if !matches!(self.peek_kind(), TokenKind::LBrace) {
+                let word = self
+                    .expect_identifier("se esperaba la categoría del error, una variable, o '{'")?;
+                if word == "as" {
+                    bind = Some(
+                        self.expect_identifier("se esperaba el nombre de la variable del error")?,
+                    );
+                } else if let Some(cat) = Self::error_category(&word) {
+                    category = Some(cat.to_string());
+                    if matches!(self.peek_kind(), TokenKind::Identifier(w) if w == "as") {
+                        self.advance(); // as
+                        bind =
+                            Some(self.expect_identifier(
+                                "se esperaba el nombre de la variable del error",
+                            )?);
+                    }
+                } else {
+                    // `error e {}`: atrapa todo y liga el mensaje en `e`.
+                    bind = Some(word);
+                }
+            }
+            let hbody = self.parse_block()?;
+            handlers.push(crate::ast::ErrorHandler {
+                category,
+                bind,
+                body: hbody,
+            });
+        }
+        let final_body = if matches!(self.peek_kind(), TokenKind::Identifier(w) if w == "final") {
+            self.advance(); // final
+            Some(self.parse_block()?)
+        } else {
+            None
+        };
+        Ok(Stmt::Trial {
+            body,
+            handlers,
+            final_body,
+        })
+    }
+
+    /// Categorías de `error` aceptadas (normaliza alias a su forma canónica).
+    fn error_category(word: &str) -> Option<&'static str> {
+        match word {
+            "value" | "valor" => Some("value"),
+            "nametype" | "type" | "tipo" => Some("nametype"),
+            "name" | "nombre" => Some("name"),
+            "indexerror" | "index" => Some("indexerror"),
+            "attribution" | "atribution" | "attribute" | "atribucion" | "atribución" => {
+                Some("attribution")
+            }
+            "export" => Some("export"),
+            "collect" => Some("collect"),
+            "all" | "todo" => Some("all"),
+            _ => None,
+        }
     }
 
     /// `assembly { ... }`: instrucciones tipo ensamblador (mov, add,

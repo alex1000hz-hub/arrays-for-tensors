@@ -3,7 +3,7 @@
 > Estado: **verificada** (CPU; el backend CUDA espera prueba en GPU
 > real, ver la última ronda). Las rondas al final registran resultados
 > reales; la suite completa y `scripts/check.ps1` se ejecutaron por
-> última vez el 2026-12-24: **660 tests pasados, 0 fallidos,
+> última vez el 2026-12-24: **670 tests pasados, 0 fallidos,
 > 3 ignorados** en ambos modos de compilación (con y sin `--features
 > cuda`) y GUI **9/9 PASS** (`RESULTADO: OK`).
 
@@ -2587,6 +2587,15 @@ prueba; no se publicó un estable 1.5.14 propio).
   o función propia `launch` no se pisa. El chequeo estático
   (`tensorlang check`) lo recorre. +9 tests en `tests/launch.rs`.
   Suite: **660 tests pasados, 0 fallidos, 3 ignorados**.
+- **`trial`/`error`/`final`:** el `try`/`except`/`finally` de
+  TensorLang. Si el cuerpo falla, el primer brazo que calza atrapa
+  (categoría clasificada por el texto del error: value, nametype,
+  name, indexerror, attribution, export, collect, all/pelado), con
+  variable ligada opcional (`error e` / `error <cat> as e`); sin
+  match se relanza. `final` corre en todos los caminos (también con
+  return/break) y su error/flujo manda. +10 tests en
+  `tests/trial.rs`. Suite: **670 tests pasados, 0 fallidos,
+  3 ignorados**.
 - **`TENSORLANG.md` para IAs primero:** nueva sección 0 al frente del
   documento único — spec compacta en YAML (validada con un parser
   YAML real: 22 claves de primer nivel, índice de las 19 librerías),
