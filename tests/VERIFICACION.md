@@ -3,7 +3,7 @@
 > Estado: **verificada** (CPU; el backend CUDA espera prueba en GPU
 > real, ver la última ronda). Las rondas al final registran resultados
 > reales; la suite completa y `scripts/check.ps1` se ejecutaron por
-> última vez el 2026-12-24: **651 tests pasados, 0 fallidos,
+> última vez el 2026-12-24: **660 tests pasados, 0 fallidos,
 > 3 ignorados** en ambos modos de compilación (con y sin `--features
 > cuda`) y GUI **9/9 PASS** (`RESULTADO: OK`).
 
@@ -2579,6 +2579,14 @@ prueba; no se publicó un estable 1.5.14 propio).
   cortando la comparación ante la secuencia `<<configs>>`, con
   regresión en `configs_cli`. Suite: **651 tests pasados,
   0 fallidos, 3 ignorados**.
+- **`launch` (exec a la TensorLang):** `launch { ... }` ejecuta el
+  bloque en el scope actual (persisten los `let`, y return/break/
+  continue lo atraviesan) y `launch("código")` parsea y ejecuta el
+  stringt al correr (error de sintaxis interno con prefijo
+  `launch:`, guarda de anidamiento 16). Es contextual: una variable
+  o función propia `launch` no se pisa. El chequeo estático
+  (`tensorlang check`) lo recorre. +9 tests en `tests/launch.rs`.
+  Suite: **660 tests pasados, 0 fallidos, 3 ignorados**.
 - **`TENSORLANG.md` para IAs primero:** nueva sección 0 al frente del
   documento único — spec compacta en YAML (validada con un parser
   YAML real: 22 claves de primer nivel, índice de las 19 librerías),

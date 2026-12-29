@@ -392,6 +392,8 @@ fn collect_defined(stmts: &[Stmt], defined: &mut HashSet<String>) -> Result<(), 
             }
             Stmt::TestBlock { body, .. } => collect_defined(body, defined)?,
             Stmt::CompiledBlock { body } => collect_defined(body, defined)?,
+            Stmt::LaunchBlock { body } => collect_defined(body, defined)?,
+            Stmt::LaunchSource { .. } => {}
             _ => {}
         }
     }
@@ -489,6 +491,13 @@ fn check_calls_stmt(stmt: &Stmt, defined: &HashSet<String>) -> Result<(), String
             }
             Ok(())
         }
+        Stmt::LaunchBlock { body } => {
+            for stmt in body {
+                check_calls_stmt(stmt, defined)?;
+            }
+            Ok(())
+        }
+        Stmt::LaunchSource { expr } => check_calls_expr(expr, defined),
         Stmt::CompiledCall { expr } => check_calls_expr(expr, defined),
         _ => Ok(()),
     }
@@ -717,6 +726,8 @@ struct Interpreter<'a> {
     compiled_depth: usize,
     /// Anidamiento actual de `export "..."` (guarda anti-ciclos).
     export_depth: usize,
+    /// Anidamiento actual de `launch("...")` (guarda anti-recursión).
+    launch_depth: usize,
     /// Bloques `test "..."` registrados al correr (solo corren con
     /// `tensorlang test`, nunca en la corrida normal).
     test_blocks: Vec<(String, &'a [Stmt])>,
@@ -742,6 +753,7 @@ impl<'a> Interpreter<'a> {
             fn_kinds: HashMap::new(),
             compiled_depth: 0,
             export_depth: 0,
+            launch_depth: 0,
             test_blocks: Vec::new(),
             consts: HashSet::new(),
         }
@@ -1054,6 +1066,13 @@ impl<'a> Interpreter<'a> {
                 }
                 Ok(())
             }
+            Stmt::LaunchBlock { body } => {
+                for stmt in body {
+                    self.compile_check_stmt(stmt)?;
+                }
+                Ok(())
+            }
+            Stmt::LaunchSource { .. } => Ok(()),
             Stmt::CompiledCall { expr } => self.compile_check_expr(expr),
             Stmt::Collect { .. }
             | Stmt::CollectFrom { .. }
@@ -3202,6 +3221,40 @@ impl<'a> Interpreter<'a> {
                 self.compiled_depth -= 1;
                 result?;
                 Ok(Flow::Normal)
+            }
+            Stmt::LaunchBlock { body } => {
+                // Como el `exec` de Python pero con bloque: corre las
+                // sentencias enseguida en el scope actual (lo declarado
+                // adentro sigue visible después; return/break/continue
+                // se propagan al bloque contenedor).
+                self.exec_block(body)
+            }
+            Stmt::LaunchSource { expr } => {
+                let code = match self.eval_expr(expr)? {
+                    Value::Str(text) => text,
+                    other => {
+                        return Err(format!(
+                            "launch: el código debe ser un stringt, pero se obtuvo {}",
+                            other.type_name()
+                        ))
+                    }
+                };
+                if self.launch_depth >= 16 {
+                    return Err("launch: anidamiento máximo alcanzado (16)".to_string());
+                }
+                let full = format!("{}\n<end>\n", code);
+                let tokens = crate::lexer::tokenize(&full)
+                    .map_err(|e| format!("launch: error de sintaxis en el código: {}", e))?;
+                let program = crate::parser::Parser::new(tokens)
+                    .parse_program()
+                    .map_err(|e| format!("launch: error de sintaxis en el código: {}", e))?;
+                // Mismo criterio que `export`: el AST se filtra porque
+                // las funciones guardan referencias con vida del programa.
+                let leaked: &'static [Stmt] = Box::leak(program.into_boxed_slice());
+                self.launch_depth += 1;
+                let result = self.exec_block(leaked);
+                self.launch_depth -= 1;
+                result
             }
             Stmt::AssemblyBlock { instrs } => {
                 // Ensamblar (no compilar): instrucciones → forma

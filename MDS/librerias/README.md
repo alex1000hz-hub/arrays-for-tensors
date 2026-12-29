@@ -154,6 +154,38 @@ collects, exports) sigue vivo en el siguiente, y un error en un bloque
 no corta la sesión. Los comandos shell `/run` y `/export` corren el
 archivo con intérprete fresco, como siempre.
 
+## Lanzar código: `launch`
+
+Como el `exec` de Python, pero a la TensorLang. Dos formas:
+
+```tlang
+launch {
+    write("hola")
+}
+
+<end>
+```
+
+Sale `hola`. El bloque corre **enseguida y en el scope actual**:
+lo declarado adentro sigue visible afuera (`let y = 7` adentro se
+lee después), y `return`/`break`/`continue` atraviesan el `launch`
+hacia la función o el loop que lo contiene.
+
+La segunda forma ejecuta código que viene en un stringt (se parsea
+al correr; un error de sintaxis interno sale como
+`launch: error de sintaxis en el código: ...`):
+
+```tlang
+launch("write(\"desde un stringt\")")
+launch("let z = 40 + 2")
+write(z)
+```
+
+Es contextual: `launch` solo abre esto si sigue `{` o `("...")` con
+literal — una variable o función propia llamada `launch` sigue
+funcionando (`let launch = 5`, `launch()`). El anidamiento de la
+forma string llega hasta 16 niveles (guarda anti-recursión).
+
 ## `computer`
 
 Información del equipo donde corre AFT:

@@ -38,6 +38,12 @@ pub enum Stmt {
     CompiledCall {
         expr: Expr,
     },
+    LaunchBlock {
+        body: Vec<Stmt>,
+    },
+    LaunchSource {
+        expr: Expr,
+    },
     AssemblyBlock {
         instrs: Vec<AssemblyInstr>,
     },

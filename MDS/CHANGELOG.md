@@ -67,6 +67,10 @@
   lista o ruta/carpeta), y **`save_params`/`guardar_int8` queman
   solos** los frames de los streams `live.on` abiertos al guardar
   los pesos. Usar una imagen quemada/liberada da error que lo explica.
+- **`launch` como el `exec` de Python:** `launch { ... }` ejecuta
+  el bloque enseguida en el scope actual, y `launch("código")`
+  ejecuta el código de un stringt (se parsea al correr, con guarda
+  de anidamiento 16). `return`/`break`/`continue` lo atraviesan.
 - **Fix de parser por auditoría VMC:** `<<configs>>` después de una
   sentencia-expresión (ej. `write(...)`) ya no se parsea como
   operador `<`; corta la expresión y abre el bloque como corresponde.

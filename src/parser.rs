@@ -271,6 +271,18 @@ impl Parser {
                 self.parse_compiled_call()
             }
             TokenKind::Identifier(word)
+                if word == "launch" && matches!(self.peek_kind_at(1), TokenKind::LBrace) =>
+            {
+                self.parse_launch_block()
+            }
+            TokenKind::Identifier(word)
+                if word == "launch"
+                    && matches!(self.peek_kind_at(1), TokenKind::LParen)
+                    && matches!(self.peek_kind_at(2), TokenKind::Str(_)) =>
+            {
+                self.parse_launch_source()
+            }
+            TokenKind::Identifier(word)
                 if word == "assembly" && matches!(self.peek_kind_at(1), TokenKind::LBrace) =>
             {
                 self.parse_assembly_block()
@@ -896,6 +908,29 @@ impl Parser {
             "se esperaba ')' después de la expresión de 'compiled'",
         )?;
         Ok(Stmt::CompiledCall { expr })
+    }
+
+    /// `launch { ... }`: ejecuta el bloque enseguida, en el scope
+    /// actual (como el `exec` de Python pero con bloque). Contextual:
+    /// `launch` solo abre esto si sigue `{`.
+    fn parse_launch_block(&mut self) -> Result<Stmt, String> {
+        self.advance(); // launch
+        let body = self.parse_block()?;
+        Ok(Stmt::LaunchBlock { body })
+    }
+
+    /// `launch("codigo")`: ejecuta el código del stringt (se parsea al
+    /// correr). Contextual: solo con literal stringt entre paréntesis,
+    /// para no pisar una función propia llamada `launch`.
+    fn parse_launch_source(&mut self) -> Result<Stmt, String> {
+        self.advance(); // launch
+        self.expect(&TokenKind::LParen, "se esperaba '(' después de 'launch'")?;
+        let expr = self.parse_expr()?;
+        self.expect(
+            &TokenKind::RParen,
+            "se esperaba ')' después del código de 'launch'",
+        )?;
+        Ok(Stmt::LaunchSource { expr })
     }
 
     /// `assembly { ... }`: instrucciones tipo ensamblador (mov, add,
