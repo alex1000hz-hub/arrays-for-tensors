@@ -20,7 +20,8 @@
 //! | `computer.temp()` | `stringt` | Carpeta temporal del sistema (con `/`) |
 //! | `computer.user()` | `stringt` | Nombre del usuario actual (`""` si no se puede) |
 //! | `computer.pid()` | `number` | PID del proceso actual |
-//! | `computer.info()` | `Model` | Resumen del equipo (os, arch, cores, ..., gpu/cuda) |
+//! | `computer.info()` | `Model` | Resumen del equipo (os, arch, cores, ..., gpu/cuda, disco/RAM) |
+//! | `computer.disk_memory([ruta])` | `Model` | Disco de `ruta` (o la carpeta actual): `ruta`, `total`, `libre`, `libre_total`, `usado`, `porcentaje_usado`, `ram_total`, `ram_libre` (bytes; RAM 0 si el SO no la reporta) |
 //!
 //! Tras el `collect` también valen las formas cortas `os()`, `arch()`,
 //! `cores()`, `hostname()`, `processor()`, `gpu.available()`,
@@ -29,8 +30,9 @@
 //!
 //! `info()` devuelve un `Model` sin campo `name` con: `os`, `arch`,
 //! `cores`, `hostname`, `processor`, `user`, `home`, `cwd`, `temp`,
-//! `pid`, `gpu_available`, `gpu_name`, `gpu_count`, `cuda_available` y
-//! `cuda_version`.
+//! `pid`, `gpu_available`, `gpu_name`, `gpu_count`, `cuda_available`,
+//! `cuda_version`, `disco_total`, `disco_libre`, `ram_total` y
+//! `ram_libre`.
 //!
 //! Las detecciones que lanzan procesos (`reg`, `lspci`,
 //! `system_profiler`, `nvcc`, `nvidia-smi`) se hacen una sola vez y se
@@ -43,7 +45,7 @@ use std::sync::OnceLock;
 use crate::value::Value;
 
 const COMPUTER_MEMBERS: &str =
-    "gpu, cuda, processor, os, arch, cores, hostname, env, cwd, home, temp, user, pid, info";
+    "gpu, cuda, processor, os, arch, cores, hostname, env, cwd, home, temp, user, pid, info, disk_memory";
 const GPU_MEMBERS: &str = "available, name, count";
 const CUDA_MEMBERS: &str = "available, version";
 
@@ -112,6 +114,10 @@ pub fn bindings() -> Vec<(String, Value)> {
             "info".to_string(),
             Value::NativeFn("computer.info".to_string()),
         ),
+        (
+            "disk_memory".to_string(),
+            Value::NativeFn("computer.disk_memory".to_string()),
+        ),
     ]
 }
 
@@ -142,6 +148,7 @@ pub fn resolve_member(path: &str, member: &str) -> Result<Value, String> {
         ("computer", "user") => "computer.user",
         ("computer", "pid") => "computer.pid",
         ("computer", "info") => "computer.info",
+        ("computer", "disk_memory") => "computer.disk_memory",
         ("computer.gpu", "available") => "computer.gpu.available",
         ("computer.gpu", "name") => "computer.gpu.name",
         ("computer.gpu", "count") => "computer.gpu.count",
@@ -209,6 +216,30 @@ pub fn call(id: &str, args: &[Value]) -> Result<Value, String> {
             expect_no_args(id, args)?;
             Ok(computer_info())
         }
+        "computer.disk_memory" => {
+            if args.len() > 1 {
+                return Err(format!(
+                    "'computer.disk_memory' espera 0 o 1 argumentos ([ruta]), pero recibió {}",
+                    args.len()
+                ));
+            }
+            let ruta = match args.first() {
+                None => cwd(),
+                Some(Value::Str(text)) if !text.trim().is_empty() => text.trim().to_string(),
+                Some(Value::Str(_)) => {
+                    return Err(
+                        "'computer.disk_memory': la ruta no puede estar vacía".to_string()
+                    )
+                }
+                Some(other) => {
+                    return Err(format!(
+                        "computer.disk_memory: la ruta debe ser un stringt, pero se obtuvo {}",
+                        other.type_name()
+                    ))
+                }
+            };
+            disk_memory_model(&ruta)
+        }
         "computer.gpu.available" => {
             expect_no_args(id, args)?;
             Ok(Value::Bool(gpu_available()))
@@ -230,7 +261,7 @@ pub fn call(id: &str, args: &[Value]) -> Result<Value, String> {
             Ok(Value::Str(cuda_version().unwrap_or_default()))
         }
         _ => Err(format!(
-            "Función de librería no encontrada: '{}'. Disponibles: computer.os, computer.arch, computer.cores, computer.hostname, computer.processor, computer.gpu.available, computer.gpu.name, computer.gpu.count, computer.cuda.available, computer.cuda.version, computer.env, computer.cwd, computer.home, computer.temp, computer.user, computer.pid, computer.info",
+            "Función de librería no encontrada: '{}'. Disponibles: computer.os, computer.arch, computer.cores, computer.hostname, computer.processor, computer.gpu.available, computer.gpu.name, computer.gpu.count, computer.cuda.available, computer.cuda.version, computer.env, computer.cwd, computer.home, computer.temp, computer.user, computer.pid, computer.info, computer.disk_memory",
             id
         )),
     }
@@ -346,8 +377,188 @@ fn user() -> String {
     String::new()
 }
 
+fn u64_to_i64(v: u64) -> i64 {
+    i64::try_from(v).unwrap_or(i64::MAX)
+}
+
+/// (total, libre disponible, libre total) en bytes del disco de `path`.
+#[cfg(windows)]
+fn disk_space(path: &str) -> Option<(u64, u64, u64)> {
+    use std::os::windows::ffi::OsStrExt;
+    extern "system" {
+        fn GetDiskFreeSpaceExW(
+            dir: *const u16,
+            free_avail: *mut u64,
+            total: *mut u64,
+            total_free: *mut u64,
+        ) -> i32;
+    }
+    let wide: Vec<u16> = std::ffi::OsStr::new(path)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let (mut avail, mut total, mut free_total) = (0u64, 0u64, 0u64);
+    let ok = unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut avail, &mut total, &mut free_total) };
+    if ok == 0 {
+        None
+    } else {
+        Some((total, avail, free_total))
+    }
+}
+
+#[cfg(unix)]
+fn disk_space(path: &str) -> Option<(u64, u64, u64)> {
+    extern "C" {
+        fn statvfs(path: *const std::ffi::c_char, buf: *mut u64) -> i32;
+    }
+    let cpath = std::ffi::CString::new(path).ok()?;
+    let mut buf = [0u64; 32];
+    let rc = unsafe { statvfs(cpath.as_ptr(), buf.as_mut_ptr()) };
+    if rc != 0 {
+        return None;
+    }
+    // Primeros campos (u64 en LP64): bsize, frsize/iosize, blocks, bfree, bavail.
+    let bsize = buf[0];
+    Some((
+        buf[2].saturating_mul(bsize),
+        buf[4].saturating_mul(bsize),
+        buf[3].saturating_mul(bsize),
+    ))
+}
+
+#[cfg(not(any(windows, unix)))]
+fn disk_space(_path: &str) -> Option<(u64, u64, u64)> {
+    None
+}
+
+/// (RAM total, RAM libre) en bytes; (0,0) si el SO no la reporta.
+#[cfg(windows)]
+fn ram_memory() -> (u64, u64) {
+    #[repr(C)]
+    struct MemoryStatusEx {
+        dw_length: u32,
+        dw_memory_load: u32,
+        total_phys: u64,
+        avail_phys: u64,
+        total_page_file: u64,
+        avail_page_file: u64,
+        total_virtual: u64,
+        avail_virtual: u64,
+        avail_extended_virtual: u64,
+    }
+    extern "system" {
+        fn GlobalMemoryStatusEx(buf: *mut MemoryStatusEx) -> i32;
+    }
+    let mut status = MemoryStatusEx {
+        dw_length: 64,
+        dw_memory_load: 0,
+        total_phys: 0,
+        avail_phys: 0,
+        total_page_file: 0,
+        avail_page_file: 0,
+        total_virtual: 0,
+        avail_virtual: 0,
+        avail_extended_virtual: 0,
+    };
+    let ok = unsafe { GlobalMemoryStatusEx(&mut status) };
+    if ok == 0 {
+        (0, 0)
+    } else {
+        (status.total_phys, status.avail_phys)
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn ram_memory() -> (u64, u64) {
+    let Ok(text) = std::fs::read_to_string("/proc/meminfo") else {
+        return (0, 0);
+    };
+    let (mut total, mut avail) = (0u64, 0u64);
+    for line in text.lines() {
+        let mut parts = line.split_whitespace();
+        match (parts.next(), parts.next()) {
+            (Some("MemTotal:"), Some(kb)) => {
+                total = kb.parse::<u64>().unwrap_or(0).saturating_mul(1024)
+            }
+            (Some("MemAvailable:"), Some(kb)) => {
+                avail = kb.parse::<u64>().unwrap_or(0).saturating_mul(1024)
+            }
+            _ => {}
+        }
+    }
+    (total, avail)
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+fn ram_memory() -> (u64, u64) {
+    (0, 0)
+}
+
+fn disk_and_ram(path: &str) -> (u64, u64, u64, u64) {
+    let (total, libre, libre_total) = disk_space(path).unwrap_or((0, 0, 0));
+    let _ = libre_total;
+    let (ram_total, ram_libre) = ram_memory();
+    (total, libre, ram_total, ram_libre)
+}
+
+fn disk_memory_model(ruta: &str) -> Result<Value, String> {
+    let target = if ruta.trim().is_empty() {
+        cwd()
+    } else {
+        ruta.trim().to_string()
+    };
+    let p = std::path::Path::new(&target);
+    if std::fs::symlink_metadata(p).is_err() {
+        return Err(format!(
+            "computer.disk_memory: no existe la ruta '{}'",
+            target
+        ));
+    }
+    let query = if p.is_file() {
+        p.parent()
+            .map(|parent| parent.to_string_lossy().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| ".".to_string())
+    } else {
+        target.clone()
+    };
+    let (total, libre, libre_total) = disk_space(&query).ok_or_else(|| {
+        format!(
+            "computer.disk_memory: no se pudo consultar el disco de '{}'",
+            target
+        )
+    })?;
+    let (ram_total, ram_libre) = ram_memory();
+    let usado = total.saturating_sub(libre_total);
+    let porcentaje = if total > 0 {
+        usado as f64 / total as f64 * 100.0
+    } else {
+        0.0
+    };
+    Ok(Value::Model(vec![
+        ("ruta".to_string(), Value::Str(target)),
+        ("total".to_string(), Value::Number(u64_to_i64(total))),
+        ("libre".to_string(), Value::Number(u64_to_i64(libre))),
+        (
+            "libre_total".to_string(),
+            Value::Number(u64_to_i64(libre_total)),
+        ),
+        ("usado".to_string(), Value::Number(u64_to_i64(usado))),
+        ("porcentaje_usado".to_string(), Value::Decimal(porcentaje)),
+        (
+            "ram_total".to_string(),
+            Value::Number(u64_to_i64(ram_total)),
+        ),
+        (
+            "ram_libre".to_string(),
+            Value::Number(u64_to_i64(ram_libre)),
+        ),
+    ]))
+}
+
 fn computer_info() -> Value {
     let gpu_version = cuda_version().unwrap_or_default();
+    let (disco_total, disco_libre, ram_total, ram_libre) = disk_and_ram(&cwd());
     Value::Model(vec![
         ("os".to_string(), Value::Str(os_name())),
         ("arch".to_string(), Value::Str(arch_name())),
@@ -364,6 +575,22 @@ fn computer_info() -> Value {
         ("gpu_count".to_string(), Value::Number(gpu_count() as i64)),
         ("cuda_available".to_string(), Value::Bool(cuda_available())),
         ("cuda_version".to_string(), Value::Str(gpu_version)),
+        (
+            "disco_total".to_string(),
+            Value::Number(u64_to_i64(disco_total)),
+        ),
+        (
+            "disco_libre".to_string(),
+            Value::Number(u64_to_i64(disco_libre)),
+        ),
+        (
+            "ram_total".to_string(),
+            Value::Number(u64_to_i64(ram_total)),
+        ),
+        (
+            "ram_libre".to_string(),
+            Value::Number(u64_to_i64(ram_libre)),
+        ),
     ])
 }
 
@@ -827,7 +1054,8 @@ mod tests {
                 "temp",
                 "user",
                 "pid",
-                "info"
+                "info",
+                "disk_memory"
             ]
         );
         assert_eq!(bindings[0].1, Value::Library("computer".to_string()));
@@ -838,9 +1066,18 @@ mod tests {
         assert_eq!(native_fn(&bindings[5].1), "computer.arch");
         assert_eq!(native_fn(&bindings[6].1), "computer.cores");
         assert_eq!(native_fn(&bindings[7].1), "computer.hostname");
-        for (index, member) in ["env", "cwd", "home", "temp", "user", "pid", "info"]
-            .iter()
-            .enumerate()
+        for (index, member) in [
+            "env",
+            "cwd",
+            "home",
+            "temp",
+            "user",
+            "pid",
+            "info",
+            "disk_memory",
+        ]
+        .iter()
+        .enumerate()
         {
             assert_eq!(
                 native_fn(&bindings[8 + index].1),
@@ -872,6 +1109,7 @@ mod tests {
             "user",
             "pid",
             "info",
+            "disk_memory",
         ] {
             let value = resolve_member("computer", member).unwrap();
             assert_eq!(native_fn(&value), format!("computer.{}", member).as_str());
@@ -1046,7 +1284,11 @@ mod tests {
                 "gpu_name",
                 "gpu_count",
                 "cuda_available",
-                "cuda_version"
+                "cuda_version",
+                "disco_total",
+                "disco_libre",
+                "ram_total",
+                "ram_libre"
             ]
         );
         let get = |name: &str| {

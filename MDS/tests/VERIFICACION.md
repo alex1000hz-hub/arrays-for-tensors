@@ -3,7 +3,7 @@
 > Estado: **verificada** (CPU; el backend CUDA espera prueba en GPU
 > real, ver la última ronda). Las rondas al final registran resultados
 > reales; la suite completa y `scripts/check.ps1` se ejecutaron por
-> última vez el 2026-12-24: **681 tests pasados, 0 fallidos,
+> última vez el 2026-12-24: **687 tests pasados, 0 fallidos,
 > 3 ignorados** en ambos modos de compilación (con y sin `--features
 > cuda`) y GUI **9/9 PASS** (`RESULTADO: OK`).
 
@@ -2615,6 +2615,16 @@ prueba; no se publicó un estable 1.5.14 propio).
   Default 0 = al vuelo, como antes. +5 tests en
   `tests/vision_buffer.rs`. Suite: **681 tests pasados,
   0 fallidos, 3 ignorados**.
+- **`computer.disk_memory([ruta])`:** Model de disco + RAM sin
+  dependencias (Windows `GetDiskFreeSpaceExW`/`GlobalMemoryStatusEx`,
+  Unix `statvfs`, Linux `/proc/meminfo`): `ruta`, `total`, `libre`,
+  `libre_total`, `usado`, `porcentaje_usado`, `ram_total`, `ram_libre`.
+  Sin ruta usa la carpeta actual; un archivo consulta su carpeta;
+  ruta inexistente, tipo inválido, vacía o aridad ≠ 0/1 son errores
+  claros. `computer.info()` suma `disco_total`, `disco_libre`,
+  `ram_total` y `ram_libre` al final (sin romper el orden previo).
+  +6 tests en `tests/computer_mejoras.rs`. Suite: **687 tests
+  pasados, 0 fallidos, 3 ignorados**.
 - **`TENSORLANG.md` para IAs primero:** nueva sección 0 al frente del
   documento único — spec compacta en YAML (validada con un parser
   YAML real: 22 claves de primer nivel, índice de las 19 librerías),

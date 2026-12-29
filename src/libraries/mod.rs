@@ -188,6 +188,7 @@ pub fn member_names(name: &str) -> Result<Vec<String>, String> {
             "user",
             "pid",
             "info",
+            "disk_memory",
         ],
         "cuda" => &[
             "available",

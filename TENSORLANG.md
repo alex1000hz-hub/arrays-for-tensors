@@ -182,7 +182,7 @@ imports:
   short_names: "tras collect, formas cortas sin prefijo: os(), live.on(...), burn.video(...)"
   magic_vars: "__here__ = carpeta del .tlang actual (stringt)"
 libraries_index:
-  computer: "os(), arch(), cores(), hostname(), processor(), gpu.*, cuda.*, env(k[,def]), cwd(), home(), temp(), user(), pid(), info()"
+  computer: "os(), arch(), cores(), hostname(), processor(), gpu.*, cuda.*, env(k[,def]), cwd(), home(), temp(), user(), pid(), info(), disk_memory([ruta]) -> model{ruta,total,libre,libre_total,usado,porcentaje_usado,ram_total,ram_libre}"
   cuda: "available(), enabled(), enable(), disable(), compiled(), name(), count(), memory(), precision(), info() (sin --features cuda: false/vacio, sigue CPU)"
   bpe: "new(), load(ruta), train(texto, vocab), train_file(ruta, vocab); tok.encode/encode_strict/decode/decode_strict/vocab_size()/token()/id()/contains()/merges()/merge_rules()/save(ruta); props vocab/tokens"
   tokenizer: "alias de bpe: bpe(), load(), new(), train(), train_file()"
@@ -1327,13 +1327,14 @@ Información del equipo donde corre AFT:
 | `computer.temp()` | `stringt` | Carpeta temporal del sistema (con `/`) |
 | `computer.user()` | `stringt` | Nombre del usuario actual (`""` si no se puede obtener) |
 | `computer.pid()` | `number` | PID del proceso actual |
-| `computer.info()` | `Model` | Resumen del equipo: `os`, `arch`, `cores`, `hostname`, `processor`, `user`, `home`, `cwd`, `temp`, `pid`, `gpu_available`, `gpu_name`, `gpu_count`, `cuda_available`, `cuda_version` |
+| `computer.info()` | `Model` | Resumen del equipo: `os`, `arch`, `cores`, `hostname`, `processor`, `user`, `home`, `cwd`, `temp`, `pid`, `gpu_available`, `gpu_name`, `gpu_count`, `cuda_available`, `cuda_version`, `disco_total`, `disco_libre`, `ram_total`, `ram_libre` |
+| `computer.disk_memory([ruta])` | `Model` | Disco de `ruta` (o la carpeta actual si se omite; si es un archivo, su carpeta): `ruta`, `total`, `libre`, `libre_total`, `usado`, `porcentaje_usado`, `ram_total`, `ram_libre` (bytes). Ruta inexistente = error |
 
 Tras el `collect`, también están las formas cortas `os()`, `arch()`,
 `cores()`, `hostname()`, `processor()`, `gpu.available()`,
 `gpu.name()`, `gpu.count()`, `cuda.available()`, `cuda.version()`,
-`env(...)`, `cwd()`, `home()`, `temp()`, `user()`, `pid()` e `info()`
-(son el mismo proxy, sin cargar nada extra).
+`env(...)`, `cwd()`, `home()`, `temp()`, `user()`, `pid()`, `info()` e
+`disk_memory(...)` (son el mismo proxy, sin cargar nada extra).
 
 `env` valida que el nombre sea un `stringt` no vacío y que el defecto
 sea un `stringt`. `cwd()`, `home()` y `temp()` devuelven rutas con `/`

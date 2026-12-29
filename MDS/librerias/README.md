@@ -269,13 +269,14 @@ Información del equipo donde corre AFT:
 | `computer.temp()` | `stringt` | Carpeta temporal del sistema (con `/`) |
 | `computer.user()` | `stringt` | Nombre del usuario actual (`""` si no se puede obtener) |
 | `computer.pid()` | `number` | PID del proceso actual |
-| `computer.info()` | `Model` | Resumen del equipo: `os`, `arch`, `cores`, `hostname`, `processor`, `user`, `home`, `cwd`, `temp`, `pid`, `gpu_available`, `gpu_name`, `gpu_count`, `cuda_available`, `cuda_version` |
+| `computer.info()` | `Model` | Resumen del equipo: `os`, `arch`, `cores`, `hostname`, `processor`, `user`, `home`, `cwd`, `temp`, `pid`, `gpu_available`, `gpu_name`, `gpu_count`, `cuda_available`, `cuda_version`, `disco_total`, `disco_libre`, `ram_total`, `ram_libre` |
+| `computer.disk_memory([ruta])` | `Model` | Disco de `ruta` (o la carpeta actual si se omite; si es un archivo, su carpeta): `ruta`, `total`, `libre`, `libre_total`, `usado`, `porcentaje_usado`, `ram_total`, `ram_libre` (bytes). Ruta inexistente = error |
 
 Tras el `collect`, también están las formas cortas `os()`, `arch()`,
 `cores()`, `hostname()`, `processor()`, `gpu.available()`,
 `gpu.name()`, `gpu.count()`, `cuda.available()`, `cuda.version()`,
-`env(...)`, `cwd()`, `home()`, `temp()`, `user()`, `pid()` e `info()`
-(son el mismo proxy, sin cargar nada extra).
+`env(...)`, `cwd()`, `home()`, `temp()`, `user()`, `pid()`, `info()` e
+`disk_memory(...)` (son el mismo proxy, sin cargar nada extra).
 
 `env` valida que el nombre sea un `stringt` no vacío y que el defecto
 sea un `stringt`. `cwd()`, `home()` y `temp()` devuelven rutas con `/`

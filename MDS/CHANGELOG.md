@@ -67,6 +67,13 @@
   lista o ruta/carpeta), y **`save_params`/`guardar_int8` queman
   solos** los frames de los streams `live.on` abiertos al guardar
   los pesos. Usar una imagen quemada/liberada da error que lo explica.
+- **`computer.disk_memory([ruta])`:** disco de la ruta (o la carpeta
+  actual; si es un archivo, su carpeta) en un Model — `ruta`, `total`,
+  `libre`, `libre_total`, `usado`, `porcentaje_usado` (bytes) más
+  `ram_total`/`ram_libre`, sin dependencias (`GetDiskFreeSpaceExW`/
+  `GlobalMemoryStatusEx` en Windows, `statvfs`/`/proc/meminfo` en
+  Unix). Ruta inexistente = error claro. `computer.info()` suma
+  `disco_total`, `disco_libre`, `ram_total` y `ram_libre` al final.
 - **Buffer de precarga en `live.on`:** `live.on(video, buffer=60)`
   (también `{buffer := 60}` o número pelado) decodifica por
   adelantado hasta N frames; `posicion()` cuenta entregados y
