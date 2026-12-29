@@ -3,7 +3,7 @@
 > Estado: **verificada** (CPU; el backend CUDA espera prueba en GPU
 > real, ver la última ronda). Las rondas al final registran resultados
 > reales; la suite completa y `scripts/check.ps1` se ejecutaron por
-> última vez el 2026-12-24: **676 tests pasados, 0 fallidos,
+> última vez el 2026-12-24: **681 tests pasados, 0 fallidos,
 > 3 ignorados** en ambos modos de compilación (con y sin `--features
 > cuda`) y GUI **9/9 PASS** (`RESULTADO: OK`).
 
@@ -2606,6 +2606,15 @@ prueba; no se publicó un estable 1.5.14 propio).
   (NativeCrash, StackCollapse…) se aceptan para cuando el runtime
   las emita. +6 tests. Suite: **676 tests pasados, 0 fallidos,
   3 ignorados**.
+- **Buffer de precarga en `live.on`:** `live.on(video, buffer=60)`
+  (argumentos nombrados solo para `.on(...)`, convertidos a model
+  de opciones; también `{buffer := 60}` o número pelado) precarga
+  hasta N frames por adelantado. La posición cuenta **entregados**
+  (no precargados), quemar no descarta la precarga, reiniciar la
+  limpia y vuelve a precargar, y buffer negativo es error claro.
+  Default 0 = al vuelo, como antes. +5 tests en
+  `tests/vision_buffer.rs`. Suite: **681 tests pasados,
+  0 fallidos, 3 ignorados**.
 - **`TENSORLANG.md` para IAs primero:** nueva sección 0 al frente del
   documento único — spec compacta en YAML (validada con un parser
   YAML real: 22 claves de primer nivel, índice de las 19 librerías),

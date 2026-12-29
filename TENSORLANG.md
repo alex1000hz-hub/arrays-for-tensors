@@ -203,6 +203,7 @@ libraries_index:
   optimizers: "prune/podar, ema_crear/crear_ema, ema_update/actualizar_ema, ema_apply/aplicar_ema, ema_restore/restaurar_ema, dropout, guardia, actualizar, parar, restaurar_mejor, cuantizar, desquantizar, guardar_int8, cargar_int8, a_f32, count_params/contar_parametros, resumen, tamano_bytes/tamano"
 vision_live_and_memory:
   open: "live.on(fuente) o vision.live.on(fuente) -> video; fuente: stringt ruta (video | carpeta de imagenes | imagen suelta | .avi) o lista de rutas stringt"
+  buffer: "live.on(fuente, buffer=N) o {buffer := N} o numero pelado: precarga N frames por adelantado (0 = al vuelo, default); posicion() cuenta entregados, no precargados"
   sources: "mp4/mov/mkv/webm -> ffmpeg del PATH (pipe rawvideo); .avi MJPEG/DIB -> decoder propio sin ffmpeg; carpeta -> imagenes ordenadas por nombre"
   siguiente: "video.siguiente()/next() -> imagen | nil (nil = fin; comparar con == nil)"
   iterate: "for f in video (streaming de a uno; break deja posicion a mitad) | comprehension (drena todo)"
@@ -2069,7 +2070,7 @@ decide el formato (`.bmp`, `.ppm`, `.pgm`, `.png`; guardar JPG no).
 | `vision.free(img)` / `img.liberar()` | `bool` | Libera la imagen del registro (RAM); `false` si ya no estaba (liberar dos veces no es error) |
 | `vision.memoria()` | `number` | Bytes de píxeles vivos ahora mismo en el registro de imágenes |
 | `vision.burn.video(x)` / `burn.video(x)` / `save.frames(x)` | `number` (quemados) | Quema (libera de RAM) los frames de un stream (`live.on`), un frame suelto, una lista, o los de una ruta (video/carpeta). El método `stream.quemar()` hace lo mismo sobre su stream |
-| `vision.live.on(ruta)` / `live.on(ruta)` | `video` | Abre un video como stream de frames: carpeta de imágenes, lista de rutas, una imagen, AVI MJPEG/DIB (decoder propio) o cualquier contenedor (mp4, mov, mkv…) vía `ffmpeg` si está en el PATH |
+| `vision.live.on(ruta[, buffer])` / `live.on(ruta, buffer=60)` | `video` | Abre un video como stream de frames: carpeta de imágenes, lista de rutas, una imagen, AVI MJPEG/DIB (decoder propio) o cualquier contenedor (mp4, mov, mkv…) vía `ffmpeg` si está en el PATH. `buffer` precarga esa cantidad de frames por adelantado (0 = al vuelo, default) |
 
 Métodos sobre una imagen: `tensor()`/`tensor_norm()`, `gray()` (grises),
 `rgb()` (3 canales), `resize(ancho, alto)`, `crop(x, y, ancho, alto)`

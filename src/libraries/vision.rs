@@ -15,7 +15,7 @@
 //! | Llamada | Devuelve | Qué hace |
 //! |---|---|---|
 //! | `vision.load(ruta)` | imagen | Carga un BMP, PPM/PGM, PNG o JPEG baseline |
-//! | `vision.live.on(ruta)` / `live.on(ruta)` | video | Abre un video frame a frame: carpeta de imágenes, AVI MJPEG/DIB (decoder propio) o cualquier formato vía `ffmpeg` (mp4, mov, mkv…) si está instalado |
+//! | `vision.live.on(ruta[, buffer])` / `live.on(ruta, buffer=60)` | video | Abre un video frame a frame: carpeta de imágenes, AVI MJPEG/DIB (decoder propio) o cualquier formato vía `ffmpeg` (mp4, mov, mkv…) si está instalado. `buffer` (entero ≥ 0, default 0) precarga esa cantidad de frames por adelantado |
 //! | `vision.create(ancho, alto)` | imagen | Imagen negra RGB nueva |
 //! | `vision.from_tensor(t, ancho, alto[, canales])` | imagen | Bytes 0..255 desde un tensor |
 //! | `vision.save(img, ruta)` | `bool` | Guarda según la extensión (`.bmp`, `.ppm`, `.pgm`, `.png`) |
@@ -66,7 +66,7 @@
 //! `for frame in video { ... }` (streaming, frame a frame) y en una
 //! comprehension (que lo drena hasta el final).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -2498,14 +2498,6 @@ impl LiveSource {
         }
     }
 
-    fn position(&self) -> usize {
-        match self {
-            LiveSource::Frames { pos, .. } => *pos,
-            LiveSource::Avi { pos, .. } => *pos,
-            LiveSource::Ffmpeg { pos, .. } => *pos,
-        }
-    }
-
     fn next_img(&mut self) -> Result<Option<Img>, String> {
         match self {
             LiveSource::Frames { paths, pos } => {
@@ -2681,6 +2673,12 @@ struct LiveVideo {
     /// quemados (ver `burn_stream_frames`): lo que `save_params`
     /// quema automáticamente al guardar los pesos.
     delivered: Vec<usize>,
+    /// Buffer de precarga (`live.on(ruta, buffer=N)`): frames ya
+    /// decodificados esperando su turno. 0 = al vuelo (default).
+    queue: VecDeque<Img>,
+    buffer_size: usize,
+    eof: bool,
+    delivered_count: usize,
 }
 
 fn lock_live_registry() -> Result<MutexGuard<'static, HashMap<usize, LiveVideo>>, String> {
@@ -2718,7 +2716,7 @@ fn live_meta(id: usize) -> Result<LiveMeta, String> {
     Ok(LiveMeta {
         label: live.label.clone(),
         total: live.source.total(),
-        pos: live.source.position(),
+        pos: live.delivered_count,
         closed: live.closed,
         width: live.width,
         height: live.height,
@@ -2764,7 +2762,22 @@ pub fn live_next_frame(id: usize) -> Result<Value, String> {
             live.label
         ));
     }
-    match live.source.next_img()? {
+    // Precarga hasta `buffer_size` frames por adelantado (con 0 no
+    // precarga nada: comportamiento al vuelo de siempre).
+    while live.queue.len() < live.buffer_size && !live.eof {
+        match live.source.next_img()? {
+            Some(img) => live.queue.push_back(img),
+            None => live.eof = true,
+        }
+    }
+    let next = if !live.queue.is_empty() {
+        live.queue.pop_front()
+    } else if live.eof {
+        None
+    } else {
+        live.source.next_img()?
+    };
+    match next {
         None => Ok(Value::Nil),
         Some(mut img) => {
             if img.path.is_none() {
@@ -2772,6 +2785,7 @@ pub fn live_next_frame(id: usize) -> Result<Value, String> {
             }
             live.width = Some(img.width);
             live.height = Some(img.height);
+            live.delivered_count += 1;
             let value = register(img);
             if let Value::Image(image_id) = value {
                 live.delivered.push(image_id);
@@ -3120,6 +3134,10 @@ fn open_ffmpeg(path: PathBuf, label: String) -> Result<LiveVideo, String> {
         },
         closed: false,
         delivered: Vec::new(),
+        queue: VecDeque::new(),
+        buffer_size: 0,
+        eof: false,
+        delivered_count: 0,
         width: Some(width),
         height: Some(height),
     })
@@ -3398,6 +3416,10 @@ fn open_live_path(text: &str) -> Result<LiveVideo, String> {
             source: LiveSource::Frames { paths, pos: 0 },
             closed: false,
             delivered: Vec::new(),
+            queue: VecDeque::new(),
+            buffer_size: 0,
+            eof: false,
+            delivered_count: 0,
             width: None,
             height: None,
         });
@@ -3429,6 +3451,10 @@ fn open_live_path(text: &str) -> Result<LiveVideo, String> {
                     },
                     closed: false,
                     delivered: Vec::new(),
+                    queue: VecDeque::new(),
+                    buffer_size: 0,
+                    eof: false,
+                    delivered_count: 0,
                     width,
                     height,
                 })
@@ -3456,6 +3482,10 @@ fn open_live_path(text: &str) -> Result<LiveVideo, String> {
             },
             closed: false,
             delivered: Vec::new(),
+            queue: VecDeque::new(),
+            buffer_size: 0,
+            eof: false,
+            delivered_count: 0,
             width: Some(img.width),
             height: Some(img.height),
         });
@@ -3463,9 +3493,47 @@ fn open_live_path(text: &str) -> Result<LiveVideo, String> {
     open_ffmpeg(path, text.to_string())
 }
 
-fn open_live(arg: &Value) -> Result<Value, String> {
+/// Segundo argumento de `live.on`: `buffer=60` (llega como model
+/// `{buffer := 60}`), un model de opciones, o un número pelado.
+/// 0 (default) = decodificar al vuelo, sin precargar.
+fn parse_buffer_option(arg: Option<&Value>) -> Result<usize, String> {
+    fn as_buffer(value: &Value) -> Result<usize, String> {
+        match value {
+            Value::Number(n) if *n >= 0 => Ok((*n as usize).min(1_000_000)),
+            Value::Number(n) => Err(format!(
+                "live.on: buffer no puede ser negativo (se obtuvo {})",
+                n
+            )),
+            Value::Decimal(d) if d.is_finite() && d.fract() == 0.0 && *d >= 0.0 => {
+                Ok((*d as usize).min(1_000_000))
+            }
+            Value::Decimal(d) => Err(format!(
+                "live.on: buffer debe ser un entero >= 0 (se obtuvo {})",
+                d
+            )),
+            other => Err(format!(
+                "live.on: el buffer debe ser un número entero >= 0, pero se obtuvo {}",
+                other.type_name()
+            )),
+        }
+    }
     match arg {
-        Value::Str(text) => Ok(register_live(open_live_path(text)?)),
+        None => Ok(0),
+        Some(Value::Model(fields)) => match fields.iter().find(|(k, _)| k == "buffer") {
+            Some((_, value)) => as_buffer(value),
+            None => Ok(0),
+        },
+        Some(other) => as_buffer(other),
+    }
+}
+
+fn open_live(arg: &Value, buffer: usize) -> Result<Value, String> {
+    match arg {
+        Value::Str(text) => {
+            let mut live = open_live_path(text)?;
+            live.buffer_size = buffer;
+            Ok(register_live(live))
+        }
         Value::List(items) => {
             if items.is_empty() {
                 return Err("live.on: la lista de frames está vacía".to_string());
@@ -3488,6 +3556,10 @@ fn open_live(arg: &Value) -> Result<Value, String> {
                 source: LiveSource::Frames { paths, pos: 0 },
                 closed: false,
                 delivered: Vec::new(),
+                queue: VecDeque::new(),
+                buffer_size: buffer,
+                eof: false,
+                delivered_count: 0,
                 width: None,
                 height: None,
             }))
@@ -3537,6 +3609,9 @@ pub fn live_method(id: usize, name: &str, args: &[Value]) -> Result<Value, Strin
                 .get_mut(&id)
                 .ok_or_else(|| format!("No existe un video con id {}", id))?;
             live.source.rewind()?;
+            live.queue.clear();
+            live.eof = false;
+            live.delivered_count = 0;
             live.closed = false;
             Ok(Value::Bool(true))
         }
@@ -3550,6 +3625,7 @@ pub fn live_method(id: usize, name: &str, args: &[Value]) -> Result<Value, Strin
             let live = registry
                 .get_mut(&id)
                 .ok_or_else(|| format!("No existe un video con id {}", id))?;
+            live.queue.clear();
             live.source.close_child();
             live.closed = true;
             Ok(Value::Bool(true))
@@ -3721,8 +3797,9 @@ pub fn call(id: &str, args: &[Value]) -> Result<Value, String> {
             histogram_tensor(&img)
         }
         "vision.live.on" => {
-            expect_arity("vision.live.on", args, 1)?;
-            open_live(&args[0])
+            expect_arity_range("vision.live.on", args, 1, 2)?;
+            let buffer = parse_buffer_option(args.get(1))?;
+            open_live(&args[0], buffer)
         }
         "vision.free" => {
             expect_arity("vision.free", args, 1)?;

@@ -1012,7 +1012,7 @@ decide el formato (`.bmp`, `.ppm`, `.pgm`, `.png`; guardar JPG no).
 | `vision.free(img)` / `img.liberar()` | `bool` | Libera la imagen del registro (RAM); `false` si ya no estaba (liberar dos veces no es error) |
 | `vision.memoria()` | `number` | Bytes de píxeles vivos ahora mismo en el registro de imágenes |
 | `vision.burn.video(x)` / `burn.video(x)` / `save.frames(x)` | `number` (quemados) | Quema (libera de RAM) los frames de un stream (`live.on`), un frame suelto, una lista, o los de una ruta (video/carpeta). El método `stream.quemar()` hace lo mismo sobre su stream |
-| `vision.live.on(ruta)` / `live.on(ruta)` | `video` | Abre un video como stream de frames: carpeta de imágenes, lista de rutas, una imagen, AVI MJPEG/DIB (decoder propio) o cualquier contenedor (mp4, mov, mkv…) vía `ffmpeg` si está en el PATH |
+| `vision.live.on(ruta[, buffer])` / `live.on(ruta, buffer=60)` | `video` | Abre un video como stream de frames: carpeta de imágenes, lista de rutas, una imagen, AVI MJPEG/DIB (decoder propio) o cualquier contenedor (mp4, mov, mkv…) vía `ffmpeg` si está en el PATH. `buffer` precarga esa cantidad de frames por adelantado (0 = al vuelo, default) |
 
 Métodos sobre una imagen: `tensor()`/`tensor_norm()`, `gray()` (grises),
 `rgb()` (3 canales), `resize(ancho, alto)`, `crop(x, y, ancho, alto)`

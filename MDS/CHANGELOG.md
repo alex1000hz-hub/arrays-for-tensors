@@ -67,6 +67,10 @@
   lista o ruta/carpeta), y **`save_params`/`guardar_int8` queman
   solos** los frames de los streams `live.on` abiertos al guardar
   los pesos. Usar una imagen quemada/liberada da error que lo explica.
+- **Buffer de precarga en `live.on`:** `live.on(video, buffer=60)`
+  (también `{buffer := 60}` o número pelado) decodifica por
+  adelantado hasta N frames; `posicion()` cuenta entregados y
+  quemar no descarta lo precargado. Default 0 = al vuelo.
 - **Categorías finas de error en `trial`:** las 60+ de la taxonomía
   (`ZeroFault`, `BadIndex`, `ShapeMismatch`, `FileMissing`,
   `BrokenSyntax`, `DeepRecursion`, `NativeCrash`…) como brazos

@@ -1635,7 +1635,21 @@ impl Parser {
                     let mut args: Vec<Expr> = Vec::new();
                     if !self.is(&TokenKind::RParen) {
                         loop {
-                            args.push(self.parse_expr()?);
+                            // `live.on(video, buffer=60)`: argumento nombrado
+                            // solo para `.on(...)`, se vuelve el model de
+                            // opciones {buffer := 60}.
+                            let arg = if member == "on"
+                                && matches!(self.peek_kind(), TokenKind::Identifier(w) if w == "buffer")
+                                && matches!(self.peek_kind_at(1), TokenKind::Assign)
+                            {
+                                self.advance(); // buffer
+                                self.advance(); // =
+                                let value = self.parse_expr()?;
+                                Expr::ModelLit(vec![("buffer".to_string(), value)])
+                            } else {
+                                self.parse_expr()?
+                            };
+                            args.push(arg);
                             if !self.consume_if(&TokenKind::Comma) {
                                 break;
                             }
