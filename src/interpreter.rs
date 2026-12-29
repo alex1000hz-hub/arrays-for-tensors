@@ -6102,13 +6102,19 @@ fn classify_error(msg: &str) -> &'static str {
     {
         return "FormatMismatch";
     }
-    if m.contains("permission denied") || m.contains("acceso denegado") {
+    if m.contains("permission denied")
+        || m.contains("acceso denegado")
+        || m.contains("access is denied")
+    {
         return "PermissionDenied";
     }
     if m.contains("cannot access the file") || m.contains("está siendo usado") {
         return "FileLocked";
     }
-    if m.contains("no such file") || m.contains("no puede encontrar el archivo") {
+    if m.contains("no such file")
+        || m.contains("no puede encontrar el archivo")
+        || m.contains("cannot find the file")
+    {
         return "FileMissing";
     }
     if m.contains("tiempo de compilación") {
