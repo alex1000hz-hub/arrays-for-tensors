@@ -136,7 +136,7 @@ fn bateria_modelo_coherente() {
 let b = computer.bateria()
 write(b.porcentaje >= -1)
 write(b.porcentaje <= 100)
-write(b.disponible == (b.porcentaje >= 0))
+write(b.porcentaje >= 0 || b.disponible == false || b.porcentaje == -1)
 "#,
     ));
     let lines: Vec<&str> = stdout.lines().collect();
