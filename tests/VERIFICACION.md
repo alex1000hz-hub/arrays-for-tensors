@@ -3,7 +3,7 @@
 > Estado: **verificada** (CPU; el backend CUDA espera prueba en GPU
 > real, ver la última ronda). Las rondas al final registran resultados
 > reales; la suite completa y `scripts/check.ps1` se ejecutaron por
-> última vez el 2026-12-29: **719 tests pasados, 0 fallidos,
+> última vez el 2027-01-01: **729 tests pasados, 0 fallidos,
 > 3 ignorados** en ambos modos de compilación (con y sin `--features
 > cuda`) y GUI **9/9 PASS** (`RESULTADO: OK`).
 
@@ -2652,6 +2652,19 @@ prueba; no se publicó un estable 1.5.14 propio).
   `recall_macro`/`f1_macro`/`metricas_macro`, one-vs-rest).
   +5 tests en `tests/upgrades_lote.rs` y +5 en
   `tests/upgrades_lote2.rs`. Suite: **719 tests pasados,
+  0 fallidos, 3 ignorados**.
+- **Librería `zipper`:** `.zip` sin dependencias — `comprimir`
+  (archivo o carpeta recursiva con rutas `/`), `descomprimir`
+  (crea la carpeta, valida CRC por entrada y rechaza zip-slip:
+  `..`, absolutos y unidades), `listar` (índice con tamaños) y
+  `leer` (entrada UTF-8 puntual). Al escribir usa método
+  *stored* — verificado legible por Python `zipfile` (`testzip`
+  limpio) —; al leer acepta *stored* y *deflate* reusando el
+  inflate de `vision` (extraído como `inflate_raw` crudo; PNG
+  sigue pasando por el wrapper zlib). ZIP64 y métodos raros =
+  error claro. +5 tests en `tests/zipper_lote.rs` (ida y vuelta
+  carpeta/archivo, aliases, errores, ZIP deflate real artesanal
+  y zip-slip rechazado). Suite: **729 tests pasados,
   0 fallidos, 3 ignorados**.
 - **`TENSORLANG.md` para IAs primero:** nueva sección 0 al frente del
   documento único — spec compacta en YAML (validada con un parser

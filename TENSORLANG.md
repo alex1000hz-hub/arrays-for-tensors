@@ -2,7 +2,7 @@
 
 > **Documento único y autocontenido sobre el lenguaje TensorLang (1.6.x).**
 > Subilo tal cual a Claude, ChatGPT u otro modelo: contiene la sintaxis
-> completa, los builtins, los tensores con autograd, las 19 librerías con
+> completa, los builtins, los tensores con autograd, las 20 librerías con
 > su API, comandos CLI/REPL, ejemplos ejecutables completos y los errores
 > típicos a evitar. No hace falta ningún otro archivo para generar
 > programas TensorLang correctos.
@@ -201,6 +201,7 @@ libraries_index:
   hiperbolic: "sinh/cosh/tanh + inversas, distancia_disco/punto_medio_disco/punto_en_geodesica/geodesica/extremos/paralelas_asintoticas/ultraparalela/angulos_triangulo/area_triangulo/area_poligono/angulo_paralelismo, distancia_semiplano/geodesica_semiplano, distancia_klein, conversiones disco<->semiplano<->klein<->hiperboloide, isometria_disco(+inversa), trasladar/escalar/invertir semiplano, triangulo_lados/triangulo_angulos"
   metrics: "sinh/cosh/tanh+inversas, media, promedio_ventana, perplejidad, bits_por_caracter/byte, gap, accuracy(+topk), entropia, mejor_val, grad_norm, norma_tras_clip, porcentaje_clip, norma_pesos, ratio_actualizacion, contar_explosiones, varianza, desviacion, pendiente, lr_cosine, lr_escalones, lr_exponencial, eval, split, pasos/tokens_por_segundo, eta, num_params, memoria_params, tamano_checkpoint, flops, epocas, tokens_vistos, exact_match, accuracy_por_categoria, accuracy_por_longitud, cer, wer, bleu, rouge_l, rouge1, palabras_validas, formato_correcto, longitud_promedio, porcentaje_al_limite, tasa_repeticion, distinct1/2, perplejidad_media, tokens_por_caracter, porcentaje_desconocidos, tokens_por_ejemplo, duplicados, fuga, distribucion_tokens, vocab_usado, error_absoluto_medio, precision, recall, f1, precision_macro, recall_macro, f1_macro, metricas_macro (desde matriz cuadrada), metricas_clasificacion, matriz_confusion, f1_palabras, f1_qa"
   optimizers: "prune/podar, ema_crear/crear_ema, ema_update/actualizar_ema, ema_apply/aplicar_ema, ema_restore/restaurar_ema, dropout, guardia, actualizar, parar, restaurar_mejor, cuantizar, desquantizar, guardar_int8, cargar_int8, a_f32, count_params/contar_parametros, resumen, tamano_bytes/tamano"
+  zipper: "comprimir(origen, destino)/compress -> model{destino,entradas,bytes_entrada,bytes_zip}, descomprimir(zip, carpeta)/extract -> model{carpeta,entradas,bytes_salida} (anti zip-slip), listar(zip) -> model{entradas[{nombre,tamano,comprimido,es_carpeta}],total,bytes_entrada,bytes_zip}, leer(zip, entrada) -> stringt; escritura stored, lectura stored/deflate"
 vision_live_and_memory:
   open: "live.on(fuente) o vision.live.on(fuente) -> video; fuente: stringt ruta (video | carpeta de imagenes | imagen suelta | .avi) o lista de rutas stringt"
   buffer: "live.on(fuente, buffer=N) o {buffer := N} o numero pelado: precarga N frames por adelantado (0 = al vuelo, default); posicion() cuenta entregados, no precargados"
@@ -1277,7 +1278,7 @@ driver (`libcuda`/`libnvrtc`).
 
 Se importan con `collect <lib>` (proxy lazy) o por miembro con
 `of <lib> collect <miembro>` (sección 5). Alias cortos tras el collect
-también valen (`collect time alias tm` + `tm.sleep(...)`). Las 19:
+también valen (`collect time alias tm` + `tm.sleep(...)`). Las 20:
 
 | Librería | Alias de `collect` | Qué es |
 |---|---|---|
@@ -1300,6 +1301,7 @@ también valen (`collect time alias tm` + `tm.sleep(...)`). Las 19:
 | `hiperbolic` | `hiperbolica` | geometría hiperbólica (-1): disco, semiplano, Klein, hiperboloide |
 | `metrics` | `metricas` | métricas de entrenamiento/evaluación y schedulers |
 | `optimizers` | `optimizadores`, `optimizar` | EMA, guardias de entrenamiento, dropout, int8 |
+| `zipper` | — | archivos `.zip`: comprimir, descomprimir, listar, leer |
 
 A continuación, la API completa de cada una (copia fiel de la
 documentación de librerías del proyecto).
@@ -2881,6 +2883,42 @@ Ejemplo completo: `../examples/hugging_face.tlang`
 tensorlang examples/hugging_face.tlang
 ```
 
+## `zipper`
+
+Archivos `.zip` sin dependencias, con `collect zipper`:
+
+| Llamada | Devuelve | Qué hace |
+|---|---|---|
+| `zipper.comprimir(origen, destino)` / `compress`, `crear` | `Model` | Empaqueta un archivo o una carpeta recursiva en un `.zip`: `destino`, `entradas`, `bytes_entrada`, `bytes_zip`. Las rutas internas usan `/`; una carpeta se guarda con su contenido como raíz |
+| `zipper.descomprimir(zip, carpeta)` / `extract`, `extraer` | `Model` | Extrae todo en `carpeta` (la crea): `carpeta`, `entradas`, `bytes_salida`. Rechaza entradas peligrosas (zip-slip: `..`, rutas absolutas o con unidad) |
+| `zipper.listar(zip)` / `list`, `indice` | `Model` | Índice: `entradas` (lista de Model `nombre`, `tamano`, `comprimido`, `es_carpeta`), `total`, `bytes_entrada`, `bytes_zip` |
+| `zipper.leer(zip, entrada)` / `read` | `stringt` | Contenido UTF-8 de una entrada puntual, sin descomprimir todo |
+
+Al **escribir** se usa siempre el método *stored* (0, sin comprimir):
+el ZIP es válido en cualquier lector (Explorer, `tar`, Python
+`zipfile` — verificado) y cada entrada guarda CRC32 propio. Al
+**leer** se aceptan *stored* y *deflate* (reusa el inflate de
+`vision`, el mismo de PNG); otros métodos y ZIP64 (más de 4 GiB o
+65535 entradas) dan error claro. La extracción valida el CRC de
+cada entrada antes de escribirla.
+
+```tlang
+collect zipper
+
+let c = zipper.comprimir("mi_carpeta", "respaldo.zip")
+write(c.entradas, c.bytes_zip)
+write(zipper.leer("respaldo.zip", "notas.txt"))
+let e = zipper.descomprimir("respaldo.zip", "extraido")
+write(e.bytes_salida)
+
+<end>
+```
+
+La implementación vive en `src/libraries/zipper.rs`; el inflate
+DEFLATE compartido está en `src/libraries/vision.rs`
+(`inflate_raw`, crudo sin envoltura zlib). Tests:
+`tests/zipper_lote.rs` (incluye un ZIP deflate real y un zip-slip).
+
 ## 7. Proyectos completos de ejemplo
 
 Programas enteros y ejecutables tal cual (también están en la carpeta
@@ -3086,5 +3124,5 @@ write("params guardados en modelo_mlp.json")
   sección CUDA del capítulo core.
 
 **Fin del documento.** Con esto alcanza para escribir cualquier
-programa TensorLang: lenguaje completo (cap. 3-5), las 19 librerías
+programa TensorLang: lenguaje completo (cap. 3-5), las 20 librerías
 (cap. 6) y proyectos ejecutables (cap. 7).

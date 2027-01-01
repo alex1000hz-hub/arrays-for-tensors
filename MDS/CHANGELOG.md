@@ -67,6 +67,12 @@
   lista o ruta/carpeta), y **`save_params`/`guardar_int8` queman
   solos** los frames de los streams `live.on` abiertos al guardar
   los pesos. Usar una imagen quemada/liberada da error que lo explica.
+- **Librería `zipper`:** `.zip` sin dependencias — `comprimir`
+  (archivo o carpeta recursiva; escribe método *stored*, válido en
+  cualquier lector), `descomprimir` (guarda anti zip-slip y
+  validación de CRC), `listar` y `leer` (una entrada UTF-8 sin
+  descomprimir todo). Al leer acepta *stored* y *deflate* (reusa
+  el inflate de PNG); ZIP64 y otros métodos dan error claro.
 - **Lote de upgrades de librerías:** `transformer.dropout(x, p)`
   (reescala `1/(1-p)`, respeta `semilla()`), `computer.uptime()` +
   `computer.bateria()` + RAM en macOS (sysctl), `vision` con

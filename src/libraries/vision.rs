@@ -841,17 +841,10 @@ fn inflate_block(
     Ok(())
 }
 
-fn inflate_zlib(data: &[u8]) -> Result<Vec<u8>, String> {
-    if data.len() < 2 {
-        return Err("zlib truncado".to_string());
-    }
-    if data[0] & 0x0F != 8 {
-        return Err("zlib: método de compresión no soportado".to_string());
-    }
-    if data[1] & 0x20 != 0 {
-        return Err("zlib con diccionario no soportado".to_string());
-    }
-    let mut reader = BitReader { data, bit_pos: 16 };
+/// DEFLATE crudo (sin envoltura zlib): lo usa ZIP (`zipper`) además
+/// del PNG. El stream termina en el bloque con `bfinal = 1`.
+pub(crate) fn inflate_raw(data: &[u8]) -> Result<Vec<u8>, String> {
+    let mut reader = BitReader { data, bit_pos: 0 };
     let mut out: Vec<u8> = Vec::new();
     loop {
         let bfinal = reader.bits(1)?;
@@ -949,6 +942,20 @@ fn inflate_zlib(data: &[u8]) -> Result<Vec<u8>, String> {
         }
     }
     Ok(out)
+}
+
+fn inflate_zlib(data: &[u8]) -> Result<Vec<u8>, String> {
+    if data.len() < 2 {
+        return Err("zlib truncado".to_string());
+    }
+    if data[0] & 0x0F != 8 {
+        return Err("zlib: método de compresión no soportado".to_string());
+    }
+    if data[1] & 0x20 != 0 {
+        return Err("zlib con diccionario no soportado".to_string());
+    }
+    // El Adler-32 final se ignora: el stream DEFLATE ya termina solo.
+    inflate_raw(&data[2..])
 }
 
 fn paeth(a: u8, b: u8, c: u8) -> u8 {

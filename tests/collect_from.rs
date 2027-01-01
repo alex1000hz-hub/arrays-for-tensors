@@ -199,7 +199,7 @@ fn wildcard_no_admite_alias() {
 #[test]
 fn wildcard_en_todas_las_librerias() {
     // El comodín tiene que funcionar (lazy: no ejecuta nada) en las
-    // 19 librerías importables.
+    // 20 librerías importables.
     for lib in [
         "computer",
         "cuda",
@@ -220,6 +220,7 @@ fn wildcard_en_todas_las_librerias() {
         "metrics",
         "optimizers",
         "formats",
+        "zipper",
     ] {
         let code = format!("of {} collect *\nwrite(\"ok\")\n", lib);
         let output = run_source("wildcard_todas", &code);

@@ -8,8 +8,8 @@ Lo que no se usa nunca se carga. Esto vale para las
 librerías actuales —`computer`, `cuda`, `time`, `bpe` (con `tokenizer` como alias),
 `transformer`, `paths`, `processing`, `notebooks`, `python`, `hugging_face`,
 `data`/`datos`, `constructors` (con `constructores` como alias), `vision`,
-`geometry`, `hiperbolic` (alias `hiperbolica`) y `metrics`
-(alias `metricas`)—: solo
+`geometry`, `hiperbolic` (alias `hiperbolica`), `metrics`
+(alias `metricas`) y `zipper`—: solo
 se carga lo que se usa.
 
 Un alias corto estilo Python también vale: `collect time alias tm`
@@ -1822,3 +1822,39 @@ Ejemplo completo: [`../examples/hugging_face.tlang`](../examples/hugging_face.tl
 ```sh
 tensorlang examples/hugging_face.tlang
 ```
+
+## `zipper`
+
+Archivos `.zip` sin dependencias, con `collect zipper`:
+
+| Llamada | Devuelve | Qué hace |
+|---|---|---|
+| `zipper.comprimir(origen, destino)` / `compress`, `crear` | `Model` | Empaqueta un archivo o una carpeta recursiva en un `.zip`: `destino`, `entradas`, `bytes_entrada`, `bytes_zip`. Las rutas internas usan `/`; una carpeta se guarda con su contenido como raíz |
+| `zipper.descomprimir(zip, carpeta)` / `extract`, `extraer` | `Model` | Extrae todo en `carpeta` (la crea): `carpeta`, `entradas`, `bytes_salida`. Rechaza entradas peligrosas (zip-slip: `..`, rutas absolutas o con unidad) |
+| `zipper.listar(zip)` / `list`, `indice` | `Model` | Índice: `entradas` (lista de Model `nombre`, `tamano`, `comprimido`, `es_carpeta`), `total`, `bytes_entrada`, `bytes_zip` |
+| `zipper.leer(zip, entrada)` / `read` | `stringt` | Contenido UTF-8 de una entrada puntual, sin descomprimir todo |
+
+Al **escribir** se usa siempre el método *stored* (0, sin comprimir):
+el ZIP es válido en cualquier lector (Explorer, `tar`, Python
+`zipfile` — verificado) y cada entrada guarda CRC32 propio. Al
+**leer** se aceptan *stored* y *deflate* (reusa el inflate de
+`vision`, el mismo de PNG); otros métodos y ZIP64 (más de 4 GiB o
+65535 entradas) dan error claro. La extracción valida el CRC de
+cada entrada antes de escribirla.
+
+```tlang
+collect zipper
+
+let c = zipper.comprimir("mi_carpeta", "respaldo.zip")
+write(c.entradas, c.bytes_zip)
+write(zipper.leer("respaldo.zip", "notas.txt"))
+let e = zipper.descomprimir("respaldo.zip", "extraido")
+write(e.bytes_salida)
+
+<end>
+```
+
+La implementación vive en `src/libraries/zipper.rs`; el inflate
+DEFLATE compartido está en `src/libraries/vision.rs`
+(`inflate_raw`, crudo sin envoltura zlib). Tests:
+`tests/zipper_lote.rs` (incluye un ZIP deflate real y un zip-slip).

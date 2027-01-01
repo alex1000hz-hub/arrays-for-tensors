@@ -17,6 +17,7 @@ pub mod time;
 pub mod tokenizer;
 pub mod transformer;
 pub mod vision;
+pub mod zipper;
 
 use crate::value::Value;
 
@@ -48,8 +49,9 @@ pub fn import(name: &str) -> Result<Vec<(String, Value)>, String> {
         "hiperbolic" | "hiperbolica" => Ok(hiperbolic::bindings()),
         "metrics" | "metricas" => Ok(metrics::bindings()),
         "optimizers" | "optimizadores" | "optimizar" => Ok(optimizers::bindings()),
+        "zipper" => Ok(zipper::bindings()),
         _ => Err(format!(
-            "Librería no encontrada: '{}'. Librerías disponibles: computer, cuda, bpe, tokenizer, transformer, paths, processing, notebooks, python, time, hugging_face, data/datos, formats/formatos, constructors/constructores, vision, geometry, hiperbolic, metrics, optimizers/optimizadores",
+            "Librería no encontrada: '{}'. Librerías disponibles: computer, cuda, bpe, tokenizer, transformer, paths, processing, notebooks, python, time, hugging_face, data/datos, formats/formatos, constructors/constructores, vision, geometry, hiperbolic, metrics, optimizers/optimizadores, zipper",
             name
         )),
     }
@@ -111,6 +113,8 @@ pub fn resolve_member(path: &str, member: &str) -> Result<Value, String> {
         || path.starts_with("optimizers.")
     {
         optimizers::resolve_member(path, member)
+    } else if path == "zipper" {
+        zipper::resolve_member(path, member)
     } else {
         Err(format!("La librería '{}' no tiene '{}'", path, member))
     }
@@ -157,6 +161,8 @@ pub fn call(id: &str, args: &[Value]) -> Result<Value, String> {
         metrics::call(id, args)
     } else if id.starts_with("optimizers.") {
         optimizers::call(id, args)
+    } else if id.starts_with("zipper.") {
+        zipper::call(id, args)
     } else {
         Err(format!("Función de librería no encontrada: '{}'", id))
     }
@@ -540,6 +546,7 @@ pub fn member_names(name: &str) -> Result<Vec<String>, String> {
             "reservadas",
             "es_reservada",
         ],
+        "zipper" => &["comprimir", "descomprimir", "listar", "leer"],
         _ => {
             return Err(format!(
                 "Librería no encontrada: '{}' (sin miembros para el comodín collect *)",
