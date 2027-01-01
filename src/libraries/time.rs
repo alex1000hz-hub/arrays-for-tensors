@@ -9,17 +9,148 @@
 //! | `time.fecha([ts])` | `Model` | Fecha UTC de `ts` (o de ahora): `anio`, `mes`, `dia`, `hora`, `minuto`, `segundo`, `dia_semana` (0 = lunes ... 6 = domingo) |
 //! | `time.formatear(ts, patron)` | `stringt` | `ts` formateado con `%Y %m %d %H %M %S %y %j %%` |
 //! | `time.desde_texto(texto[, patron])` | `decimal` | Timestamp de `texto`; sin patrón acepta `AAAA-MM-DD HH:MM:SS` y `AAAA-MM-DD` |
+//! | `time.cronometro()` | `cronometro` | Objeto medidor: `.transcurrido()`/`.elapsed()` segundos desde su creación, `.reiniciar()`/`.reset()` vuelve a cero y devuelve `nil`, `.vuelta()`/`.lap()` segundos desde la última vuelta (o desde el inicio) y reinicia la marca de vuelta |
+//! | `time.duracion(segundos)` | `Model` | Descompone segundos no negativos en `dias`, `horas`, `minutos`, `segundos` (resto < 60), `total_segundos` |
 //!
 //! `time.sleep` acepta `number` o `decimal` y exige un valor finito y no
 //! negativo (máximo 1 000 000 s). Devuelve `nil`, igual que `write`.
 //! Las fechas son UTC (sin zona horaria ni dependencias): conversión
 //! de calendario propia, válida antes y después de 1970.
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::value::Value;
 
-const TIME_MEMBERS: &str = "time, sleep, fecha, formatear, desde_texto";
+const TIME_MEMBERS: &str = "time, sleep, fecha, formatear, desde_texto, cronometro, duracion";
+const CRONO_METHODS: &str = "transcurrido, elapsed, reiniciar, reset, vuelta, lap, duracion_modelo";
+
+/// Cronómetros vivos (`time.cronometro()`): instante de creación y
+/// marca de la última vuelta, por id. Igual que el registro de
+/// imágenes de `vision`: el valor del lenguaje guarda solo el id.
+struct CronoState {
+    start: Instant,
+    lap_mark: Instant,
+}
+
+static CRONOS: OnceLock<Mutex<HashMap<usize, CronoState>>> = OnceLock::new();
+static NEXT_CRORO_ID: AtomicUsize = AtomicUsize::new(1);
+
+fn lock_cronos() -> Result<MutexGuard<'static, HashMap<usize, CronoState>>, String> {
+    CRONOS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .map_err(|_| "El registro de cronómetros está bloqueado por un error previo".to_string())
+}
+
+/// Crea un cronómetro nuevo y devuelve su `Value`.
+fn new_cronometro() -> Value {
+    let id = NEXT_CRORO_ID.fetch_add(1, Ordering::SeqCst);
+    if let Ok(mut map) = lock_cronos() {
+        let now = Instant::now();
+        map.insert(
+            id,
+            CronoState {
+                start: now,
+                lap_mark: now,
+            },
+        );
+    }
+    Value::Cronometro(id)
+}
+
+/// Texto corto de un cronómetro para `write(cronometro)`.
+pub fn describe_cronometro(id: usize) -> String {
+    match crono_snapshot(id) {
+        Ok(state) => format!("cronometro({}s)", state.start.elapsed().as_secs_f64()),
+        Err(_) => "cronometro(?)".to_string(),
+    }
+}
+
+/// Métodos de un cronómetro: `transcurrido()`/`elapsed()`,
+/// `reiniciar()`/`reset()` (devuelve nil), `vuelta()`/`lap()`
+/// (segundos desde la última vuelta o desde el inicio; actualiza la
+/// marca) y `duracion_modelo()` (Model como `time.duracion`).
+pub fn cronometro_method(id: usize, name: &str, args: &[Value]) -> Result<Value, String> {
+    expect_no_args(name, args)?;
+    match name {
+        "transcurrido" | "elapsed" | "tiempo" => {
+            let state = crono_snapshot(id)?;
+            Ok(Value::Decimal(state.start.elapsed().as_secs_f64()))
+        }
+        "reiniciar" | "reset" => {
+            let mut map = lock_cronos()?;
+            let state = map
+                .get_mut(&id)
+                .ok_or_else(|| "cronometro: este cronómetro ya no existe".to_string())?;
+            let now = Instant::now();
+            state.start = now;
+            state.lap_mark = now;
+            Ok(Value::Nil)
+        }
+        "vuelta" | "lap" => {
+            let mut map = lock_cronos()?;
+            let state = map
+                .get_mut(&id)
+                .ok_or_else(|| "cronometro: este cronómetro ya no existe".to_string())?;
+            let now = Instant::now();
+            let secs = now.duration_since(state.lap_mark).as_secs_f64();
+            state.lap_mark = now;
+            Ok(Value::Decimal(secs))
+        }
+        "duracion_modelo" => {
+            let state = crono_snapshot(id)?;
+            Ok(duracion_model(state.start.elapsed().as_secs_f64()))
+        }
+        _ => Err(format!(
+            "El cronómetro no tiene el método '{}'. Métodos disponibles: {}",
+            name, CRONO_METHODS
+        )),
+    }
+}
+
+/// Descompone segundos (>= 0) en días/horas/minutos/segundos.
+fn duracion_model(seconds: f64) -> Value {
+    let total = seconds.max(0.0);
+    let whole = total.floor() as i64;
+    let dias = whole / 86_400;
+    let horas = (whole % 86_400) / 3600;
+    let minutos = (whole % 3600) / 60;
+    let segs = whole % 60;
+    Value::Model(vec![
+        ("dias".to_string(), Value::Number(dias)),
+        ("horas".to_string(), Value::Number(horas)),
+        ("minutos".to_string(), Value::Number(minutos)),
+        ("segundos".to_string(), Value::Number(segs)),
+        ("total_segundos".to_string(), Value::Decimal(total)),
+    ])
+}
+
+fn crono_snapshot(id: usize) -> Result<CronoState, String> {
+    let map = lock_cronos()?;
+    map.get(&id)
+        .map(|s| CronoState {
+            start: s.start,
+            lap_mark: s.lap_mark,
+        })
+        .ok_or_else(|| {
+            "cronometro: este cronómetro ya no existe (el programa terminó o fue liberado)"
+                .to_string()
+        })
+}
+
+fn expect_no_args(name: &str, args: &[Value]) -> Result<(), String> {
+    if !args.is_empty() {
+        return Err(format!(
+            "'{}' espera 0 argumentos, pero recibió {}",
+            name,
+            args.len()
+        ));
+    }
+    Ok(())
+}
 
 /// Bindings que registra `collect time`.
 ///
@@ -39,6 +170,12 @@ pub fn resolve_member(path: &str, member: &str) -> Result<Value, String> {
         }
         ("time", "desde_texto") | ("time", "parse") => {
             Ok(Value::NativeFn("time.desde_texto".to_string()))
+        }
+        ("time", "cronometro") | ("time", "cronometer") | ("time", "stopwatch") => {
+            Ok(Value::NativeFn("time.cronometro".to_string()))
+        }
+        ("time", "duracion") | ("time", "duration") => {
+            Ok(Value::NativeFn("time.duracion".to_string()))
         }
         _ => Err(format!(
             "La librería '{}' no tiene '{}'. Disponibles en '{}': {}",
@@ -110,6 +247,25 @@ pub fn call(id: &str, args: &[Value]) -> Result<Value, String> {
                 None => parse_default(&texto)?,
             };
             Ok(Value::Decimal(ts))
+        }
+        "time.cronometro" => {
+            if !args.is_empty() {
+                return Err(format!(
+                    "time.cronometro espera 0 argumentos, pero recibió {}",
+                    args.len()
+                ));
+            }
+            Ok(new_cronometro())
+        }
+        "time.duracion" => {
+            if args.len() != 1 {
+                return Err(format!(
+                    "time.duracion espera 1 argumento (segundos), pero recibió {}",
+                    args.len()
+                ));
+            }
+            let seconds = expect_seconds_nonneg(&args[0], "time.duracion")?;
+            Ok(duracion_model(seconds))
         }
         _ => Err(format!(
             "Función de la librería 'time' no encontrada: '{}'",
@@ -406,6 +562,31 @@ fn parse_with(texto: &str, patron: &str) -> Result<f64, String> {
         + minute as i64 * 60
         + second as i64;
     Ok(ts as f64)
+}
+
+/// Segundos finitos >= 0 sin tope (para `time.duracion`).
+fn expect_seconds_nonneg(value: &Value, fname: &str) -> Result<f64, String> {
+    let seconds = match value {
+        Value::Number(number) => *number as f64,
+        Value::Decimal(dec) => *dec,
+        other => {
+            return Err(format!(
+                "{} espera un número de segundos, pero recibió {}",
+                fname,
+                other.type_name()
+            ))
+        }
+    };
+    if !seconds.is_finite() {
+        return Err(format!("{} espera un número finito de segundos", fname));
+    }
+    if seconds < 0.0 {
+        return Err(format!(
+            "{} espera segundos >= 0, pero recibió {}",
+            fname, seconds
+        ));
+    }
+    Ok(seconds)
 }
 
 fn expect_seconds(value: &Value) -> Result<f64, String> {

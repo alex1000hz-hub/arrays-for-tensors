@@ -13,6 +13,10 @@ use crate::value::Value;
 ///   let oh = datos.one_hot(ids, 10)            // tensor [len(ids), 10] con 1s
 ///   let loader = datos.dataloader(ds.x, ds.y, 32, true, 42)
 ///   let lote = loader.lote()                   // Model {x, y, indice}
+///   let texto = datos.a_json(model)            // JSON de un valor (Model/tensor/lista/número/stringt/bool/nil)
+///   let v = datos.desde_json(texto)            // inverso: objetos -> Model, arreglos -> tensor o lista, null -> nil
+///   datos.guardar_json(v, "x.json")            // escribe el archivo (devuelve true)
+///   let v2 = datos.leer_json("x.json")         // lee y parsea en un paso
 ///
 /// `csv`/`csv_text` aceptan comillas dobles, comas y saltos de línea
 /// dentro de comillas y `""` como comilla escapada. Asume primera fila
@@ -47,8 +51,20 @@ pub fn resolve_member(path: &str, member: &str) -> Result<Value, String> {
         ("data", "aumentar") | ("data", "augment") => {
             Ok(Value::NativeFn("data.aumentar".to_string()))
         }
+        ("data", "a_json") | ("data", "to_json") => {
+            Ok(Value::NativeFn("data.a_json".to_string()))
+        }
+        ("data", "desde_json") | ("data", "from_json") => {
+            Ok(Value::NativeFn("data.desde_json".to_string()))
+        }
+        ("data", "guardar_json") | ("data", "save_json") => {
+            Ok(Value::NativeFn("data.guardar_json".to_string()))
+        }
+        ("data", "leer_json") | ("data", "load_json") => {
+            Ok(Value::NativeFn("data.leer_json".to_string()))
+        }
         _ => Err(format!(
-            "La librería '{}' no tiene '{}'. En 'data/datos': csv, csv_text, shuffle, split, secuencias, one_hot, normalizar, aplicar, dataloader, aumentar",
+            "La librería '{}' no tiene '{}'. En 'data/datos': csv, csv_text, shuffle, split, secuencias, one_hot, normalizar, aplicar, dataloader, aumentar, a_json, desde_json, guardar_json, leer_json",
             path, member
         )),
     }
@@ -208,10 +224,165 @@ pub fn call(id: &str, args: &[Value]) -> Result<Value, String> {
             let modo = expect_string(&args[2], "datos.aumentar: el modo")?;
             aumentar(&x, &y, &modo, &args[3..])
         }
+        "data.a_json" => {
+            if args.len() != 1 {
+                return Err("datos.a_json espera (valor)".to_string());
+            }
+            Ok(Value::Str(value_to_json(&args[0])?))
+        }
+        "data.desde_json" => {
+            if args.len() != 1 {
+                return Err("datos.desde_json espera (texto)".to_string());
+            }
+            let text = expect_string(&args[0], "El texto de datos.desde_json")?;
+            let parsed = crate::libraries::notebooks::parse_note_json(&text).map_err(|e| {
+                e.replace("JSON de nota inválido", "datos.desde_json: JSON inválido")
+            })?;
+            Ok(json_to_value(&parsed)?)
+        }
+        "data.guardar_json" => {
+            if args.len() != 2 {
+                return Err("datos.guardar_json espera (valor, ruta)".to_string());
+            }
+            let route = expect_string(&args[1], "La ruta de datos.guardar_json")?;
+            let json = value_to_json(&args[0])?;
+            std::fs::write(&route, format!("{}\n", json)).map_err(|e| {
+                format!(
+                    "datos.guardar_json: no se pudo escribir '{}': {}",
+                    route, e
+                )
+            })?;
+            Ok(Value::Bool(true))
+        }
+        "data.leer_json" => {
+            if args.len() != 1 {
+                return Err("datos.leer_json espera (ruta)".to_string());
+            }
+            let route = expect_string(&args[0], "La ruta de datos.leer_json")?;
+            let text = std::fs::read_to_string(&route).map_err(|e| {
+                format!(
+                    "datos.leer_json: no se pudo leer '{}': {}",
+                    route, e
+                )
+            })?;
+            let parsed = crate::libraries::notebooks::parse_note_json(&text).map_err(|e| {
+                e.replace("JSON de nota inválido", "datos.leer_json: JSON inválido")
+            })?;
+            Ok(json_to_value(&parsed)?)
+        }
         _ => Err(format!(
-            "Función de librería no encontrada: '{}'. Disponibles: data.csv, data.csv_text, data.shuffle, data.split, data.secuencias, data.one_hot, data.normalizar, data.aplicar, data.dataloader, data.aumentar",
+            "Función de librería no encontrada: '{}'. Disponibles: data.csv, data.csv_text, data.shuffle, data.split, data.secuencias, data.one_hot, data.normalizar, data.aplicar, data.dataloader, data.aumentar, data.a_json, data.desde_json, data.guardar_json, data.leer_json",
             id
         )),
+    }
+}
+
+/// Convierte un `Value` del lenguaje a texto JSON. Model -> objeto,
+/// tensor -> arreglo anidado según su forma, lista -> arreglo
+/// (los elementos no serializables van como texto descriptivo vía
+/// `write`-like), número/decimal -> número, stringt -> stringt
+/// escapado, bool -> true/false, nil -> null. El resto (fn, imagen,
+/// video, librería) es error claro: no tiene representación JSON.
+fn value_to_json(value: &Value) -> Result<String, String> {
+    use crate::libraries::notebooks::{format_json_number, json_escape, tensor_to_json};
+    match value {
+        Value::Nil => Ok("null".to_string()),
+        Value::Bool(flag) => Ok(flag.to_string()),
+        Value::Number(number) => Ok(number.to_string()),
+        Value::Decimal(dec) => Ok(format_json_number(*dec)),
+        Value::Str(text) => Ok(format!("\"{}\"", json_escape(text))),
+        Value::Tensor(tensor) => Ok(tensor_to_json(tensor)),
+        Value::Model(fields) => {
+            let parts: Vec<String> = fields
+                .iter()
+                .map(|(key, item)| {
+                    Ok(format!(
+                        "\"{}\": {}",
+                        json_escape(key),
+                        value_to_json(item)?
+                    ))
+                })
+                .collect::<Result<Vec<_>, String>>()?;
+            Ok(format!("{{{}}}", parts.join(", ")))
+        }
+        Value::List(items) => {
+            let parts: Vec<String> = items
+                .iter()
+                .map(value_to_json)
+                .collect::<Result<Vec<_>, String>>()?;
+            Ok(format!("[{}]", parts.join(", ")))
+        }
+        other => Err(format!(
+            "datos.a_json: un valor de tipo {} no tiene representación JSON",
+            other.type_name()
+        )),
+    }
+}
+
+/// Convierte el árbol JSON parseado (`NoteJson`) de vuelta a `Value`:
+/// objeto -> Model, arreglo -> tensor cuando es numérico y regular
+/// (mismo criterio que las notas) o lista en caso contrario,
+/// null -> nil, stringt/bool igual, entero -> number, resto ->
+/// decimal.
+fn json_to_value(node: &crate::libraries::notebooks::NoteJson) -> Result<Value, String> {
+    use crate::libraries::notebooks::{json_val_to_tensor, NoteJson};
+    fn is_integer(number: f64) -> bool {
+        number.is_finite()
+            && number.fract() == 0.0
+            && number >= i64::MIN as f64
+            && number <= i64::MAX as f64
+    }
+    match node {
+        NoteJson::Null => Ok(Value::Nil),
+        NoteJson::Bool(flag) => Ok(Value::Bool(*flag)),
+        NoteJson::Num(number) => {
+            if is_integer(*number) {
+                Ok(Value::Number(*number as i64))
+            } else {
+                Ok(Value::Decimal(*number))
+            }
+        }
+        NoteJson::Str(text) => Ok(Value::Str(text.clone())),
+        NoteJson::Obj(fields) => {
+            let mut model = Vec::with_capacity(fields.len());
+            for (key, item) in fields {
+                model.push((key.clone(), json_to_value(item)?));
+            }
+            Ok(Value::Model(model))
+        }
+        NoteJson::Arr(items) => {
+            let tensor = json_val_to_tensor(&to_json_val(node));
+            match tensor {
+                Ok(tensor)
+                    if items.iter().all(|item| {
+                        matches!(item, NoteJson::Num(_)) || matches!(item, NoteJson::Arr(_))
+                    }) =>
+                {
+                    Ok(Value::Tensor(tensor))
+                }
+                _ => {
+                    let mut list = Vec::with_capacity(items.len());
+                    for item in items {
+                        list.push(json_to_value(item)?);
+                    }
+                    Ok(Value::List(list))
+                }
+            }
+        }
+    }
+}
+
+/// `NoteJson` (parseo completo) -> `JsonVal` (solo números/arreglos,
+/// el formato que ya entiende `json_val_to_tensor`). Devuelve None
+/// si hay strings/bools/null/objetos adentro.
+fn to_json_val(
+    node: &crate::libraries::notebooks::NoteJson,
+) -> crate::libraries::notebooks::JsonVal {
+    use crate::libraries::notebooks::{JsonVal, NoteJson};
+    match node {
+        NoteJson::Num(number) => JsonVal::Num(*number),
+        NoteJson::Arr(items) => JsonVal::Arr(items.iter().map(to_json_val).collect()),
+        _ => JsonVal::Num(0.0),
     }
 }
 

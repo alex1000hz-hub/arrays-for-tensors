@@ -450,6 +450,26 @@ pub fn relu(x: &Tensor) -> Tensor {
     x.unary_op(UnaryKind::Relu)
 }
 
+/// Dropout clásico: apaga cada valor con probabilidad `p` (debe estar
+/// en `[0, 1)`, validado por la librería) y reescala los que quedan
+/// por `1/(1-p)` para conservar la esperanza. El azar sale de
+/// `Tensor::rand`, así respeta la semilla global (`semilla(n)`).
+pub fn dropout(x: &Tensor, p: f64) -> Tensor {
+    debug_assert!((0.0..1.0).contains(&p), "dropout: p fuera de rango");
+    if p <= 0.0 {
+        return x.clone();
+    }
+    let mask = Tensor::rand(x.shape().to_vec());
+    let scale = 1.0 / (1.0 - p);
+    let data: Vec<f64> = x
+        .data()
+        .iter()
+        .zip(mask.data())
+        .map(|(v, u)| if *u >= p { v * scale } else { 0.0 })
+        .collect();
+    make(data, x.shape().to_vec()).to_dtype_device(x.dtype(), x.device())
+}
+
 /// Sigmoide elemento a elemento: `1 / (1 + exp(-x))`, estable.
 pub fn sigmoid(x: &Tensor) -> Tensor {
     x.unary_op(UnaryKind::Sigmoid)

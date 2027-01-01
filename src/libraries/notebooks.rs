@@ -366,7 +366,7 @@ fn try_aft_tensor_eval(formula: &str) -> Option<Value> {
 /* -------- Notas .note: JSON mínimo con celdas múltiples -------- */
 
 #[derive(Clone, Debug)]
-enum NoteJson {
+pub(crate) enum NoteJson {
     Null,
     Bool(bool),
     Num(f64),
@@ -375,7 +375,7 @@ enum NoteJson {
     Obj(Vec<(String, NoteJson)>),
 }
 
-fn parse_note_json(text: &str) -> Result<NoteJson, String> {
+pub(crate) fn parse_note_json(text: &str) -> Result<NoteJson, String> {
     let chars: Vec<char> = text.chars().collect();
     let mut pos = 0usize;
     skip_note_ws(&chars, &mut pos);
@@ -522,7 +522,7 @@ fn parse_note_json_value_depth(
     }
 }
 
-fn note_json_to_string(node: &NoteJson) -> String {
+pub(crate) fn note_json_to_string(node: &NoteJson) -> String {
     match node {
         NoteJson::Null => "null".to_string(),
         NoteJson::Bool(flag) => flag.to_string(),

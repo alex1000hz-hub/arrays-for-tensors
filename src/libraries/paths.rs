@@ -81,8 +81,8 @@ pub fn resolve_member(path: &str, member: &str) -> Result<Value, String> {
         ("paths", "is_file") => "paths.is_file",
         ("paths", "is_dir") => "paths.is_dir",
         ("paths", "list") => "paths.list",
-        ("paths", "read") => "paths.read",
-        ("paths", "write") => "paths.write",
+        ("paths", "read") | ("paths", "leer") => "paths.read",
+        ("paths", "write") | ("paths", "escribir") => "paths.write",
         ("paths", "mkdir") => "paths.mkdir",
         ("paths", "remove") => "paths.remove",
         ("paths", "metadata") => "paths.metadata",
@@ -218,7 +218,9 @@ pub fn call(id: &str, args: &[Value]) -> Result<Value, String> {
             let text = expect_str(&args[0], "paths.read")?;
             let content = std::fs::read_to_string(&text)
                 .map_err(|e| format!("No se pudo leer el archivo '{}': {}", text, e))?;
-            Ok(Value::Str(content))
+            // Tolerar BOM UTF-8 inicial (muchos editores de Windows).
+            let content = content.strip_prefix('\u{FEFF}').unwrap_or(&content);
+            Ok(Value::Str(content.to_string()))
         }
         "paths.write" => {
             expect_arity("paths.write", args, 2)?;

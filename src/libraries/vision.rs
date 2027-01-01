@@ -37,7 +37,10 @@
 //! | `rgb()` | Pasa a 3 canales replicando el gris |
 //! | `resize(ancho, alto)` | Redimensiona (vecino más cercano) |
 //! | `crop(x, y, ancho, alto)` | Recorta un rectángulo (x = columna, y = fila, desde 0) |
+//! | `rotar([grados])` / `rotate([grados])` | Rota 90° horarios sin argumento (180/270 o negativos también valen; múltiplos de 90) |
 //! | `flip_h()` / `flip_v()` | Espeja horizontal / voltea vertical |
+//! | `invertir()` / `invert()` | Negativo: cada canal pasa a `255 - v` |
+//! | `contraste(factor)` / `contrast(factor)` | Contraste alrededor del promedio de grises (1 = igual, 0 = todo al promedio, 2 = doble) |
 //! | `brightness(factor)` | Multiplica el brillo (1 = igual, 0.5 = mitad, 0 = negro) |
 //! | `blur(radio)` | Difumina con caja separable (~radio en píxeles) |
 //! | `edges()` | Bordes Sobel en escala de grises |
@@ -83,7 +86,7 @@ static NEXT_ID: AtomicUsize = AtomicUsize::new(1);
 const MAX_PIXELS: usize = 50_000_000;
 const MEMBERS: &str =
     "load, create, from_tensor, save, describe, stats, tensor, tensor_norm, histogram, live, free, memoria, burn";
-const METHOD_NAMES: &str = "tensor, tensor_norm, gray, rgb, resize, crop, flip_h, flip_v, brightness, blur, edges, pixel, set_pixel, mean, describe, stats, histogram, clone, save, liberar";
+const METHOD_NAMES: &str = "tensor, tensor_norm, gray, rgb, resize, crop, rotar, flip_h, flip_v, invertir, contraste, brightness, blur, edges, pixel, set_pixel, mean, describe, stats, histogram, clone, save, liberar";
 const LIVE_METHOD_NAMES: &str =
     "siguiente, next, total, posicion, restan, todos, reiniciar, quemar, cerrar";
 const IMAGE_EXTS: &[&str] = &["bmp", "png", "jpg", "jpeg", "ppm", "pgm", "pnm"];
@@ -2110,6 +2113,92 @@ fn flip_v(img: &Img) -> Img {
     }
 }
 
+/// Rota `quarter` vueltas de 90° en sentido horario (0..3, ya
+/// normalizado por el llamador). 1 cuarto = 90° horarios.
+fn rotate_quarter(img: &Img, quarter: u32) -> Img {
+    let channels = img.channels;
+    let quarter = quarter % 4;
+    if quarter == 0 {
+        return Img {
+            path: None,
+            ..img.clone()
+        };
+    }
+    let (out_w, out_h) = if quarter == 2 {
+        (img.width, img.height)
+    } else {
+        (img.height, img.width)
+    };
+    let mut data = vec![0u8; img.data.len()];
+    for y in 0..img.height {
+        for x in 0..img.width {
+            let (dx, dy) = match quarter {
+                1 => (img.height - 1 - y, x),
+                2 => (img.width - 1 - x, img.height - 1 - y),
+                _ => (y, img.width - 1 - x),
+            };
+            let src = img.index(x, y);
+            let dst = (dy * out_w + dx) * channels;
+            data[dst..dst + channels].copy_from_slice(&img.data[src..src + channels]);
+        }
+    }
+    Img {
+        width: out_w,
+        height: out_h,
+        channels,
+        data,
+        path: None,
+    }
+}
+
+fn invert(img: &Img) -> Img {
+    Img {
+        path: None,
+        data: img.data.iter().map(|v| 255 - v).collect(),
+        ..img.clone()
+    }
+}
+
+/// Contraste alrededor del promedio de grises de la imagen:
+/// `v' = promedio + (v - promedio) * factor`, recortado a 0..255.
+fn adjust_contrast(img: &Img, factor: f64) -> Img {
+    if img.data.is_empty() {
+        return Img {
+            path: None,
+            ..img.clone()
+        };
+    }
+    let (sum, count) = if img.channels == 1 {
+        (
+            img.data.iter().map(|&v| v as f64).sum::<f64>(),
+            img.data.len() as f64,
+        )
+    } else {
+        let mut sum = 0.0f64;
+        let mut count = 0.0f64;
+        for px in img.data.chunks_exact(img.channels) {
+            let gray = 0.299 * px[0] as f64 + 0.587 * px[1] as f64 + 0.114 * px[2] as f64;
+            sum += gray;
+            count += 1.0;
+        }
+        (sum, count)
+    };
+    let mean = sum / count.max(1.0);
+    let data = img
+        .data
+        .iter()
+        .map(|&v| {
+            let adjusted = mean + (v as f64 - mean) * factor;
+            adjusted.round().clamp(0.0, 255.0) as u8
+        })
+        .collect();
+    Img {
+        path: None,
+        data,
+        ..img.clone()
+    }
+}
+
 fn adjust_brightness(img: &Img, factor: f64) -> Img {
     let data = img
         .data
@@ -3873,6 +3962,37 @@ pub fn method(id: usize, name: &str, args: &[Value]) -> Result<Value, String> {
             let width = value_to_usize(&args[2], "crop: el ancho")?;
             let height = value_to_usize(&args[3], "crop: el alto")?;
             derived(crop(&img, x, y, width, height)?)
+        }
+        "rotar" | "rotate" | "girar" => {
+            expect_arity_range(name, args, 0, 1)?;
+            let degrees = if args.is_empty() {
+                90.0
+            } else {
+                value_to_f64(&args[0], "rotar: los grados")?
+            };
+            if !degrees.is_finite() || (degrees / 90.0).fract() != 0.0 {
+                return Err(format!(
+                    "rotar: los grados deben ser múltiplo de 90 (se obtuvo {}); 90 = un cuarto de vuelta horario",
+                    degrees
+                ));
+            }
+            let quarter = (degrees / 90.0) as i64;
+            derived(rotate_quarter(&img, quarter.rem_euclid(4) as u32))
+        }
+        "invertir" | "invert" | "negativo" => {
+            expect_arity(name, args, 0)?;
+            derived(invert(&img))
+        }
+        "contraste" | "contrast" => {
+            expect_arity(name, args, 1)?;
+            let factor = value_to_f64(&args[0], "contraste: el factor")?;
+            if !factor.is_finite() || factor < 0.0 {
+                return Err(format!(
+                    "contraste: el factor debe ser un número mayor o igual que cero (se obtuvo {})",
+                    factor
+                ));
+            }
+            derived(adjust_contrast(&img, factor))
         }
         "flip_h" | "espejo" | "mirror" => {
             expect_arity(name, args, 0)?;

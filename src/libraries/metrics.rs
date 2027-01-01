@@ -25,7 +25,7 @@ use std::collections::{HashMap, HashSet};
 use crate::tensor::Tensor;
 use crate::value::Value;
 
-const MEMBERS: &str = "sinh, cosh, tanh, asinh, acosh, atanh, media, promedio_ventana, perplejidad, bits_por_caracter, bits_por_byte, gap, accuracy, accuracy_topk, entropia, mejor_val, grad_norm, norma_tras_clip, porcentaje_clip, norma_pesos, ratio_actualizacion, contar_explosiones, varianza, desviacion, pendiente, lr_cosine, lr_escalones, lr_exponencial, eval, split, pasos_por_segundo, tokens_por_segundo, eta, num_params, memoria_params, tamano_checkpoint, flops, epocas, tokens_vistos, exact_match, accuracy_por_categoria, accuracy_por_longitud, cer, wer, bleu, rouge1, rouge_l, palabras_validas, formato_correcto, longitud_promedio, porcentaje_al_limite, tasa_repeticion, distinct1, distinct2, perplejidad_media, tokens_por_caracter, porcentaje_desconocidos, tokens_por_ejemplo, duplicados, fuga, distribucion_tokens, vocab_usado, error_absoluto_medio, error_relativo_medio, precision, recall, f1, metricas_clasificacion, matriz_confusion, f1_palabras, f1_qa";
+const MEMBERS: &str = "sinh, cosh, tanh, asinh, acosh, atanh, media, promedio_ventana, perplejidad, bits_por_caracter, bits_por_byte, gap, accuracy, accuracy_topk, entropia, mejor_val, grad_norm, norma_tras_clip, porcentaje_clip, norma_pesos, ratio_actualizacion, contar_explosiones, varianza, desviacion, pendiente, lr_cosine, lr_escalones, lr_exponencial, eval, split, pasos_por_segundo, tokens_por_segundo, eta, num_params, memoria_params, tamano_checkpoint, flops, epocas, tokens_vistos, exact_match, accuracy_por_categoria, accuracy_por_longitud, cer, wer, bleu, rouge1, rouge_l, palabras_validas, formato_correcto, longitud_promedio, porcentaje_al_limite, tasa_repeticion, distinct1, distinct2, perplejidad_media, tokens_por_caracter, porcentaje_desconocidos, tokens_por_ejemplo, duplicados, fuga, distribucion_tokens, vocab_usado, error_absoluto_medio, error_relativo_medio, precision, recall, f1, precision_macro, recall_macro, f1_macro, metricas_macro, metricas_clasificacion, matriz_confusion, f1_palabras, f1_qa";
 
 // ---------------------------------------------------------------------------
 // Bindings y resolución (proxy lazy)
@@ -130,6 +130,12 @@ pub fn resolve_member(path: &str, member: &str) -> Result<Value, String> {
         ("metrics", "precision") | ("metrics", "precisao") => "metrics.precision",
         ("metrics", "recall") => "metrics.recall",
         ("metrics", "f1") => "metrics.f1",
+        ("metrics", "precision_macro") | ("metrics", "macro_precision") => {
+            "metrics.precision_macro"
+        }
+        ("metrics", "recall_macro") | ("metrics", "macro_recall") => "metrics.recall_macro",
+        ("metrics", "f1_macro") | ("metrics", "macro_f1") => "metrics.f1_macro",
+        ("metrics", "metricas_macro") | ("metrics", "macro_metrics") => "metrics.metricas_macro",
         ("metrics", "metricas_clasificacion") | ("metrics", "classification_metrics") => {
             "metrics.metricas_clasificacion"
         }
@@ -1620,6 +1626,20 @@ pub fn call(id: &str, args: &[Value]) -> Result<Value, String> {
                 .map_err(|e| format!("metrics.matriz_confusion: {}", e))?;
             Ok(Value::Tensor(tensor))
         }
+        "metrics.precision_macro"
+        | "metrics.recall_macro"
+        | "metrics.f1_macro"
+        | "metrics.metricas_macro" => {
+            expect_arity(id, args, 1)?;
+            let rows = expect_ranked(&args[0], id)?;
+            let macro_row = macro_metrics(&rows).map_err(|e| format!("{}: {}", id, e))?;
+            match id {
+                "metrics.precision_macro" => Ok(num(row_of(&macro_row, "precision"))),
+                "metrics.recall_macro" => Ok(num(row_of(&macro_row, "recall"))),
+                "metrics.f1_macro" => Ok(num(row_of(&macro_row, "f1"))),
+                _ => Ok(model(macro_row)),
+            }
+        }
         "metrics.f1_palabras" => {
             expect_arity("metrics.f1_palabras", args, 2)?;
             let pred = expect_str(&args[0], "metrics.f1_palabras: la prediccion")?;
@@ -1643,6 +1663,64 @@ pub fn call(id: &str, args: &[Value]) -> Result<Value, String> {
         }
         _ => Err(format!("Función de librería no encontrada: '{}'", id)),
     }
+}
+
+/// Promedios macro (media simple entre clases) desde una matriz de
+/// confusión cuadrada (filas = clase real, columnas = predicha),
+/// como la que devuelve `matriz_confusion`. Cada clase se trata
+/// como positiva contra el resto (one-vs-rest): precisión de la
+/// clase c = M[c][c] / suma de la columna c; recall = M[c][c] /
+/// suma de la fila c; F1 armónico. Clase sin soporte ni predicción
+/// cuenta 0 en precisión/recall (queda incluida en el promedio).
+fn macro_metrics(rows: &[Vec<f64>]) -> Result<Vec<(&'static str, Value)>, String> {
+    let n = rows.len();
+    if n == 0 {
+        return Err("la matriz esta vacia".to_string());
+    }
+    if rows.iter().any(|row| row.len() != n) {
+        return Err(format!(
+            "la matriz debe ser cuadrada ({} filas, pero alguna fila tiene otro largo)",
+            n
+        ));
+    }
+    if rows.iter().flatten().any(|v| !v.is_finite() || *v < 0.0) {
+        return Err("la matriz no puede tener valores negativos ni no finitos".to_string());
+    }
+    let (mut sp, mut sr, mut sf) = (0.0f64, 0.0f64, 0.0f64);
+    for c in 0..n {
+        let tp = rows[c][c];
+        let col_sum: f64 = (0..n).map(|r| rows[r][c]).sum();
+        let row_sum: f64 = rows[c].iter().sum();
+        let precision = if col_sum == 0.0 { 0.0 } else { tp / col_sum };
+        let recall = if row_sum == 0.0 { 0.0 } else { tp / row_sum };
+        let f1 = if precision + recall == 0.0 {
+            0.0
+        } else {
+            2.0 * precision * recall / (precision + recall)
+        };
+        sp += precision;
+        sr += recall;
+        sf += f1;
+    }
+    let n_f = n as f64;
+    Ok(vec![
+        ("precision", num(sp / n_f)),
+        ("recall", num(sr / n_f)),
+        ("f1", num(sf / n_f)),
+        ("clases", Value::Number(n as i64)),
+    ])
+}
+
+fn row_of(fields: &[(&str, Value)], name: &str) -> f64 {
+    fields
+        .iter()
+        .find(|(key, _)| *key == name)
+        .map(|(_, value)| match value {
+            Value::Decimal(d) => *d,
+            Value::Number(n) => *n as f64,
+            _ => 0.0,
+        })
+        .unwrap_or(0.0)
 }
 
 fn word_f1(pred: &[String], real: &[String]) -> f64 {

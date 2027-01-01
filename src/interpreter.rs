@@ -3982,6 +3982,10 @@ impl<'a> Interpreter<'a> {
                     let id = *id;
                     return crate::libraries::vision::live_method(id, name, &evaluated_args);
                 }
+                if let Value::Cronometro(id) = &receiver_value {
+                    let id = *id;
+                    return crate::libraries::time::cronometro_method(id, name, &evaluated_args);
+                }
                 if let Value::Str(text) = &receiver_value {
                     return string_method(text, name, &evaluated_args);
                 }
@@ -5593,6 +5597,15 @@ impl<'a> Interpreter<'a> {
             Value::File(id) => crate::files::property(id, member),
             Value::Image(id) => crate::libraries::vision::property(id, member),
             Value::LiveVideo(id) => crate::libraries::vision::live_property(id, member),
+            Value::Cronometro(id) => match member {
+                "transcurrido" | "elapsed" | "tiempo" => {
+                    crate::libraries::time::cronometro_method(id, member, &[])
+                }
+                _ => Err(format!(
+                    "'cronometro' no tiene la propiedad '{}'. Propiedades: transcurrido. Métodos: transcurrido, reiniciar, vuelta, duracion_modelo",
+                    member
+                )),
+            },
             Value::Var(handle) => {
                 let data = handle.borrow().data.clone();
                 match member {

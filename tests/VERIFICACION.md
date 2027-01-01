@@ -3,7 +3,7 @@
 > Estado: **verificada** (CPU; el backend CUDA espera prueba en GPU
 > real, ver la última ronda). Las rondas al final registran resultados
 > reales; la suite completa y `scripts/check.ps1` se ejecutaron por
-> última vez el 2026-12-24: **695 tests pasados, 0 fallidos,
+> última vez el 2026-12-29: **719 tests pasados, 0 fallidos,
 > 3 ignorados** en ambos modos de compilación (con y sin `--features
 > cuda`) y GUI **9/9 PASS** (`RESULTADO: OK`).
 
@@ -2635,6 +2635,24 @@ prueba; no se publicó un estable 1.5.14 propio).
   rangos y especificadores desconocidos con error claro. +3 tests
   unitarios y +5 de integración en `tests/time_fechas.rs`.
   Suite: **695 tests pasados, 0 fallidos, 3 ignorados**.
+- **Lote de upgrades de librerías (sin tocar el trabajo paralelo de
+  bpe/tokenizer):** `transformer.dropout(x, p)` (máscara del RNG
+  global — respeta `semilla()` —, reescala `1/(1-p)`, `p` en `[0, 1)`),
+  `computer.uptime()` + `computer.bateria()` (`GetSystemPowerStatus`
+  en Windows, `/sys/class/power_supply` en Linux; no disponible en
+  macOS) y RAM macOS por `sysctl`, `vision` con `rotar([grados])`
+  (múltiplos de 90°), `invertir()` y `contraste(factor)` (alrededor
+  del promedio de grises), JSON en `data` (`a_json`/`desde_json`/
+  `guardar_json`/`leer_json` reusando el parser completo de
+  `notebooks`; arreglos numéricos regulares → tensor), `time`
+  con objeto `cronometro` (`transcurrido`/`reiniciar`/`vuelta`,
+  variante `Value::Cronometro` propia) y `duracion(segundos)`,
+  `paths.read` tolera BOM UTF-8 (+ alias `leer`/`escribir`), y
+  `metrics` macro desde la matriz cuadrada (`precision_macro`/
+  `recall_macro`/`f1_macro`/`metricas_macro`, one-vs-rest).
+  +5 tests en `tests/upgrades_lote.rs` y +5 en
+  `tests/upgrades_lote2.rs`. Suite: **719 tests pasados,
+  0 fallidos, 3 ignorados**.
 - **`TENSORLANG.md` para IAs primero:** nueva sección 0 al frente del
   documento único — spec compacta en YAML (validada con un parser
   YAML real: 22 claves de primer nivel, índice de las 19 librerías),

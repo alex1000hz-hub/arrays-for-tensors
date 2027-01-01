@@ -16,6 +16,7 @@ const FUNCTIONS: &[&str] = &[
     "gelu",
     "sigmoid",
     "relu",
+    "dropout", // dropout(x, p): apaga con prob. p y reescala 1/(1-p); respeta semilla()
     "attention",
     "attention_causal",
     "multihead_attention",
@@ -298,6 +299,18 @@ pub fn call(id: &str, args: &[Value]) -> Result<Value, String> {
             check_arity(id, args, &[1])?;
             let x = tensor_arg(&args[0], "relu", "x")?;
             Ok(Value::Tensor(crate::transformer::relu(&x)))
+        }
+        "dropout" => {
+            check_arity(id, args, &[2])?;
+            let x = tensor_arg(&args[0], "dropout", "x")?;
+            let p = float_arg(&args[1], "dropout", "p")?;
+            if !p.is_finite() || !(0.0..1.0).contains(&p) {
+                return Err(format!(
+                    "dropout: p debe estar en [0, 1), pero se obtuvo {}",
+                    p
+                ));
+            }
+            Ok(Value::Tensor(crate::transformer::dropout(&x, p)))
         }
         "attention" => {
             check_arity(id, args, &[3])?;

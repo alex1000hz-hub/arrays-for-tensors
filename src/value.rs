@@ -78,6 +78,7 @@ pub enum Value {
     File(usize),
     Image(usize),
     LiveVideo(usize),
+    Cronometro(usize),
     Format(usize),
     Nil,
 }
@@ -100,6 +101,7 @@ impl PartialEq for Value {
             (Value::File(a), Value::File(b)) => a == b,
             (Value::Image(a), Value::Image(b)) => a == b,
             (Value::LiveVideo(a), Value::LiveVideo(b)) => a == b,
+            (Value::Cronometro(a), Value::Cronometro(b)) => a == b,
             (Value::Nil, Value::Nil) => true,
             _ => false,
         }
@@ -124,6 +126,7 @@ impl Value {
             Value::File(_) => "archivo",
             Value::Image(_) => "imagen",
             Value::LiveVideo(_) => "video",
+            Value::Cronometro(_) => "cronometro",
             Value::Nil => "nil",
         }
     }
@@ -173,6 +176,9 @@ impl fmt::Display for Value {
             Value::Image(id) => write!(f, "{}", crate::libraries::vision::describe_handle(*id)),
             Value::LiveVideo(id) => {
                 write!(f, "{}", crate::libraries::vision::describe_live_handle(*id))
+            }
+            Value::Cronometro(id) => {
+                write!(f, "{}", crate::libraries::time::describe_cronometro(*id))
             }
             Value::Nil => Ok(()),
         }

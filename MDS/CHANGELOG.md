@@ -67,6 +67,16 @@
   lista o ruta/carpeta), y **`save_params`/`guardar_int8` queman
   solos** los frames de los streams `live.on` abiertos al guardar
   los pesos. Usar una imagen quemada/liberada da error que lo explica.
+- **Lote de upgrades de librerías:** `transformer.dropout(x, p)`
+  (reescala `1/(1-p)`, respeta `semilla()`), `computer.uptime()` +
+  `computer.bateria()` + RAM en macOS (sysctl), `vision` con
+  `img.rotar([grados])`/`invertir()`/`contraste(factor)`, JSON en
+  `data` (`a_json`/`desde_json`/`guardar_json`/`leer_json`),
+  `time.cronometro()` (objeto con `transcurrido()`/`reiniciar()`/
+  `vuelta()`) y `time.duracion(segundos)`, `paths.read` tolera BOM
+  UTF-8 (+ alias `leer`/`escribir`), y `metrics` macro
+  (`precision_macro`/`recall_macro`/`f1_macro`/`metricas_macro`
+  desde la matriz de confusión).
 - **Fechas en `time`:** `time.fecha([ts])` -> Model UTC `{anio, mes,
   dia, hora, minuto, segundo, dia_semana}` (0 = lunes),
   `time.formatear(ts, patron)` con `%Y %m %d %H %M %S %y %j %%` y

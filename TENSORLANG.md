@@ -182,24 +182,24 @@ imports:
   short_names: "tras collect, formas cortas sin prefijo: os(), live.on(...), burn.video(...)"
   magic_vars: "__here__ = carpeta del .tlang actual (stringt)"
 libraries_index:
-  computer: "os(), arch(), cores(), hostname(), processor(), gpu.*, cuda.*, env(k[,def]), cwd(), home(), temp(), user(), pid(), info(), disk_memory([ruta]) -> model{ruta,total,libre,libre_total,usado,porcentaje_usado,ram_total,ram_libre}"
+  computer: "os(), arch(), cores(), hostname(), processor(), gpu.*, cuda.*, env(k[,def]), cwd(), home(), temp(), user(), pid(), info(), disk_memory([ruta]) -> model{ruta,total,libre,libre_total,usado,porcentaje_usado,ram_total,ram_libre}, uptime() -> number(segundos), bateria() -> model{porcentaje,cargando,disponible}"
   cuda: "available(), enabled(), enable(), disable(), compiled(), name(), count(), memory(), precision(), info() (sin --features cuda: false/vacio, sigue CPU)"
   bpe: "new(), load(ruta), train(texto, vocab), train_file(ruta, vocab); tok.encode/encode_strict/decode/decode_strict/vocab_size()/token()/id()/contains()/merges()/merge_rules()/save(ruta); props vocab/tokens"
   tokenizer: "alias de bpe: bpe(), load(), new(), train(), train_file()"
-  transformer: "embedding, positional, embed, linear_layer(in,out), linear(x,w[,b]), softmax, layernorm(x[,eps]), layernorm_params, batchnorm_params, gelu, sigmoid, relu, attention(q,k,v), attention_causal(q,k,v), causal_mask(n), multihead_attention(q,k,v,heads[,causal]), block(x,wq,wk,wv,wo,w1,w2), block_causal(...), block_multihead(...,heads[,causal])"
+  transformer: "embedding, positional, embed, linear_layer(in,out), linear(x,w[,b]), softmax, layernorm(x[,eps]), layernorm_params, batchnorm_params, gelu, sigmoid, relu, dropout(x,p) (reescala 1/(1-p), respeta semilla), attention(q,k,v), attention_causal(q,k,v), causal_mask(n), multihead_attention(q,k,v,heads[,causal]), block(x,wq,wk,wv,wo,w1,w2), block_causal(...), block_multihead(...,heads[,causal])"
   paths: "relative, path, normalize, join, dirname, basename, stem, extension, is_absolute, is_relative, with_extension, absolute(ruta[,base]), exists, is_file, is_dir, list(ruta)->model{archivos,carpetas,nombres}, read, write, mkdir, remove(ruta[,recursivo]), metadata(ruta)->model"
   processing: "run(cmd|argv(...)[, opciones model]) -> model{stdout,stderr,returncode,success,cmd,timed_out}, check, output, call, which(prog)->ruta o \"\", argv(...), env(k,v,...)"
   notebooks: "file(ruta, modo, nota), count(ruta), cell(ruta, i), eval(formula), run.math(nota)"
   python: "version(), path(), file(ruta); bloques python.exect = ( codigo ) con timeout AFT_PYTHON_TIMEOUT"
-  time: "time() -> decimal (unix), sleep(segundos), fecha([ts]) -> model{anio,mes,dia,hora,minuto,segundo,dia_semana(0=lunes)} UTC, formatear(ts, patron %Y%m%d%H%M%S%y%j%%), desde_texto(texto[, patron]) -> decimal"
+  time: "time() -> decimal (unix), sleep(segundos), fecha([ts]) -> model{anio,mes,dia,hora,minuto,segundo,dia_semana(0=lunes)} UTC, formatear(ts, patron %Y%m%d%H%M%S%y%j%%), desde_texto(texto[, patron]) -> decimal, cronometro() -> transcurrido()/reiniciar()/vuelta()/duracion_modelo() (propiedad transcurrido), duracion(segundos) -> model{dias,horas,minutos,segundos,total_segundos}"
   hugging_face: "whoami/user(), datasets(), dataset(id), models(), model(id), spaces(), space(id), file(...), download(...), url(repo, archivo); aliases hf/HuggingFace/huggingface/charge/Charge"
-  data: "csv(ruta), csv_text(texto), shuffle(x[,semilla]), split(datos, fraccion[,semilla]), secuencias(ids,largo[,paso]), one_hot(ids,depth), normalizar(t), aplicar(x,media,desv), dataloader(...)->lote()/reiniciar()/len()/estado()/epoch()/lotes_restantes()"
+  data: "csv(ruta), csv_text(texto), shuffle(x[,semilla]), split(datos, fraccion[,semilla]), secuencias(ids,largo[,paso]), one_hot(ids,depth), normalizar(t), aplicar(x,media,desv), dataloader(...)->lote()/reiniciar()/len()/estado()/epoch()/lotes_restantes(), a_json(valor)/to_json, desde_json(texto)/from_json, guardar_json(valor,ruta), leer_json(ruta)"
   formats: "formats(nombre[,ext]) -> formato (magic<=8B), formato(...), nuevo/new(nombre[,ext]), reservadas(), es_reservada(ext); metodos guardar/guardar_int8/cargar/es_valido; props extension/nombre"
   constructors: "training/model/data/optimizer/tokenizer/chat (overrides parciales con defaults validados), describe(cfg)"
-  vision: "load(ruta), create(w,h), from_tensor(t,w,h[,c]), save(img,ruta), describe(img), stats(img), tensor(img), tensor_norm(img), histogram(img), free(img), memoria(), live.on(fuente), burn.video(x)"
+  vision: "load(ruta), create(w,h), from_tensor(t,w,h[,c]), save(img,ruta), describe(img), stats(img), tensor(img), tensor_norm(img), histogram(img), free(img), memoria(), live.on(fuente), burn.video(x); img: rotar([grados])/rotate, invertir(), contraste(factor)/contrast, + resize/crop/flip/brightness/blur/edges"
   geometry: "punto/punto3, suma, resta, escala, norma, normalizar, producto_punto, distancia, punto_medio, angulo_entre, grados_a_radianes,radianes_a_grados, intervalo, dentro_intervalo, interseccion, circulo, rectangulo, triangulo, segmento, dentro_*, se_cruzan, rotar, esfera, caja, trasladar, quaternion, q_*, desde_eje_angulo, a_eje_angulo, girar, girar_eje, desde_euler, a_euler, slerp"
   hiperbolic: "sinh/cosh/tanh + inversas, distancia_disco/punto_medio_disco/punto_en_geodesica/geodesica/extremos/paralelas_asintoticas/ultraparalela/angulos_triangulo/area_triangulo/area_poligono/angulo_paralelismo, distancia_semiplano/geodesica_semiplano, distancia_klein, conversiones disco<->semiplano<->klein<->hiperboloide, isometria_disco(+inversa), trasladar/escalar/invertir semiplano, triangulo_lados/triangulo_angulos"
-  metrics: "sinh/cosh/tanh+inversas, media, promedio_ventana, perplejidad, bits_por_caracter/byte, gap, accuracy(+topk), entropia, mejor_val, grad_norm, norma_tras_clip, porcentaje_clip, norma_pesos, ratio_actualizacion, contar_explosiones, varianza, desviacion, pendiente, lr_cosine, lr_escalones, lr_exponencial, eval, split, pasos/tokens_por_segundo, eta, num_params, memoria_params, tamano_checkpoint, flops, epocas, tokens_vistos, exact_match, accuracy_por_categoria, accuracy_por_longitud, cer, wer, bleu, rouge_l, rouge1, palabras_validas, formato_correcto, longitud_promedio, porcentaje_al_limite, tasa_repeticion, distinct1/2, perplejidad_media, tokens_por_caracter, porcentaje_desconocidos, tokens_por_ejemplo, duplicados, fuga, distribucion_tokens, vocab_usado, error_absoluto_medio, precision, recall, f1, metricas_clasificacion, matriz_confusion, f1_palabras, f1_qa"
+  metrics: "sinh/cosh/tanh+inversas, media, promedio_ventana, perplejidad, bits_por_caracter/byte, gap, accuracy(+topk), entropia, mejor_val, grad_norm, norma_tras_clip, porcentaje_clip, norma_pesos, ratio_actualizacion, contar_explosiones, varianza, desviacion, pendiente, lr_cosine, lr_escalones, lr_exponencial, eval, split, pasos/tokens_por_segundo, eta, num_params, memoria_params, tamano_checkpoint, flops, epocas, tokens_vistos, exact_match, accuracy_por_categoria, accuracy_por_longitud, cer, wer, bleu, rouge_l, rouge1, palabras_validas, formato_correcto, longitud_promedio, porcentaje_al_limite, tasa_repeticion, distinct1/2, perplejidad_media, tokens_por_caracter, porcentaje_desconocidos, tokens_por_ejemplo, duplicados, fuga, distribucion_tokens, vocab_usado, error_absoluto_medio, precision, recall, f1, precision_macro, recall_macro, f1_macro, metricas_macro (desde matriz cuadrada), metricas_clasificacion, matriz_confusion, f1_palabras, f1_qa"
   optimizers: "prune/podar, ema_crear/crear_ema, ema_update/actualizar_ema, ema_apply/aplicar_ema, ema_restore/restaurar_ema, dropout, guardia, actualizar, parar, restaurar_mejor, cuantizar, desquantizar, guardar_int8, cargar_int8, a_f32, count_params/contar_parametros, resumen, tamano_bytes/tamano"
 vision_live_and_memory:
   open: "live.on(fuente) o vision.live.on(fuente) -> video; fuente: stringt ruta (video | carpeta de imagenes | imagen suelta | .avi) o lista de rutas stringt"
@@ -1327,14 +1327,17 @@ Información del equipo donde corre AFT:
 | `computer.temp()` | `stringt` | Carpeta temporal del sistema (con `/`) |
 | `computer.user()` | `stringt` | Nombre del usuario actual (`""` si no se puede obtener) |
 | `computer.pid()` | `number` | PID del proceso actual |
-| `computer.info()` | `Model` | Resumen del equipo: `os`, `arch`, `cores`, `hostname`, `processor`, `user`, `home`, `cwd`, `temp`, `pid`, `gpu_available`, `gpu_name`, `gpu_count`, `cuda_available`, `cuda_version`, `disco_total`, `disco_libre`, `ram_total`, `ram_libre` |
+| `computer.info()` | `Model` | Resumen del equipo: `os`, `arch`, `cores`, `hostname`, `processor`, `user`, `home`, `cwd`, `temp`, `pid`, `gpu_available`, `gpu_name`, `gpu_count`, `cuda_available`, `cuda_version`, `disco_total`, `disco_libre`, `ram_total`, `ram_libre`, `uptime_segundos` |
 | `computer.disk_memory([ruta])` | `Model` | Disco de `ruta` (o la carpeta actual si se omite; si es un archivo, su carpeta): `ruta`, `total`, `libre`, `libre_total`, `usado`, `porcentaje_usado`, `ram_total`, `ram_libre` (bytes). Ruta inexistente = error |
+| `computer.uptime()` | `number` | Segundos que lleva encendida la máquina (`0` si el SO no lo reporta) |
+| `computer.bateria()` | `Model` | `porcentaje` 0..100 (`-1` sin batería), `cargando`, `disponible`. Windows (`GetSystemPowerStatus`) y Linux (`/sys/class/power_supply`); en macOS da no disponible |
 
 Tras el `collect`, también están las formas cortas `os()`, `arch()`,
 `cores()`, `hostname()`, `processor()`, `gpu.available()`,
 `gpu.name()`, `gpu.count()`, `cuda.available()`, `cuda.version()`,
-`env(...)`, `cwd()`, `home()`, `temp()`, `user()`, `pid()`, `info()` e
-`disk_memory(...)` (son el mismo proxy, sin cargar nada extra).
+`env(...)`, `cwd()`, `home()`, `temp()`, `user()`, `pid()`, `info()`,
+`disk_memory(...)`, `uptime()` y `bateria()` (son el mismo proxy, sin
+cargar nada extra).
 
 `env` valida que el nombre sea un `stringt` no vacío y que el defecto
 sea un `stringt`. `cwd()`, `home()` y `temp()` devuelven rutas con `/`
@@ -1372,6 +1375,8 @@ Reloj y esperas, al estilo de `time` de Python:
 | `time.fecha([ts])` | `Model` | Fecha **UTC** de `ts` (o de ahora si se omite): `anio`, `mes`, `dia`, `hora`, `minuto`, `segundo`, `dia_semana` (0 = lunes ... 6 = domingo) |
 | `time.formatear(ts, patron)` | `stringt` | `ts` con el patrón: `%Y` año, `%m` mes, `%d` día, `%H` hora, `%M` minuto, `%S` segundo, `%y` año de 2 dígitos, `%j` día del año (001-366), `%%` porcentaje literal |
 | `time.desde_texto(texto[, patron])` | `decimal` | Timestamp de `texto`; sin patrón acepta `AAAA-MM-DD HH:MM:SS` y `AAAA-MM-DD`. Con patrón usa los mismos `%...` (`%y`: 00-69 → 2000s, 70-99 → 1900s) |
+| `time.cronometro()` | `cronometro` | Objeto medidor: `.transcurrido()`/`.elapsed()` segundos desde su creación, `.reiniciar()`/`.reset()` vuelve a cero (`nil`), `.vuelta()`/`.lap()` segundos desde la última vuelta (actualiza la marca), `.duracion_modelo()` como `time.duracion`. Propiedad `transcurrido` |
+| `time.duracion(segundos)` | `Model` | Descompone segundos `>= 0` en `dias`, `horas`, `minutos`, `segundos` y `total_segundos` |
 
 `time.sleep` exige un valor finito, no negativo y como máximo
 `1000000` segundos. Devuelve `nil`, igual que `write`. Las fechas son
@@ -1569,6 +1574,7 @@ carga lo que se usa. Todas las funciones devuelven un tensor.
 | `transformer.gelu(x)` | tensor | Activación GELU |
 | `transformer.sigmoid(x)` | tensor | Activación sigmoide `1/(1+exp(-x))` (también `.sigmoid()` en tensores y **diferenciable** en variables) |
 | `transformer.relu(x)` | tensor | Activación ReLU |
+| `transformer.dropout(x, p)` | tensor | Dropout clásico: apaga cada valor con probabilidad `p` (`0 <= p < 1`) y reescala los que quedan por `1/(1-p)`; respeta `semilla(n)` (usa el RNG global). `p = 0` es identidad |
 | `transformer.attention(q, k, v)` | tensor | Atención entre consultas `q`, claves `k` y valores `v` |
 | `transformer.attention_causal(q, k, v)` | tensor | Atención causal: cada posición solo mira posiciones `<=` a la suya |
 | `transformer.multihead_attention(q, k, v, heads[, causal])` | tensor | Atención multi-cabeza 2D: `q`, `k`, `v` de forma `[seq, d_model]`, `heads >= 1` divide a `d_model`; `causal` bool opcional (por defecto `false`) |
@@ -1674,6 +1680,10 @@ porque devuelve un objeto con métodos.
 | `data.aumentar(x, y, "ruido", escala, n[, semilla])` | Modelo con `x`, `y`, `filas` | Originales + `n` copias con ruido gaussiano `N(0, escala)` |
 | `data.aumentar(x, y, "flip", prob[, semilla])` | Modelo con `x`, `y`, `filas` | Espeja cada fila (invierte columnas) con probabilidad `prob` por fila |
 | `data.aumentar(x, y, "mixup", alfa[, n, semilla])` | Modelo con `x`, `y`, `filas` | Originales + `n` mezclas `λ·a + (1−λ)·b`, `λ ~ Beta(alfa, alfa)`; `alfa = 0` no mezcla |
+| `data.a_json(valor)` / `to_json` | `stringt` | JSON de un valor: Model→objeto, tensor→arreglo anidado según forma, lista→arreglo, número/stringt/bool igual, `nil`→`null`. Funciones/imágenes/videos = error |
+| `data.desde_json(texto)` / `from_json` | valor | Inverso: objeto→Model, arreglo numérico regular→tensor (o lista si mezcla tipos), entero→`number`, otro decimal→`decimal`, `null`→`nil`. JSON inválido = error claro |
+| `data.guardar_json(valor, ruta)` | `bool` | Escribe el JSON con salto final; crea el archivo (no carpetas padre) |
+| `data.leer_json(ruta)` | valor | Lee el archivo y parsea en un paso |
 
 `normalizar` y `aplicar` rechazan tensores sin filas o con filas vacías
 (por ejemplo `zeros([0, 2])` o `zeros([2, 0])`) con un error claro en
@@ -1957,8 +1967,8 @@ Las funciones puras trabajan solo con texto (no tocan el disco);
 | `paths.is_file(ruta)` | `bool` | `true` si es un archivo |
 | `paths.is_dir(ruta)` | `bool` | `true` si es una carpeta |
 | `paths.list(ruta)` | `Model` | Lista la carpeta: `ruta`, `archivos` (`List`), `carpetas` (`List`), `total_archivos`, `total_carpetas`, `total`, `nombres` (`List` ordenada con ambos) |
-| `paths.read(ruta)` | `stringt` | Lee el contenido de un archivo de texto |
-| `paths.write(ruta, contenido)` | `bool` | Escribe el archivo (crea las carpetas padre) y devuelve `true` |
+| `paths.read(ruta)` / `leer` | `stringt` | Lee el contenido de un archivo de texto (tolera BOM UTF-8 inicial) |
+| `paths.write(ruta, contenido)` / `escribir` | `bool` | Escribe el archivo (crea las carpetas padre) y devuelve `true` |
 | `paths.mkdir(ruta)` | `bool` | Crea la carpeta y sus padres; devuelve `true` |
 | `paths.remove(ruta[, recursivo])` | `bool` | Borra archivo o carpeta (`false` si no existía); sin `recursivo` falla si la carpeta no está vacía |
 | `paths.metadata(ruta)` | `Model` | `existe`, `tipo` (`archivo`/`carpeta`/`otro`/`ninguno`), `tamano`, `es_archivo`, `es_carpeta`, `modificado` (segundos Unix), `solo_lectura`, `ruta` |
@@ -2082,8 +2092,11 @@ decide el formato (`.bmp`, `.ppm`, `.pgm`, `.png`; guardar JPG no).
 
 Métodos sobre una imagen: `tensor()`/`tensor_norm()`, `gray()` (grises),
 `rgb()` (3 canales), `resize(ancho, alto)`, `crop(x, y, ancho, alto)`
-(x = columna, y = fila, desde 0), `flip_h()`/`flip_v()`,
-`brightness(factor)` (1 = igual, 0 = negro), `blur(radio)`, `edges()`
+(x = columna, y = fila, desde 0), `rotar([grados])`/`rotate` (90°
+horarios sin argumento; 180/270/negativos: múltiplos de 90),
+`flip_h()`/`flip_v()`, `invertir()` (negativo `255 - v`),
+`contraste(factor)` (alrededor del promedio de grises; 1 = igual,
+0 = plano), `brightness(factor)` (1 = igual, 0 = negro), `blur(radio)`, `edges()`
 (bordes Sobel), `pixel(x, y)` (`[r, g, b]` o número si es gris),
 `set_pixel(x, y, valor)` (lista `[r, g, b]` o tensor 1D en RGB; número en
 grises), `mean()` (promedios por canal), `describe()`, `stats()`,
@@ -2327,7 +2340,7 @@ calcula sobre esos valores. Las pérdidas van en nats (log natural).
 | Rendimiento | `pasos_por_segundo`, `tokens_por_segundo`, `eta(segundos, paso, total)`, `tamano_checkpoint(params)`, `flops(num_params, tokens)` = 6·N·T, `epocas(pasos, batch, ejemplos)`, `tokens_vistos(pasos, batch, largo)` |
 | Generación | `exact_match(preds, refs)`, `accuracy_por_categoria(cats, ok)` → `Model` por categoría, `accuracy_por_longitud(largos, ok)` → `corta`/`media`/`larga`, `cer`/`wer` (distancia de edición), `bleu` (corpus, sin suavizado), `rouge1`, `rouge_l`, `palabras_validas(texto, vocab)`, `formato_correcto(textos, prefijo)`, `longitud_promedio`, `porcentaje_al_limite(textos, limite)`, `tasa_repeticion` (bigramas), `distinct1`, `distinct2`, `perplejidad_media(losses)` |
 | Datos y tokenizer | `tokens_por_caracter(tokens, caracteres)`, `porcentaje_desconocidos(ids, vocab)`, `tokens_por_ejemplo(largos)` → `min`/`max`/`promedio`, `duplicados(textos)` → `total`/`unicos`/`duplicados`, `fuga(train, val)` → `en_ambos`/`fraccion_val`, `distribucion_tokens(ids, vocab)` → tensor de conteos, `vocab_usado(ids)` |
-| Tareas específicas | `error_absoluto_medio` (MAE), `error_relativo_medio`, `precision(tp, fp)`, `recall(tp, fn)`, `f1(p, r)`, `metricas_clasificacion(preds, reales, clase)` → `precision`/`recall`/`f1`/`accuracy`/`tp`/`fp`/`fn`/`tn`, `matriz_confusion(preds, reales, etiquetas)` → tensor `[n, n]` (filas=reales), `f1_palabras(pred, ref)`, `f1_qa(preds, refs)` |
+| Tareas específicas | `error_absoluto_medio` (MAE), `error_relativo_medio`, `precision(tp, fp)`, `recall(tp, fn)`, `f1(p, r)`, `precision_macro`/`recall_macro`/`f1_macro(matriz)` y `metricas_macro(matriz)` → `precision`/`recall`/`f1`/`clases` (promedio simple entre clases, one-vs-rest, desde la matriz cuadrada filas=reales), `metricas_clasificacion(preds, reales, clase)` → `precision`/`recall`/`f1`/`accuracy`/`tp`/`fp`/`fn`/`tn`, `matriz_confusion(preds, reales, etiquetas)` → tensor `[n, n]` (filas=reales), `f1_palabras(pred, ref)`, `f1_qa(preds, refs)` |
 
 Ejemplo completo y ejecutable:
 `examples/metrics.tlang`.

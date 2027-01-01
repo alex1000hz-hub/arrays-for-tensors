@@ -22,17 +22,20 @@
 //! | `computer.pid()` | `number` | PID del proceso actual |
 //! | `computer.info()` | `Model` | Resumen del equipo (os, arch, cores, ..., gpu/cuda, disco/RAM) |
 //! | `computer.disk_memory([ruta])` | `Model` | Disco de `ruta` (o la carpeta actual): `ruta`, `total`, `libre`, `libre_total`, `usado`, `porcentaje_usado`, `ram_total`, `ram_libre` (bytes; RAM 0 si el SO no la reporta) |
+//! | `computer.uptime()` | `number` | Segundos que lleva encendida la máquina (0 si el SO no lo reporta) |
+//! | `computer.bateria()` | `Model` | Batería: `porcentaje` (0..100, -1 si no hay), `cargando` (bool), `disponible` (bool) |
 //!
 //! Tras el `collect` también valen las formas cortas `os()`, `arch()`,
 //! `cores()`, `hostname()`, `processor()`, `gpu.available()`,
 //! `gpu.name()`, `gpu.count()`, `cuda.available()`, `cuda.version()`,
-//! `env(...)`, `cwd()`, `home()`, `temp()`, `user()`, `pid()` e `info()`.
+//! `env(...)`, `cwd()`, `home()`, `temp()`, `user()`, `pid()`, `info()`,
+//! `disk_memory(...)` y `uptime()`.
 //!
 //! `info()` devuelve un `Model` sin campo `name` con: `os`, `arch`,
 //! `cores`, `hostname`, `processor`, `user`, `home`, `cwd`, `temp`,
 //! `pid`, `gpu_available`, `gpu_name`, `gpu_count`, `cuda_available`,
-//! `cuda_version`, `disco_total`, `disco_libre`, `ram_total` y
-//! `ram_libre`.
+//! `cuda_version`, `disco_total`, `disco_libre`, `ram_total`,
+//! `ram_libre` y `uptime_segundos`.
 //!
 //! Las detecciones que lanzan procesos (`reg`, `lspci`,
 //! `system_profiler`, `nvcc`, `nvidia-smi`) se hacen una sola vez y se
@@ -45,7 +48,7 @@ use std::sync::OnceLock;
 use crate::value::Value;
 
 const COMPUTER_MEMBERS: &str =
-    "gpu, cuda, processor, os, arch, cores, hostname, env, cwd, home, temp, user, pid, info, disk_memory";
+    "gpu, cuda, processor, os, arch, cores, hostname, env, cwd, home, temp, user, pid, info, disk_memory, uptime, bateria";
 const GPU_MEMBERS: &str = "available, name, count";
 const CUDA_MEMBERS: &str = "available, version";
 
@@ -118,6 +121,14 @@ pub fn bindings() -> Vec<(String, Value)> {
             "disk_memory".to_string(),
             Value::NativeFn("computer.disk_memory".to_string()),
         ),
+        (
+            "uptime".to_string(),
+            Value::NativeFn("computer.uptime".to_string()),
+        ),
+        (
+            "bateria".to_string(),
+            Value::NativeFn("computer.bateria".to_string()),
+        ),
     ]
 }
 
@@ -149,6 +160,8 @@ pub fn resolve_member(path: &str, member: &str) -> Result<Value, String> {
         ("computer", "pid") => "computer.pid",
         ("computer", "info") => "computer.info",
         ("computer", "disk_memory") => "computer.disk_memory",
+        ("computer", "uptime") => "computer.uptime",
+        ("computer", "bateria") | ("computer", "battery") => "computer.bateria",
         ("computer.gpu", "available") => "computer.gpu.available",
         ("computer.gpu", "name") => "computer.gpu.name",
         ("computer.gpu", "count") => "computer.gpu.count",
@@ -240,6 +253,14 @@ pub fn call(id: &str, args: &[Value]) -> Result<Value, String> {
             };
             disk_memory_model(&ruta)
         }
+        "computer.uptime" => {
+            expect_no_args(id, args)?;
+            Ok(Value::Number(u64_to_i64(uptime_secs())))
+        }
+        "computer.bateria" => {
+            expect_no_args(id, args)?;
+            Ok(battery_model())
+        }
         "computer.gpu.available" => {
             expect_no_args(id, args)?;
             Ok(Value::Bool(gpu_available()))
@@ -261,7 +282,7 @@ pub fn call(id: &str, args: &[Value]) -> Result<Value, String> {
             Ok(Value::Str(cuda_version().unwrap_or_default()))
         }
         _ => Err(format!(
-            "Función de librería no encontrada: '{}'. Disponibles: computer.os, computer.arch, computer.cores, computer.hostname, computer.processor, computer.gpu.available, computer.gpu.name, computer.gpu.count, computer.cuda.available, computer.cuda.version, computer.env, computer.cwd, computer.home, computer.temp, computer.user, computer.pid, computer.info, computer.disk_memory",
+            "Función de librería no encontrada: '{}'. Disponibles: computer.os, computer.arch, computer.cores, computer.hostname, computer.processor, computer.gpu.available, computer.gpu.name, computer.gpu.count, computer.cuda.available, computer.cuda.version, computer.env, computer.cwd, computer.home, computer.temp, computer.user, computer.pid, computer.info, computer.disk_memory, computer.uptime, computer.bateria",
             id
         )),
     }
@@ -468,6 +489,46 @@ fn ram_memory() -> (u64, u64) {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn ram_memory() -> (u64, u64) {
+    fn sysctl_u64(name: &[u8]) -> u64 {
+        extern "C" {
+            fn sysctlbyname(
+                name: *const std::ffi::c_char,
+                oldp: *mut u64,
+                oldlenp: *mut usize,
+                newp: *mut u8,
+                newlen: usize,
+            ) -> i32;
+        }
+        let Ok(cname) = std::ffi::CString::new(name) else {
+            return 0;
+        };
+        let mut value: u64 = 0;
+        let mut len = std::mem::size_of::<u64>();
+        let rc = unsafe {
+            sysctlbyname(
+                cname.as_ptr(),
+                &mut value,
+                &mut len,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        if rc != 0 {
+            0
+        } else {
+            value
+        }
+    }
+    let total = sysctl_u64(b"hw.memsize\0");
+    let page_size = sysctl_u64(b"hw.pagesize\0");
+    let free_pages =
+        sysctl_u64(b"vm.page_free_count\0") + sysctl_u64(b"vm.page_speculative_count\0");
+    let libre = free_pages.saturating_mul(page_size);
+    (total, libre.min(total))
+}
+
 #[cfg(target_os = "linux")]
 fn ram_memory() -> (u64, u64) {
     let Ok(text) = std::fs::read_to_string("/proc/meminfo") else {
@@ -489,9 +550,154 @@ fn ram_memory() -> (u64, u64) {
     (total, avail)
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn ram_memory() -> (u64, u64) {
     (0, 0)
+}
+
+/// Segundos que lleva encendida la máquina; 0 si el SO no lo reporta.
+#[cfg(windows)]
+fn uptime_secs() -> u64 {
+    extern "system" {
+        fn GetTickCount64() -> u64;
+    }
+    (unsafe { GetTickCount64() }) / 1000
+}
+
+#[cfg(target_os = "linux")]
+fn uptime_secs() -> u64 {
+    std::fs::read_to_string("/proc/uptime")
+        .ok()
+        .and_then(|text| text.split_whitespace().next()?.parse::<f64>().ok())
+        .map(|v| v.max(0.0) as u64)
+        .unwrap_or(0)
+}
+
+#[cfg(target_os = "macos")]
+fn uptime_secs() -> u64 {
+    extern "C" {
+        fn sysctlbyname(
+            name: *const std::ffi::c_char,
+            oldp: *mut u8,
+            oldlenp: *mut usize,
+            newp: *mut u8,
+            newlen: usize,
+        ) -> i32;
+    }
+    #[repr(C)]
+    struct Timeval {
+        tv_sec: i64,
+        tv_usec: i32,
+    }
+    let Ok(cname) = std::ffi::CString::new("kern.boottime") else {
+        return 0;
+    };
+    let mut tv = Timeval {
+        tv_sec: 0,
+        tv_usec: 0,
+    };
+    let mut len = std::mem::size_of::<Timeval>();
+    let rc = unsafe {
+        sysctlbyname(
+            cname.as_ptr(),
+            &mut tv as *mut Timeval as *mut u8,
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if rc != 0 || tv.tv_sec <= 0 {
+        return 0;
+    }
+    let now = crate::libraries::time::unix_now() as i64;
+    (now - tv.tv_sec).max(0) as u64
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+fn uptime_secs() -> u64 {
+    0
+}
+
+/// (porcentaje 0..100 o -1, cargando, disponible) de la batería.
+#[cfg(windows)]
+fn battery_raw() -> (i64, bool, bool) {
+    #[repr(C)]
+    struct PowerStatus {
+        ac_line_status: u8,
+        battery_flag: u8,
+        battery_life_percent: u8,
+        reserved1: u8,
+        battery_life_time: u32,
+        battery_full_life_time: u32,
+    }
+    extern "system" {
+        fn GetSystemPowerStatus(buf: *mut PowerStatus) -> i32;
+    }
+    let mut status = PowerStatus {
+        ac_line_status: 255,
+        battery_flag: 255,
+        battery_life_percent: 255,
+        reserved1: 0,
+        battery_life_time: 0,
+        battery_full_life_time: 0,
+    };
+    let ok = unsafe { GetSystemPowerStatus(&mut status) };
+    if ok == 0 || status.battery_flag == 255 {
+        return (-1, false, false);
+    }
+    let percent = if status.battery_life_percent == 255 {
+        -1
+    } else {
+        status.battery_life_percent as i64
+    };
+    (percent, status.ac_line_status == 1, true)
+}
+
+#[cfg(target_os = "linux")]
+fn battery_raw() -> (i64, bool, bool) {
+    let base = std::path::Path::new("/sys/class/power_supply");
+    let Ok(mut entries) = std::fs::read_dir(base) else {
+        return (-1, false, false);
+    };
+    let mut percent = -1i64;
+    let mut charging = false;
+    let mut found = false;
+    while let Some(Ok(entry)) = entries.next() {
+        let dir = entry.path();
+        let read = |name: &str| {
+            std::fs::read_to_string(dir.join(name))
+                .ok()
+                .map(|s| s.trim().to_string())
+        };
+        let kind = read("type").unwrap_or_default();
+        if kind != "Battery" {
+            continue;
+        }
+        found = true;
+        if let Some(cap) = read("capacity") {
+            percent = cap.parse::<i64>().unwrap_or(-1);
+        }
+        if let Some(status) = read("status") {
+            charging =
+                status.eq_ignore_ascii_case("Charging") || status.eq_ignore_ascii_case("Full");
+        }
+        break;
+    }
+    (percent, charging, found)
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+fn battery_raw() -> (i64, bool, bool) {
+    (-1, false, false)
+}
+
+fn battery_model() -> Value {
+    let (percent, charging, available) = battery_raw();
+    Value::Model(vec![
+        ("porcentaje".to_string(), Value::Number(percent)),
+        ("cargando".to_string(), Value::Bool(charging)),
+        ("disponible".to_string(), Value::Bool(available)),
+    ])
 }
 
 fn disk_and_ram(path: &str) -> (u64, u64, u64, u64) {
@@ -590,6 +796,10 @@ fn computer_info() -> Value {
         (
             "ram_libre".to_string(),
             Value::Number(u64_to_i64(ram_libre)),
+        ),
+        (
+            "uptime_segundos".to_string(),
+            Value::Number(u64_to_i64(uptime_secs())),
         ),
     ])
 }
@@ -1055,7 +1265,9 @@ mod tests {
                 "user",
                 "pid",
                 "info",
-                "disk_memory"
+                "disk_memory",
+                "uptime",
+                "bateria"
             ]
         );
         assert_eq!(bindings[0].1, Value::Library("computer".to_string()));
@@ -1075,6 +1287,8 @@ mod tests {
             "pid",
             "info",
             "disk_memory",
+            "uptime",
+            "bateria",
         ]
         .iter()
         .enumerate()
@@ -1110,6 +1324,8 @@ mod tests {
             "pid",
             "info",
             "disk_memory",
+            "uptime",
+            "bateria",
         ] {
             let value = resolve_member("computer", member).unwrap();
             assert_eq!(native_fn(&value), format!("computer.{}", member).as_str());
@@ -1288,7 +1504,8 @@ mod tests {
                 "disco_total",
                 "disco_libre",
                 "ram_total",
-                "ram_libre"
+                "ram_libre",
+                "uptime_segundos"
             ]
         );
         let get = |name: &str| {
@@ -1316,6 +1533,8 @@ mod tests {
             "computer.user",
             "computer.pid",
             "computer.info",
+            "computer.uptime",
+            "computer.bateria",
         ] {
             let error = call(id, &[Value::Number(1)]).unwrap_err();
             assert!(error.contains("espera 0 argumentos"), "{}: {}", id, error);
